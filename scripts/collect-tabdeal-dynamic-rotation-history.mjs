@@ -32,7 +32,8 @@ async function main(){
   const historyDir=arg("--history-dir",path.join("signal-history","data","international-market-history"));
   const stateDir=arg("--state-dir",path.join("signal-history","data","dynamic-tabdeal-rotation-universe"));
   const outputPath=arg("--output",path.join("artifacts","tabdeal-dynamic-rotation-history","latest.json"));
-  const maxMarkets=Number(arg("--max-markets","300"));
+  const maxMarkets=Number(arg("--max-markets","1200"));
+  const maxHistoryMarkets=Number(arg("--max-history-markets","300"));
   const backfillDays=Number(arg("--backfill-days","730"));
   await mkdir(stateDir,{recursive:true});
   const indexPath=path.join(stateDir,"candle-index.json");
@@ -48,7 +49,7 @@ async function main(){
     indexSource="rebuilt_from_existing_history";
   }
   const capture=await runTabdealDynamicRotationHistoryCapture({
-    latestOpenTimeBySymbol,maxMarkets,backfillDays
+    latestOpenTimeBySymbol,maxMarkets,maximumHistoryMarkets:maxHistoryMarkets,backfillDays
   });
   const snapshotPath=path.join(path.dirname(outputPath),"internal-snapshot.json");
   await mkdir(path.dirname(outputPath),{recursive:true});
@@ -65,7 +66,7 @@ async function main(){
   await writeFile(universePath,JSON.stringify({
     schemaVersion:1,generatedAt:capture.snapshot.capturedAt,
     ...capture.universe,
-    source:"tabdeal_active_spot_intersection_binance_spot_usdt",
+    source:"tabdeal_active_spot_usdt_with_optional_binance_history",
     historyCoveragePolicy:{
       interval:"4h",backfillDays,minimumBarsForTournament:2000,
       latestOpenTimeBySymbol:capture.latestOpenTimeBySymbol
@@ -96,9 +97,9 @@ async function main(){
     historyIndexSource:indexSource,
     safety:capture.safety,
     limitations:[
-      "This collector covers the active Tabdeal/Binance cross-listed USDT Spot intersection, not every Tabdeal Spot symbol.",
-      "Binance 24h turnover is a discovery liquidity proxy and is not local Tabdeal execution liquidity.",
-      "Historical signals use Binance candles; Tabdeal books are local snapshots. No external candle price is used as a Tabdeal fill.",
+      "The observation universe is discovered from Tabdeal active USDT Spot markets only; Binance is optional history enrichment.",
+      "Binance turnover never filters or ranks local Tabdeal markets and is not local execution liquidity.",
+      "Where available, historical signals use Binance candles; all order books are fetched from Tabdeal. No external candle price is used as a Tabdeal fill.",
       "Order-book sequence semantics, account-specific fees and partial-fill behavior remain unverified.",
       "Symbols need at least 2,000 synchronized contiguous 4h bars before they can qualify for the strategy tournament."
     ]
@@ -110,6 +111,8 @@ async function main(){
     "- Eligible before cap: "+report.universe.eligibleBeforeCap,
     "- Selected markets: "+report.universe.selectedMarketCount,
     "- Coverage complete: "+report.universe.coverageComplete,
+    "- Tabdeal markets selected: "+capture.universe.selectedMarketCount,
+    "- Markets with optional Binance history: "+capture.summary.binanceHistoryEligibleMarkets,
     "- New/updated Binance candles: "+appendResult.appendedRecordCount,
     "- Valid Tabdeal local books: "+capture.summary.validTabdealBooks,
     "- Source errors: "+capture.sourceErrors.length,
