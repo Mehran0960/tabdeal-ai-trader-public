@@ -11,3 +11,5 @@ This remains dry_run only; no valid order payload and no live order submission.
 
 Fresh read-only MARKET sell preflight requested: 2026-11-28.
 This trigger authorizes only GET-based preflight; it does not authorize or send a sell order.
+
+Fresh read-only preflight triggered after merging the manual SELL workflow on 2026-11-28. This is dry_run only; no order submission authorized.
