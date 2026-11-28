@@ -114,7 +114,6 @@ export async function runTabdealDynamicRotationHistoryCapture({
      Number(backfillDays)>TABDEAL_DYNAMIC_HISTORY_POLICY.maximumBackfillDays||
      !Number.isSafeInteger(Number(maximumPagesPerSymbol))||Number(maximumPagesPerSymbol)<1||
      Number(maximumPagesPerSymbol)>20||
-     !Number.isSafeInteger(Number(requestSpacingMs))||Number(requestSpacingMs)<0||
      !Number.isSafeInteger(Number(requestSpacingMs))||Number(requestSpacingMs)<0){
     fail("tabdeal_dynamic_history_policy_invalid");
   }
