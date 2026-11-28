@@ -48,26 +48,48 @@ function normalizeBook(row,nowMs){
 
 function historyCounts(candleRows,nowMs){
   const bySymbol=new Map();
+  const invalidSymbols=new Set();
   for(const row of candleRows||[]){
     if(!isRecord(row)||row.recordType!=="candle"||row.provider!=="binance_spot"||
        row.interval!=="4h"||String(row.quoteAsset||"").toUpperCase()!=="USDT"||
        String(row.quoteUnit||"").toUpperCase()!=="USDT")continue;
     const symbol=String(row.symbol||"").toUpperCase();
+    if(!/^[A-Z0-9]{2,20}USDT$/.test(symbol))continue;
+    const baseAsset=String(row.baseAsset||"").toUpperCase();
+    if(symbol!==baseAsset+"USDT"){
+      invalidSymbols.add(symbol);continue;
+    }
     const open=Number(row.openTimeMs),closeTime=Number(row.closeTimeMs);
-    if(!/^[A-Z0-9]{2,20}USDT$/.test(symbol)||
-       !Number.isSafeInteger(open)||!Number.isSafeInteger(closeTime)||
-       open<=0||open%14_400_000!==0||closeTime!==open+14_400_000-1||
-       closeTime>=nowMs)continue;
+    if(!Number.isSafeInteger(open)||open<=0||open%14_400_000!==0){
+      invalidSymbols.add(symbol);continue;
+    }
+    const expectedClose=open+14_400_000-1;
+    if(!Number.isSafeInteger(closeTime)||closeTime<open||closeTime>expectedClose){
+      invalidSymbols.add(symbol);continue;
+    }
     const openPrice=Number(row.open),high=Number(row.high),low=Number(row.low),close=Number(row.close);
     const baseVolume=Number(row.baseVolume),tradeCount=Number(row.tradeCount);
     if(![openPrice,high,low,close].every(positive)||
        !finite(baseVolume)||baseVolume<0||
        !Number.isSafeInteger(tradeCount)||tradeCount<0||
-       high<Math.max(openPrice,close,low)||low>Math.min(openPrice,close,high))continue;
-    if(!bySymbol.has(symbol))bySymbol.set(symbol,new Set());
-    bySymbol.get(symbol).add(open);
+       high<Math.max(openPrice,close,low)||low>Math.min(openPrice,close,high)){
+      invalidSymbols.add(symbol);continue;
+    }
+    // A provider may expose an early-closed interval during a listing transition.
+    // It is incomplete history, not a malformed candle; preserve the gap.
+    if(closeTime<expectedClose||closeTime>=nowMs)continue;
+    if(!bySymbol.has(symbol))bySymbol.set(symbol,new Map());
+    const series=bySymbol.get(symbol);
+    const signature=[openPrice,high,low,close,baseVolume,tradeCount].join("|");
+    const prior=series.get(open);
+    if(prior!==undefined&&prior!==signature){
+      invalidSymbols.add(symbol);
+      continue;
+    }
+    series.set(open,signature);
   }
-  return new Map([...bySymbol].map(([symbol,times])=>[symbol,times.size]));
+  for(const symbol of invalidSymbols)bySymbol.delete(symbol);
+  return new Map([...bySymbol].map(([symbol,rows])=>[symbol,rows.size]));
 }
 
 /**

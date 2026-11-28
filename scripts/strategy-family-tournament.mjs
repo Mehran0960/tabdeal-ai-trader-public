@@ -5,6 +5,7 @@ import readline from "node:readline";
 import path from "node:path";
 import {runStrategyFamilyTournament} from "../src/strategy-family-tournament.js";
 import {selectTabdealTournamentUniverse} from "../src/tabdeal-tournament-selection.js";
+import {parseStrategyHistoryJsonLine} from "../src/strategy-history-ingestion.js";
 
 function arg(name,fallback){const i=process.argv.indexOf(name);return i>=0?process.argv[i+1]??fallback:fallback;}
 const historyDir=arg("--history-dir",path.join("signal-history","data","international-market-history"));
@@ -28,6 +29,8 @@ const files=(await readdir(historyDir)).filter(name=>/^\d{4}-\d{2}\.jsonl$/.test
 if(!files.length)throw new Error("strategy_tournament_history_files_missing");
 const rows=[],bookSnapshots=[];
 let totalRecordsRead=0,eligibleCandlesRead=0;
+let corruptHistoryLineCount=0,nonObjectHistoryRecordCount=0;
+const corruptHistoryLineSamples=[];
 for(const name of files){
   const input=createReadStream(path.join(historyDir,name),{encoding:"utf8"});
   const lines=readline.createInterface({input,crlfDelay:Infinity});
@@ -36,9 +39,22 @@ for(const name of files){
     lineNumber++;
     if(!line.trim())continue;
     totalRecordsRead++;
-    let row;
-    try{row=JSON.parse(line);}
-    catch{throw new Error("strategy_tournament_history_corrupt_"+name+"_line_"+lineNumber);}
+    const parsed=parseStrategyHistoryJsonLine(line);
+    if(!parsed.ok){
+      corruptHistoryLineCount++;
+      if(corruptHistoryLineSamples.length<25){
+        corruptHistoryLineSamples.push({file:name,line:lineNumber,code:parsed.errorCode});
+      }
+      continue;
+    }
+    const row=parsed.value;
+    if(row===null||typeof row!=="object"||Array.isArray(row)){
+      nonObjectHistoryRecordCount++;
+      if(corruptHistoryLineSamples.length<25){
+        corruptHistoryLineSamples.push({file:name,line:lineNumber,code:"history_line_not_an_object"});
+      }
+      continue;
+    }
     if(row.recordType==="tabdeal_book"){
       const symbol=String(row.symbol||"").toUpperCase();
       if((!requestedSet||requestedSet.has(symbol))&&row.quoteUnit==="USDT")bookSnapshots.push(row);
@@ -100,6 +116,9 @@ if(universeSelection){
 report.historyFilesRead=files.length;
 report.historyRecordsRead=totalRecordsRead;
 report.historyCandlesRead=eligibleCandlesRead;
+report.historyCorruptLineCount=corruptHistoryLineCount;
+report.historyNonObjectRecordCount=nonObjectHistoryRecordCount;
+report.historyCorruptLineSamples=corruptHistoryLineSamples;
 report.dynamicUniverseManifest=dynamicUniverse?universePath:null;
 await import("node:fs/promises").then(({mkdir,writeFile})=>
   mkdir(path.dirname(outputPath),{recursive:true}).then(()=>
@@ -111,6 +130,9 @@ const lines=[
   "- Selected symbol count: "+(report.history?.symbolCount??0),
   "- Synchronized 4h bars: "+(report.history?.latestContiguousBars??0),
   "- OOS bars: "+(report.history?.oosBars??0),
+  "- Corrupt JSONL history lines skipped: "+corruptHistoryLineCount,
+  "- Non-object history records skipped: "+nonObjectHistoryRecordCount,
+  "- Quarantined invalid market series: "+(report.history?.excludedInvalidSymbolCount??0),
   "- Market manifest: "+(dynamicUniverse?"dynamic Tabdeal/Binance USDT Spot":"legacy history fallback"),
   "- Tournament universe mode: "+(universeSelection?.status||"not applied"),
   "- Local liquidity ranking ready: "+(universeSelection?.localLiquiditySelectionReady??false),
