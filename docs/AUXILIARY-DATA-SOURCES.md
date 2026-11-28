@@ -1,6 +1,6 @@
 # Verified auxiliary data sources — Tabdeal Spot research
 
-Status: **Binance/Kraken/Tabdeal market-data lanes are active; Alternative.me daily Bitcoin Fear & Greed is the only new auxiliary source cleared for scheduled context capture.** Coin Metrics Community and DefiLlama passed one-off technical probes but are excluded from recurring collection and strategy use until data-use rights are explicitly cleared. No new paid subscription or API key is added.
+Status: **Tabdeal is authoritative for local market eligibility and executable prices; Binance and Kraken are optional external research/history sources; Alternative.me daily Bitcoin Fear & Greed is approved only as low-frequency context.** Bitycle is now the highest-priority candidate for licensed local OHLCV / Toman-market data, but no API access or data-use rights have been approved yet. No paid subscription or new API key is authorized by this document.
 
 ## Data roles — do not confuse context with execution
 
@@ -8,7 +8,8 @@ Status: **Binance/Kraken/Tabdeal market-data lanes are active; Alternative.me da
 |---|---|---|---|
 | Global Spot OHLCV/trades/depth | Binance Spot Market Data Only | Primary external research history and market structure | Already integrated and runner-tested |
 | Independent Spot cross-check | Kraken Spot public REST/WebSocket | Cross-venue validation and independent historical check | Already integrated and runner-tested |
-| Local executable market | Tabdeal Spot public API/book | Symbol availability, quote unit, spread, local depth and final local-price confirmation | Partial; IRT meaning and depth sequence semantics remain unresolved |
+| Local executable market | Tabdeal Spot public API/book | Symbol availability, quote unit, spread, local depth and final local-price confirmation | Authoritative local venue; IRT meaning and depth sequence semantics remain unresolved |
+| Local OHLCV / cross-exchange context | Bitycle Cap / Business API | Potential historical OHLCV, local Toman pairs, market metadata, bid/ask, volume, spread and depth | Candidate only; API key, pricing, coverage, retention and automated-research rights require written confirmation |
 | Network/on-chain metrics | Coin Metrics Community API | Slow regime / network-flow context | Excluded from automation: Community data is non-commercial only |
 | DeFi / stablecoin context | DefiLlama free API | Daily/weekly ecosystem TVL and stablecoin regime context | Excluded from automation pending written permission |
 | Broad crypto sentiment | Alternative.me Fear & Greed API | Daily BTC-oriented sentiment context; never a stand-alone entry signal | PR #20 merged; initial push-triggered capture appended 3,217 daily observations across 106 monthly partitions; next scheduled event still needs verification |
@@ -26,9 +27,10 @@ The daily collector was merged in [PR #20](https://github.com/Mehran0960/tabdeal
 ## Priority sources
 
 ### Already active — market data
+- **Tabdeal Spot:** authoritative local source for eligible symbols, quote units, exchange filters, order books and final executable price checks. The public market endpoints currently support local metadata/depth/recent-trade capture; do not treat the capped recent-trades endpoint as a complete historical OHLCV feed.
 - **Binance Spot Market Data Only:** official unauthenticated public endpoints include klines, trades/aggregate trades, depth, book ticker and exchange metadata. The public research pipeline already uses Spot USDT candles. See [official endpoint scope](https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md).
 - **Kraken Spot:** independent Spot market data for OHLC/trades/order-book cross-checking. Apply endpoint-specific rate limits and preserve Kraken's native symbols/units. See [official API reference](https://docs.kraken.com/api/).
-- **Tabdeal:** only source for the final local quote, order book, symbol rules, account fee tier and order eligibility. An external quote must never become a Tabdeal fill price.
+- **Bitycle (priority investigation):** its public Cap Markets overview advertises historical OHLCV, exchange metadata, bid/ask, 24h volume, spread, liquidity/depth and Toman-based pairs across local and international exchanges. However, the currently exposed Markets endpoints we inspected document `/api/exchange/markets`, `/api/exchange/source_markets_frame` and `/api/exchange/market_sparklines`; the sparkline endpoint returns sampled price arrays for 24h/1w/1M/1y, not a documented full OHLC candle schema. The Business API requires an API key and directs developers to request access and plan details. Treat this as a potential data vendor only: first obtain written answers and a concrete endpoint/schema for full OHLCV (not just sampled sparklines), Tabdeal coverage, exact IRT/TMN/IRR units, history depth/granularity, timestamps, rate limits, uptime, retention/derived-use rights and price. Do not send credentials, subscribe or integrate before those terms are clear. Docs: https://docs.bitycle.com/ and https://docs.bitycle.com/cap/markets.
 
 ### Excluded pending data-use rights and approved low-frequency context
 - **Coin Metrics Community (excluded pending rights):** a one-off endpoint/schema probe passed in run [45866076255](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/45866076255). The Community tier is explicitly described as free for non-commercial use; this trading project must not use the data in scheduled collection or strategy features unless Coin Metrics confirms the intended use in writing. See [official API access terms](https://github.com/coinmetrics/product-docs/blob/master/docs/access-our-data/api/README.md) and [Community package limits](https://github.com/coinmetrics/product-docs/blob/master/docs/packages/coin-metrics-community-data.md). No recurring probe is enabled.

@@ -1,39 +1,39 @@
-# Dynamic Tabdeal rotation universe
+# Dynamic Tabdeal Spot rotation universe
 
-This module establishes the first dynamic universe boundary for research expansion.
+Status: **Tabdeal-first local discovery is implemented and the first expanded capture succeeded.** Binance is optional historical enrichment, not a market-eligibility dependency or execution venue.
 
-## Membership
+## Authoritative local universe
 
-A symbol is admitted only when all of the following hold:
+The collector reads Tabdeal `GET /exchangeInfo` and admits markets only when they are active Spot USDT pairs, have valid local lot-size / minimum-notional / tick-size rules, and are not excluded stablecoin/fiat proxies or leveraged-token products.
 
-- It is an active Spot market quoted in USDT on Tabdeal.
-- The exact same symbol is an active Spot USDT market on Binance. Binance permission sets are interpreted using the documented OR-within-set / AND-across-sets rule; a Spot permission set qualifies public market-data discovery even if an additional account group would be required to place a Binance order. Binance is not the execution venue.
-- Binance 24-hour quote turnover is at least 250,000 USDT and the 24-hour trade count is at least 500.
-- Tabdeal provides valid LOT_SIZE, minimum-notional and PRICE_FILTER rules.
-- The base asset is not a stablecoin/fiat quote proxy or a leveraged-token suffix.
+The latest verified capture (2026-11-28 19:52 UTC, GitHub Actions run [46183426049](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46183426049)) reported:
 
-The result is sorted by Binance quote turnover for inspection. This volume is only a discovery proxy; it is not substituted for Tabdeal-local liquidity, fees, spread or executable price.
+- 500 eligible Tabdeal USDT Spot markets; all 500 selected.
+- Local observation cap: 1,200; zero markets omitted, `coverageComplete=true`.
+- 344 of the 500 were cross-listed on Binance and therefore had optional external 4h history available.
+- The collector attempted fresh Tabdeal depth snapshots for the full selected local universe. A successful workflow is not proof every book was valid; use the sanitized run artifact's `validTabdealBooks` and `failedTabdealBooks` counts for that distinction.
+- No account endpoints, credentials, orders or funds were used.
 
-## Coverage safety
+The local universe is sorted deterministically by symbol. Binance listing, volume and trade count never filter or rank local Tabdeal markets.
 
-The initial research safety cap is 300 markets. It is not a hidden truncation: if more than 300 symbols qualify, the report sets `status=capacity_exceeded`, `coverageComplete=false`, and reports the number omitted. Downstream strategy research must refuse to make a complete-universe claim or authorize a trade from a capped result.
+## Optional historical enrichment
 
-The 300-market ceiling is a practical first-stage bound for historical data and local-book collection. It should be raised only after measured API weight, runner time, data storage and local book coverage demonstrate that the full eligible intersection can be collected without gaps or rate-limit pressure.
+- Binance Spot public Market Data Only is used for 4h OHLCV history where the same asset/quote pair is listed and active. It is not required for local discovery or Tabdeal book capture.
+- Historical capture is capped at 400 symbols per run (increased from 300 so the currently observed 344 cross-listed markets fit within the cap).
+- Backfill horizon is up to 730 days; incremental history is appended and deduplicated on the `signal-history` branch.
+- If Binance is unavailable, Tabdeal discovery and local-book capture continue. A symbol without enough external or independently verified local history is excluded from history-dependent tournament research; it is not assigned fabricated candles.
+- Kraken remains a separate cross-source research lane for supported symbols and intervals, not a local execution source.
 
-## Historical coverage
+If the number of Binance-cross-listed Tabdeal markets grows beyond 400, the collector must report the historical-coverage shortfall and the selection policy must be revisited; do not silently claim complete historical coverage. The 1,200 local observation cap and 400 history cap are separate controls.
 
-The dynamic history collector uses public Binance Spot 4h candles for up to 730 days and fetches fresh local Tabdeal order-book snapshots for every selected market. It runs on a four-hour schedule, appends deduplicated monthly history, and checkpoints each symbol's last confirmed closed candle.
+## IRT and other quote assets
 
-The initial tournament pool is restricted to the highest-liquidity symbols in the manifest with at least 2,000 individually stored 4h candles. The tournament then requires synchronized, gap-free contiguous candles across the selected set and admits at most 20 symbols in one comparison. A listing is not eligible just because it exists; newly listed or incomplete symbols must accumulate adequate history first.
+IRT and other non-USDT pairs are kept outside the USDT universe. The live watcher can observe IRT metadata/books, but IRT is not eligible for strategy comparison or automated execution until the quote denomination, settlement unit, conversion semantics and market-rule interpretation are independently verified. Never treat IRT, IRR and Toman as interchangeable.
 
-This is a staged research universe, not a claim that every Tabdeal Spot pair is covered. Binance 24h quote turnover selects the research priority order; it is not used as Tabdeal executable liquidity.
+## Research and execution boundaries
 
-## Boundaries
-
-- This is not a strategy and produces no buy/sell signal.
-- Binance 24-hour turnover is not Tabdeal turnover.
-- Binance candles are research inputs, never Tabdeal fills.
-- Each eventual Paper fill still needs a fresh Tabdeal local order book and realistic two-leg execution costs.
-- Assets not cross-listed on Binance are outside this first dynamic research intersection; the all-Tabdeal watcher continues to observe the broader local Spot market separately.
-- IRT remains excluded until its settlement unit is verified.
-- No private account data, API secrets, exchange orders or funds are used.
+- Market listing is not a buy/sell signal.
+- Binance/Kraken candles are research context, never Tabdeal executable prices.
+- Local spread, depth, fees, tick/lot rules, latency, partial fills and order eligibility must be evaluated using Tabdeal evidence.
+- A capped or stale data set cannot be described as complete.
+- No market-data collector can authorize a trade or bypass risk controls.

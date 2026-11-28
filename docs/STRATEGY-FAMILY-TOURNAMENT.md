@@ -12,13 +12,15 @@ All families may hold USDT cash when no eligible asset exists. None uses leverag
 
 ## Data and execution assumptions
 
-- Signal source: closed Binance Spot USDT 4h candles.
-- Universe: the latest dynamic manifest of active Tabdeal/Binance cross-listed USDT Spot markets, ordered by Binance 24h quote turnover; only symbols with at least 2,000 stored closed 4h candles are eligible, and up to 20 highest-priority symbols are compared on a synchronized gap-free contiguous segment.
-- Dynamic history is backfilled up to 730 days and refreshed every four hours. The manifest has a 200-market first-stage cap; if more than 200 qualify, the report marks coverage incomplete and blocks Paper review.
-- Simulated fills: next 4h candle open after the signal candle closes. The signal candle close is never used as a fill.
-- Portfolio: long-only, at most 100% in one selected asset, otherwise cash.
+- Historical signal data: closed Binance Spot USDT 4h candles, with Kraken used only as an independent cross-source reference where supported.
+- Local market universe: the latest Tabdeal-authoritative active Spot USDT manifest. Binance listing/volume does not decide whether a Tabdeal market belongs to the local universe.
+- Current observed universe (2026-11-28): 500 eligible Tabdeal USDT Spot markets, 344 Binance-cross-listed; up to 400 cross-listed symbols can receive optional Binance history per capture.
+- A symbol is research-eligible only when it has at least 2,000 individually stored closed 4h candles. The tournament compares at most 20 symbols on a synchronized, gap-free contiguous segment. Newly listed or incomplete symbols remain excluded until sufficient history exists.
+- Simulated historical fills: next 4h candle open after the signal candle closes. The signal candle close is never used as a fill.
+- Historical cross-exchange prices are not Tabdeal fills. A separate forward-Paper ledger must use fresh Tabdeal local bid/ask and realistic executable-book simulation.
+- Portfolio: long-only, at most 100% in one selected asset, otherwise USDT cash.
 - Initial virtual capital: 1,000 USDT.
-- Costs are charged on every order:
+- Costs charged on every order:
   - Base: 40 bps fee + 10 bps slippage.
   - Moderate: 50 bps fee + 25 bps slippage.
   - Severe: 75 bps fee + 50 bps slippage.
@@ -35,9 +37,9 @@ All families may hold USDT cash when no eligible asset exists. None uses leverag
 
 ## Known limitations
 
-- The dynamic collector covers only active Tabdeal/Binance cross-listed USDT Spot markets, up to 200 by discovery liquidity. It does not cover IRT markets or Tabdeal-only markets.
-- Binance candle prices are not Tabdeal executable quotes.
-- Historical order-book replay, account-specific fees, fee rebates, partial fills and latency are not included in this screen.
-- Early-closed exchange candles are excluded individually. Their missing interval remains a gap; the engine never fabricates or forward-fills an OHLC candle. The cross-market tournament still requires a sufficiently long synchronized contiguous segment.
+- Historical research still depends on cross-listed external candles for long lookback. Tabdeal-only markets are observed locally but do not yet have a validated 730-day local OHLCV source.
+- The current history cap is 400 symbols. If eligible cross-listed markets exceed it, the history subset is incomplete even when the local Tabdeal discovery universe is complete.
+- Historical order-book replay, account-specific fees, fee rebates, partial fills and real execution latency are not fully represented in this tournament.
+- Early-closed exchange candles are excluded individually. Their missing interval remains a gap; the engine never pads or forward-fills OHLC candles.
 - The model is a research comparison, not a forecast or expected daily return.
 - No private account data or credentials are read; no exchange orders are submitted; no funds move; live trading and Paper trading remain disabled by this tournament.
