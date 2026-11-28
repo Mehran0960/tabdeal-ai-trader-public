@@ -72,7 +72,7 @@ test("quarantines one symbol with a conflicting duplicate while retaining clean 
   assert.equal(history.excludedInvalidSymbolCount,1);
   assert.ok(history.excludedInvalidBySymbol.BTCUSDT.includes("conflicting_duplicate_candle"));
   assert.equal(history.symbols.includes("BTCUSDT"),false);
-  assert.deepEqual(history.symbols,["ETHUSDT","SOLUSDT","XRPUSDT","DOGEUSDT"]);
+  assert.deepEqual(history.symbols,["DOGEUSDT","ETHUSDT","SOLUSDT","XRPUSDT"]);
 });
 test("skips malformed non-object records while retaining valid symbol histories",()=>{
   const rows=makeRows({count:900});
