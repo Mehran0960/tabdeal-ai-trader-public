@@ -214,6 +214,11 @@ export function evaluateTabdealMvpShadow({
     executionGate: "BLOCKED_NO_RESEARCH_QUALIFIED_STRATEGY",
     ordersCreated: 0,
     liveTradingEnabled: false,
+    sourceHealth: {
+      krakenContext: {status: "not_checked", required: false},
+      tabdealMarketMetadata: {status: "not_checked", required: true},
+      tabdealOrderBook: {status: "not_checked", required: true}
+    },
     safety: {publicGetOnly: true, privateCredentialsUsed: false, accountDataRead: false,
       orderSubmissionAttempted: false, exchangeOrdersPlaced: 0, fundsMoved: false}
   };
@@ -249,6 +254,11 @@ export function evaluateTabdealMvpShadow({
       errorDetail: /^[A-Za-z0-9 _:-]+$/.test(safeMessage) ? safeMessage : "normalization_failed"
     };
   }
+  report.sourceHealth.krakenContext = {
+    status: report.data.status === "usable" ? "usable" : "unavailable",
+    required: false,
+    role: "independent_trend_context_only"
+  };
   try {
     const market = normalizeTabdealMarket(tabdealExchangeInfo);
     const book = normalizeTabdealBook(tabdealDepth, nowMs, bookRequestDurationMs);
@@ -257,12 +267,20 @@ export function evaluateTabdealMvpShadow({
       ...book,
       rules: market.rules
     };
+    report.sourceHealth.tabdealMarketMetadata = {status: "usable", required: true};
+    report.sourceHealth.tabdealOrderBook = {status: report.localMarket.status, required: true};
   } catch (error) {
     report.localMarket = {status: "invalid_or_unavailable", errorCode: errorCode(error, "tabdeal_market_invalid")};
+    report.sourceHealth.tabdealMarketMetadata = {
+      status: tabdealExchangeInfo === null ? "unavailable" : "invalid", required: true
+    };
+    report.sourceHealth.tabdealOrderBook = {
+      status: tabdealDepth === null ? "unavailable" : "invalid", required: true
+    };
   }
-  if (report.data.status !== "usable") {
-    report.executionGate = "BLOCKED_KRAKEN_DATA";
-  } else if (!["usable_snapshot"].includes(report.localMarket.status)) {
+  // Kraken is optional context; it cannot disable local Tabdeal monitoring.
+  // Strategy qualification remains a separate mandatory promotion gate.
+  if (!["usable_snapshot"].includes(report.localMarket.status)) {
     report.executionGate = "BLOCKED_TABDEAL_LOCAL_BOOK";
   }
   // A research failure always vetoes execution, even when the current trend looks bullish.
