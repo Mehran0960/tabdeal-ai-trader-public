@@ -30,6 +30,15 @@
 - Binance is optional history enrichment; Alternative.me is optional daily sentiment context; Bitycle is pending written technical, rights and pricing confirmation. No one provider is a global prerequisite.
 - GitHub Actions jobs must not depend on unrelated workflow success except for true data lineage. Failure of a downstream consumer must not prevent upstream collectors or sibling consumers. Use isolated concurrency groups and bounded retries.
 - No change in this resilience work authorizes live orders, weakens strategy gates, or changes the one-minute local capture cadence.
+# Read-only account fee verification — 2026-11-28
+
+- Signed GET `/account` returned HTTP 200, account type `SPOT`, and `canTrade=true`.
+- Account-level commission fields returned `makerCommission=40` and `takerCommission=40`, normalized as **40 bps (0.40%) per filled order**. This confirms the current account's Maker and Taker rates at the audit time; it does not prove a future tier cannot change.
+- GET `/openOrders?symbol=PAXGUSDT` succeeded and returned zero open orders.
+- GET `/order` used only the fixed synthetic client ID and returned documented API code 1204 (order not found), as expected.
+- Audit run: [46194026207](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46194026207). Only signed GET requests were sent; no POST, cancellation, transfer, withdrawal or funds movement occurred. Balance values, order details and credentials were not extracted or logged.
+- The tournament base fee is now aligned with the observed 40 bps account rate. Slippage remains a conservative model assumption and must still be measured from actual local fills before any live promotion.
+
 # Forward-Paper portfolio bot — 2026-11-28
 
 ## Historical strategy universe selection — 2026-11-29
@@ -55,8 +64,8 @@
 
 - Added `src/tabdeal-paper-bot.js` as a persistent single-position, long-only virtual portfolio engine. It reuses the established risk calculator and paper order-book walker; it does not read account credentials or submit exchange orders.
 - The deployed `tabdeal-mvp-shadow` Worker now has a source change to run one serialized Paper portfolio tick after its per-symbol data/signal jobs. D1 persistence is defined in migration `0006_tabdeal_paper_bot.sql`; the status route is `GET /market-data/paper-bot`.
-- Registered virtual seed: 100 USDT; risk 0.25% per entry; max exposure 20%; daily-loss stop 2%; maximum drawdown stop 20%; fee assumption 40 bps per side; latency buffer 5 bps; max slippage 25 bps; max spread 30 bps; min two-sided depth 1,000 USDT within 0.25%; stop 2 ATR; target 3R.
-- These are Paper assumptions, not the user's exchange balance or verified personal fee tier. At most one virtual long position is held. Exits that cannot be fully filled in the local book stay pending; no simulated fill is fabricated.
+- Registered virtual seed: 100 USDT; risk 0.25% per entry; max exposure 20%; daily-loss stop 2%; maximum drawdown stop 20%; account-verified Maker/Taker commission 40 bps per filled order; latency buffer 5 bps; max slippage 25 bps; max spread 30 bps; min two-sided depth 1,000 USDT within 0.25%; stop 2 ATR; target 3R.
+- Risk, capital, slippage and spread values are Paper assumptions, not the user's exchange balance or risk settings. The 40 bps per-order commission is verified against the current account-level Maker/Taker fields by a signed read-only audit. At most one virtual long position is held. Exits that cannot be fully filled in the local book stay pending; no simulated fill is fabricated.
 - **Not promoted to live:** previous historical strategy screening has zero candidates that pass all research gates. The new Paper portfolio tests the operational loop and will require completed forward trades and net-of-cost evaluation before any separate strategy review. Do not loosen gates to manufacture trades.
 - Safety invariant: `liveTradingEnabled=false`, zero exchange orders, no private account requests, no credentials, and no movement of funds.
 

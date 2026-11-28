@@ -81,7 +81,8 @@ test("performs only three signed GETs and discards all sensitive response fields
       const path=new URL(url).pathname;
       if(path.endsWith("/account")) return {
         ok:true,status:200,text:async()=>JSON.stringify({
-          accountType:"SPOT",canTrade:true,balances:[{asset:"USDT",free:"98765.43",freeze:"0"}]
+          accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40,
+          balances:[{asset:"USDT",free:"98765.43",freeze:"0"}]
         })
       };
       if(path.endsWith("/openOrders")) return {
@@ -104,11 +105,16 @@ test("performs only three signed GETs and discards all sensitive response fields
   assert.equal(new URL(calls[1].url).searchParams.get("symbol"),"PAXGUSDT");
   assert.equal(new URL(calls[2].url).searchParams.get("origClientOrderId"),fakeId);
   assert.ok(calls.every(c=>c.options.headers["X-MBX-APIKEY"]==="test-key"));
-  assert.equal(report.status,"SIGNED_ACCOUNT_OPEN_ORDERS_AND_ORDER_LOOKUP_CONFIRMED");
+  assert.equal(report.status,"SIGNED_ACCOUNT_OPEN_ORDERS_ORDER_LOOKUP_AND_FEES_CONFIRMED");
   assert.equal(report.accountRead.canTrade,true);
+  assert.equal(report.accountRead.makerCommissionBps,40);
+  assert.equal(report.accountRead.takerCommissionBps,40);
+  assert.equal(report.commissionScheduleAvailable,true);
   assert.equal(report.openOrdersRead.openOrderCount,1);
   assert.equal(report.orderLookupRead.found,false);
   assert.equal(Number(report.orderLookupRead.apiErrorCode),1204);
+  assert.equal(safeAuditSummary(report).makerCommissionBps,40);
+  assert.equal(safeAuditSummary(report).takerCommissionBps,40);
   const safe=JSON.stringify(safeAuditSummary(report));
   for(const privateValue of ["98765.43","3658.12","private-order-id","test-secret","Order does not exist"]) {
     assert.equal(safe.includes(privateValue),false);
@@ -130,10 +136,33 @@ test("only classifies the documented Tabdeal code 1204 as order-not-found",async
       return {ok:false,status:404,text:async()=>JSON.stringify({code:1217,msg:"Method not allowed"})};
     }
   });
-  assert.equal(report.status,"ACCOUNT_AND_OPEN_ORDERS_OK_ORDER_LOOKUP_FAILED");
+  assert.equal(report.status,"ACCOUNT_AND_OPEN_ORDERS_OK_COMMISSION_FIELDS_MISSING");
   assert.equal(report.orderLookupRead.ok,false);
   assert.equal(report.orderLookupRead.result,"unclassified_order_lookup_404");
   assert.equal(report.orderLookupRead.apiErrorCode,1217);
+});
+
+test("treats missing account commission fields as unverified, never as zero fee",async()=>{
+  let calls=0;
+  const report=await runTabdealTradeReadAudit({
+    apiKey:"key",apiSecret:"secret",
+    fetchImpl:async()=>{
+      calls++;
+      if(calls===1)return {
+        ok:true,status:200,
+        text:async()=>JSON.stringify({accountType:"SPOT",canTrade:true,balances:[{asset:"USDT",free:"private"}]})
+      };
+      if(calls===2)return {ok:true,status:200,text:async()=>JSON.stringify([])};
+      return {ok:false,status:404,text:async()=>JSON.stringify({code:1204,msg:"Order not found"})};
+    }
+  });
+  assert.equal(report.accountRead.ok,true);
+  assert.equal(report.accountRead.makerCommissionBps,null);
+  assert.equal(report.accountRead.takerCommissionBps,null);
+  assert.equal(report.commissionScheduleAvailable,false);
+  assert.equal(report.status,"SIGNED_READS_OK_COMMISSION_FIELDS_MISSING");
+  const safe=JSON.stringify(safeAuditSummary(report));
+  assert.equal(safe.includes("private"),false);
 });
 
 test("preserves endpoint failures without logging provider message bodies",async()=>{
@@ -147,7 +176,7 @@ test("preserves endpoint failures without logging provider message bodies",async
       return {ok:false,status:401,text:async()=>JSON.stringify({code:-2015,msg:"private provider message"})};
     }
   });
-  assert.equal(report.status,"ACCOUNT_AND_OPEN_ORDERS_OK_ORDER_LOOKUP_FAILED");
+  assert.equal(report.status,"ACCOUNT_AND_OPEN_ORDERS_OK_COMMISSION_FIELDS_MISSING");
   assert.equal(report.orderLookupRead.httpStatus,401);
   assert.equal(JSON.stringify(safeAuditSummary(report)).includes("private provider message"),false);
 });
