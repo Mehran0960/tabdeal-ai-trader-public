@@ -1410,10 +1410,91 @@ async function runTabdealPaperRetention(env, nowMs = Date.now()) {
   return Number(result.meta?.changes || 0);
 }
 
+
+async function runTabdealCloudflareReadOnlyAuthDiagnostic(env, fetchImpl = fetch, nowMs = Date.now()) {
+  const apiKey = env.TABDEAL_API_KEY;
+  const apiSecret = env.TABDEAL_API_SECRET;
+  if (typeof apiKey !== "string" || !apiKey.trim() ||
+      typeof apiSecret !== "string" || !apiSecret.trim()) {
+    return {status: "credentials_missing", credentialsPresent: {
+      apiKey: typeof apiKey === "string" && !!apiKey.trim(),
+      apiSecret: typeof apiSecret === "string" && !!apiSecret.trim()
+    }, accountRead: {ok: false, result: "not_attempted"},
+    ordersSubmitted: false, fundsMoved: false};
+  }
+  if (!Number.isSafeInteger(nowMs) || nowMs <= 0) {
+    return {status: "diagnostic_clock_invalid", accountRead: {ok: false, result: "not_attempted"},
+      ordersSubmitted: false, fundsMoved: false};
+  }
+  try {
+    const query = new URLSearchParams({timestamp: String(nowMs), recvWindow: "5000"});
+    const key = await crypto.subtle.importKey(
+      "raw", new TextEncoder().encode(apiSecret),
+      {name: "HMAC", hash: "SHA-256"}, false, ["sign"]
+    );
+    const signatureBytes = new Uint8Array(await crypto.subtle.sign(
+      "HMAC", key, new TextEncoder().encode(query.toString())
+    ));
+    const signature = Array.from(signatureBytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    const response = await fetchImpl(
+      TABDEAL_API + "/account?" + query.toString() + "&signature=" + signature,
+      {method: "GET", headers: {accept: "application/json", "X-MBX-APIKEY": apiKey},
+        redirect: "error", signal: AbortSignal.timeout(10_000)}
+    );
+    if (!response.ok) {
+      return {status: "signed_account_read_failed", credentialsPresent: {apiKey: true, apiSecret: true},
+        accountRead: {ok: false, httpStatus: response.status, result: "http_error"},
+        ordersSubmitted: false, fundsMoved: false};
+    }
+    const payload = await response.json();
+    if (!isRecord(payload)) {
+      return {status: "signed_account_read_invalid_response",
+        credentialsPresent: {apiKey: true, apiSecret: true},
+        accountRead: {ok: false, httpStatus: response.status, result: "unexpected_schema"},
+        ordersSubmitted: false, fundsMoved: false};
+    }
+    return {
+      status: "signed_account_read_confirmed",
+      checkedAt: new Date(nowMs).toISOString(),
+      credentialsPresent: {apiKey: true, apiSecret: true},
+      accountRead: {ok: true, httpStatus: response.status,
+        accountType: typeof payload.accountType === "string" ? payload.accountType : null,
+        canTrade: typeof payload.canTrade === "boolean" ? payload.canTrade : null},
+      securityClass: "TRADE_READ_ONLY",
+      ordersSubmitted: false, cancelAttempted: false, fundsMoved: false,
+      balancesExtracted: false, balancesLogged: false, credentialsLogged: false
+    };
+  } catch {
+    return {status: "signed_account_read_error", credentialsPresent: {apiKey: true, apiSecret: true},
+      accountRead: {ok: false, result: "network_or_signing_error"},
+      ordersSubmitted: false, fundsMoved: false};
+  }
+}
+
+function constantTimeTokenMatch(expected, supplied) {
+  if (typeof expected !== "string" || !expected || typeof supplied !== "string") return false;
+  const encoder = new TextEncoder();
+  const a = encoder.encode(expected), b = encoder.encode(supplied);
+  let diff = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) diff |= (a[i] || 0) ^ (b[i] || 0);
+  return diff === 0;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method !== "GET") return json({error: "method_not_allowed"}, 405);
+    if (url.pathname === "/internal/diagnostics/tabdeal-auth") {
+      const expectedToken = env.TABDEAL_DIAGNOSTIC_TOKEN;
+      const authorization = request.headers.get("authorization") || "";
+      const suppliedToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+      if (request.method !== "GET" || url.search || !constantTimeTokenMatch(expectedToken, suppliedToken)) {
+        return json({error: "not_found"}, 404);
+      }
+      const result = await runTabdealCloudflareReadOnlyAuthDiagnostic(env);
+      return json(result, result.status === "signed_account_read_confirmed" ? 200 : 503);
+    }
     if (url.pathname === "/market-data/health") {
       const symbol = String(url.searchParams.get("symbol") || TRADE_STREAM_SYMBOL).trim().toUpperCase();
       if (!TABDEAL_PAPER_WATCHLIST.includes(symbol)) return json({error: "symbol_not_allowlisted"}, 400);
