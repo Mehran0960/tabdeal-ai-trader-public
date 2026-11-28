@@ -234,7 +234,7 @@ const lines=[
   "- Universe coverage complete: "+(report.universeCoverage?.coverageComplete??"not supplied"),
   "- Candidate markets in manifest: "+(report.universeCoverage?.selectedMarketCount??"n/a"),
   "- Paper review block: "+(report.paperReviewBlockReason||"none"),
-  "- Model families: relative value, cross-sectional momentum, hybrid",
+  "- Model families: relative value, cross-sectional momentum, hybrid, Donchian 55/20 breakout",
   "- Cost cases: base / moderate / severe",
   "- Paper enabled: no","- Live trading enabled: no","- Exchange orders placed: 0","","### Results"
 ];

@@ -1,3 +1,11 @@
+## Independent Donchian breakout family — 2026-11-29
+
+- Added a fourth pre-registered long-only Spot strategy family, 55/20 Donchian channel breakout, to diversify the logic beyond the three existing EMA-trend-conditioned relative/momentum families.
+- Entry: closed 4h close exceeds the highest high of the prior 55 closed bars by at least 0.10 ATR(20). Exit: closed 4h close falls to or below the lowest low of the prior 20 bars. Rotation to a different fresh breakout requires a six-bar minimum hold and at least 0.50 ATR stronger breakout strength.
+- Channel bounds use only prior bars; ATR includes the current completed bar. Signals execute at the next bar open under the same fee/slippage model as other families. No intrabar forward-looking fill is introduced.
+- The family is evaluated across base/moderate/severe costs, with the global Benjamini-Hochberg correction expanded to all 12 strategy/cost hypotheses. Existing drawdown, net-return, equal-weight, minimum-trade, window-consistency and FDR gates are unchanged.
+- These are fixed research parameters, not a claim that the strategy is profitable. No parameter tuning is performed against the inspected OOS holdout. Paper promotion remains blocked pending all gates and a separate point-in-time / prospective validation.
+
 ## Dual-track research — 2026-11-29
 
 - The tournament runs a primary shortlist using Tabdeal-local two-sided liquidity and a second independent history-coverage shortlist (up to 20 symbols) when it adds symbols beyond the local shortlist.
