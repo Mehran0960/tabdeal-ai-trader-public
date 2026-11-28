@@ -56,10 +56,13 @@ function historyCounts(candleRows,nowMs){
     const open=Number(row.openTimeMs),closeTime=Number(row.closeTimeMs);
     if(!/^[A-Z0-9]{2,20}USDT$/.test(symbol)||
        !Number.isSafeInteger(open)||!Number.isSafeInteger(closeTime)||
-       open<=0||open%14_400_000!==0||closeTime<open||
-       closeTime>=open+14_400_000||closeTime>=nowMs)continue;
+       open<=0||open%14_400_000!==0||closeTime!==open+14_400_000-1||
+       closeTime>=nowMs)continue;
     const openPrice=Number(row.open),high=Number(row.high),low=Number(row.low),close=Number(row.close);
+    const baseVolume=Number(row.baseVolume),tradeCount=Number(row.tradeCount);
     if(![openPrice,high,low,close].every(positive)||
+       !finite(baseVolume)||baseVolume<0||
+       !Number.isSafeInteger(tradeCount)||tradeCount<0||
        high<Math.max(openPrice,close,low)||low>Math.min(openPrice,close,high))continue;
     if(!bySymbol.has(symbol))bySymbol.set(symbol,new Set());
     bySymbol.get(symbol).add(open);
