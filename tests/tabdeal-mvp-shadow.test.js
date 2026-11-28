@@ -4,7 +4,8 @@ import {
   evaluateTabdealMvpShadow, buildShadowHealth, runTabdealLocalPaperCapture,
   updateTabdealLocalPaperMarkouts, aggregateTabdealTradeCandles,
   buildTabdealRecentTradeCandles, TABDEAL_PAPER_WATCHLIST,
-  pollTabdealSpotTrades, shouldRunTabdealDailyRetention
+  pollTabdealSpotTrades, shouldRunTabdealDailyRetention,
+  isTabdealFiveMinuteEvaluationDue
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
 const interval = 4 * 60 * 60 * 1000;
@@ -203,6 +204,7 @@ test("local forward-paper capture records WAIT without account access or exchang
         bind(...values){params=values;return bound;},
         async first(){
           if(sql.includes("SELECT last_successful_poll_at_ms"))return state;
+          if(sql.includes("SELECT minute_open_ms FROM tabdeal_spot_candles_1m"))return {minute_open_ms:start+239*60_000};
           if(sql.includes("SELECT candle_open_ms FROM tabdeal_local_paper_signals"))return null;
           if(sql.includes("SELECT COUNT(*) AS evaluation_count"))return {
             evaluation_count:1,buy_candidate_count:0,paper_entry_count:0,
@@ -379,6 +381,7 @@ test("paper capture records the requested symbol independently",async()=>{
     bind(...values){params=values;return q;},
     async first(){
       if(sql.includes("SELECT last_successful_poll_at_ms"))return state;
+      if(sql.includes("SELECT minute_open_ms FROM tabdeal_spot_candles_1m"))return {minute_open_ms:start+239*60_000};
       if(sql.includes("SELECT candle_open_ms FROM tabdeal_local_paper_signals"))return null;
       throw new Error("unexpected_first_query");
     },
@@ -448,6 +451,50 @@ test("quiet recent-trade windows keep explicit no-trade bars without loosening s
 test("PAXGUSDT is the only added gold-backed research candidate; XAUT is not implicitly enabled",()=>{
   assert.ok(TABDEAL_PAPER_WATCHLIST.includes("PAXGUSDT"));
   assert.equal(TABDEAL_PAPER_WATCHLIST.includes("XAUTUSDT"),false);
+});
+
+
+test("local Paper evaluation runs only after a complete five-minute close", () => {
+  assert.equal(isTabdealFiveMinuteEvaluationDue(Date.parse("2026-11-28T12:04:00.000Z")), true);
+  assert.equal(isTabdealFiveMinuteEvaluationDue(Date.parse("2026-11-28T12:03:00.000Z")), false);
+  assert.equal(isTabdealFiveMinuteEvaluationDue(Date.parse("2026-11-28T12:05:00.000Z")), false);
+  assert.equal(isTabdealFiveMinuteEvaluationDue("invalid"), false);
+});
+
+test("local Paper capture skips non-five-minute closes before loading 240 candles", async () => {
+  const nowMs = Date.parse("2026-11-28T12:04:05.000Z");
+  const state = {
+    last_successful_poll_at_ms: nowMs - 5_000,
+    last_trade_time_ms: nowMs - 5_000,
+    continuity_epoch: 0,
+    last_poll_status: "captured"
+  };
+  const queries = [];
+  const DB = {
+    prepare(sql) {
+      const statement = {
+        bind() { return statement; },
+        async first() {
+          queries.push(sql);
+          if (sql.includes("SELECT last_successful_poll_at_ms")) return state;
+          if (sql.includes("SELECT minute_open_ms FROM tabdeal_spot_candles_1m")) {
+            return {minute_open_ms: Date.parse("2026-11-28T12:03:00.000Z")};
+          }
+          throw new Error("unexpected_first_query");
+        },
+        async all() {
+          queries.push(sql);
+          throw new Error("240_candle_query_must_not_run");
+        }
+      };
+      return statement;
+    }
+  };
+  const result = await runTabdealLocalPaperCapture({DB}, {nowMs, symbol: "BTCUSDT"});
+  assert.equal(result.status, "skipped");
+  assert.equal(result.reason, "awaiting_five_minute_close");
+  assert.equal(result.exchangeOrdersCreated, 0);
+  assert.equal(queries.some(sql => sql.includes("ORDER BY minute_open_ms DESC LIMIT 240")), false);
 });
 
 test("daily paper retention runs once at 00:00 UTC and not on ordinary minute ticks",()=>{
