@@ -1055,21 +1055,6 @@ export async function runTabdealLocalPaperCapture(env, {nowMs = Date.now(), symb
     JSON.stringify(quality), bookJson, nowMs, nowMs
   ).run();
 
-  await env.DB.prepare(
-    "DELETE FROM tabdeal_local_paper_signals WHERE symbol=? AND candle_open_ms < ?"
-  ).bind(symbol, nowMs - 30 * 24 * 60 * 60_000).run();
-
-  const stats = await env.DB.prepare(
-    "SELECT COUNT(*) AS evaluation_count," +
-    "SUM(CASE WHEN signal='BUY_CANDIDATE' THEN 1 ELSE 0 END) AS buy_candidate_count," +
-    "SUM(CASE WHEN paper_eligible=1 THEN 1 ELSE 0 END) AS paper_entry_count," +
-    "SUM(CASE WHEN markout_60m_net_bps_fee10 IS NOT NULL THEN 1 ELSE 0 END) AS completed_60m_count," +
-    "AVG(markout_60m_net_bps_fee10) AS avg_60m_net_bps_fee10," +
-    "AVG(markout_60m_net_bps_fee20) AS avg_60m_net_bps_fee20," +
-    "AVG(markout_60m_net_bps_fee40) AS avg_60m_net_bps_fee40 " +
-    "FROM tabdeal_local_paper_signals WHERE symbol=? AND strategy_version=?"
-  ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY).first();
-
   return {
     symbol,
     status: analysis.status,
@@ -1082,7 +1067,8 @@ export async function runTabdealLocalPaperCapture(env, {nowMs = Date.now(), symb
       virtualNotionalUsdt: paperEligible ? TABDEAL_LOCAL_PAPER_NOTIONAL_USDT : null,
       feeScenariosBpsPerSide: TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS,
       markoutHorizonsMinutes: [5, 15, 60],
-      summary: stats || null
+      summary: null,
+      summaryDeferredToReadEndpoint: true
     },
     liveTradingEnabled: false,
     exchangeOrdersCreated: 0
@@ -1384,6 +1370,23 @@ async function readTabdealWatchlistSummary(env) {
   };
 }
 
+export function shouldRunTabdealDailyRetention(event, nowMs = Date.now()) {
+  const raw = Number(event?.scheduledTime);
+  const scheduledAtMs = Number.isSafeInteger(raw) && raw > 0
+    ? (raw < 1_000_000_000_000 ? raw * 1000 : raw)
+    : nowMs;
+  const date = new Date(scheduledAtMs);
+  return date.getUTCHours() === 0 && date.getUTCMinutes() === 0;
+}
+
+async function runTabdealPaperRetention(env, nowMs = Date.now()) {
+  const cutoff = nowMs - 30 * 24 * 60 * 60_000;
+  const result = await env.DB.prepare(
+    "DELETE FROM tabdeal_local_paper_signals WHERE candle_open_ms < ?"
+  ).bind(cutoff).run();
+  return Number(result.meta?.changes || 0);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1478,6 +1481,14 @@ export default {
     });
 
     await Promise.allSettled(symbolTasks);
+    if (shouldRunTabdealDailyRetention(event)) {
+      try {
+        const deleted = await runTabdealPaperRetention(env);
+        console.info("TABDEAL_PAPER_RETENTION " + JSON.stringify({deleted}));
+      } catch (error) {
+        console.error("tabdeal_paper_retention_failed", String(error?.message || error));
+      }
+    }
     try {
       const paperBot = await runTabdealPaperBot(env);
       console.info("TABDEAL_FORWARD_PAPER_BOT " + JSON.stringify(paperBot));

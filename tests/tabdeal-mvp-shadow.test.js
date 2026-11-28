@@ -4,7 +4,7 @@ import {
   evaluateTabdealMvpShadow, buildShadowHealth, runTabdealLocalPaperCapture,
   updateTabdealLocalPaperMarkouts, aggregateTabdealTradeCandles,
   buildTabdealRecentTradeCandles, TABDEAL_PAPER_WATCHLIST,
-  pollTabdealSpotTrades
+  pollTabdealSpotTrades, shouldRunTabdealDailyRetention
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
 const interval = 4 * 60 * 60 * 1000;
@@ -380,10 +380,6 @@ test("paper capture records the requested symbol independently",async()=>{
     async first(){
       if(sql.includes("SELECT last_successful_poll_at_ms"))return state;
       if(sql.includes("SELECT candle_open_ms FROM tabdeal_local_paper_signals"))return null;
-      if(sql.includes("SELECT COUNT(*) AS evaluation_count"))return {
-        evaluation_count:1,buy_candidate_count:0,paper_entry_count:0,
-        completed_60m_count:0,avg_60m_net_bps_fee10:null,
-        avg_60m_net_bps_fee20:null,avg_60m_net_bps_fee40:null};
       throw new Error("unexpected_first_query");
     },
     async all(){
@@ -452,4 +448,10 @@ test("quiet recent-trade windows keep explicit no-trade bars without loosening s
 test("PAXGUSDT is the only added gold-backed research candidate; XAUT is not implicitly enabled",()=>{
   assert.ok(TABDEAL_PAPER_WATCHLIST.includes("PAXGUSDT"));
   assert.equal(TABDEAL_PAPER_WATCHLIST.includes("XAUTUSDT"),false);
+});
+
+test("daily paper retention runs once at 00:00 UTC and not on ordinary minute ticks",()=>{
+  assert.equal(shouldRunTabdealDailyRetention({scheduledTime:Date.parse("2026-11-28T00:00:00.000Z")}),true);
+  assert.equal(shouldRunTabdealDailyRetention({scheduledTime:Date.parse("2026-11-28T00:01:00.000Z")}),false);
+  assert.equal(shouldRunTabdealDailyRetention({scheduledTime:Date.parse("2026-11-28T12:00:00.000Z")}),false);
 });
