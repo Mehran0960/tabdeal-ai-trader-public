@@ -11,7 +11,7 @@ export async function runSellAllFromEnvironment(env = process.env, fetchImpl = f
     orderType: env.TABDEAL_SELL_ORDER_TYPE || "LIMIT",
     confirmLiveSell: env.TABDEAL_SELL_CONFIRM === "true",
     confirmedQuantity: env.TABDEAL_SELL_CONFIRM_QUANTITY || "",
-    runId: env.GITHUB_RUN_ID,
+    runId: env.TABDEAL_SELL_RUN_ID || env.GITHUB_RUN_ID,
     repository: env.GITHUB_REPOSITORY,
     commitSha: env.GITHUB_SHA,
     githubToken: env.GITHUB_TOKEN,
