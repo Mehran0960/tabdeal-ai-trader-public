@@ -1,3 +1,11 @@
+## Research-history fault isolation — 2026-11-29
+
+- A malformed candle, symbol/base mismatch, or conflicting duplicate quarantines only that instrument's entire history series for the current tournament. Clean symbols continue through the shared aligned-history screen.
+- Valid early-closed or currently open candles are excluded without being forward-filled; their gaps remain visible. No synthetic bar is created.
+- Malformed JSONL lines and non-object records are skipped with bounded file/line diagnostics in the tournament artifact; they no longer abort unrelated history analysis.
+- After quarantine, at least three clean, sufficiently aligned symbols are still required. If fewer remain, the report is `data_not_ready`; thresholds are not relaxed.
+- The report includes invalid-record counts, quarantined symbols and reason codes so a degraded result is visible rather than silently presented as complete.
+
 ## Independent components and failure domains — 2026-11-29
 
 - Every collector, provider adapter, market-universe builder, research engine, strategy tournament, sentiment feed, Paper ledger and reporting job is an independently scheduled/failable component. No provider outage may cancel unrelated collection or evaluation jobs.
