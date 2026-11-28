@@ -1,8 +1,7 @@
 export const TABDEAL_ROTATION_UNIVERSE_POLICY = Object.freeze({
   quoteAsset: "USDT",
-  minimumBinanceQuoteVolumeUsdt: 250_000,
-  minimumBinanceTradeCount24h: 500,
-  maximumResearchMarkets: 300,
+  maximumObservationMarkets: 1200,
+  maximumHistoryMarkets: 300,
   excludedBaseAssets: Object.freeze([
     "USDT", "USDC", "BUSD", "FDUSD", "TUSD", "USDP", "DAI", "USDE",
     "USDD", "UST", "USTC", "EUR", "TRY", "BRL", "GBP", "AUD"
@@ -14,7 +13,6 @@ export const TABDEAL_ROTATION_UNIVERSE_POLICY = Object.freeze({
 
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const positive = value => Number.isFinite(Number(value)) && Number(value) > 0;
-const nonNegative = value => Number.isFinite(Number(value)) && Number(value) >= 0;
 
 function hasSpotPermission(market) {
   const sets = market?.permissionSets;
@@ -73,161 +71,55 @@ function isLeveragedOrExcludedBase(baseAsset) {
 }
 
 /**
- * Build a conservative, auditable research universe from the intersection of
- * active Tabdeal Spot USDT markets and active Binance Spot USDT markets.
- * The volume threshold is a liquidity screen, not a return signal.
- *
- * If the eligible intersection exceeds the safety cap, the result explicitly
- * reports incomplete coverage. Callers must not treat a capped list as a
- * complete market scan or authorize a trade from it.
+ * Tabdeal is authoritative for local market coverage. Binance is optional
+ * historical-candle enrichment only; it never gates or ranks local markets.
  */
-export function buildTabdealRotationUniverse({
-  tabdealExchangeInfo,
-  binanceExchangeInfo,
-  binanceTickers24h,
-  minimumQuoteVolumeUsdt = TABDEAL_ROTATION_UNIVERSE_POLICY.minimumBinanceQuoteVolumeUsdt,
-  minimumTradeCount24h = TABDEAL_ROTATION_UNIVERSE_POLICY.minimumBinanceTradeCount24h,
-  maximumMarkets = TABDEAL_ROTATION_UNIVERSE_POLICY.maximumResearchMarkets
-} = {}) {
-  if (!positive(minimumQuoteVolumeUsdt) || !Number.isSafeInteger(minimumTradeCount24h) ||
-      minimumTradeCount24h < 0 || !Number.isSafeInteger(maximumMarkets) ||
-      maximumMarkets < 1 || maximumMarkets > 1200) {
+export function buildTabdealRotationUniverse({tabdealExchangeInfo,binanceExchangeInfo=null,
+  binanceTickers24h=null,maximumMarkets=TABDEAL_ROTATION_UNIVERSE_POLICY.maximumObservationMarkets}={}) {
+  if(!Number.isSafeInteger(maximumMarkets)||maximumMarkets<1||
+     maximumMarkets>TABDEAL_ROTATION_UNIVERSE_POLICY.maximumObservationMarkets)
     throw new Error("rotation_universe_policy_invalid");
+  const tabdeal=indexMarkets(tabdealExchangeInfo,"tabdeal");
+  const binanceRows=record(binanceExchangeInfo)&&Array.isArray(binanceExchangeInfo.symbols)?binanceExchangeInfo.symbols:[];
+  const binance=indexMarkets(binanceRows,"binance"),tickers=new Map();
+  if(Array.isArray(binanceTickers24h))for(const t of binanceTickers24h){
+    if(record(t)&&typeof t.symbol==="string"&&!tickers.has(t.symbol.trim().toUpperCase()))
+      tickers.set(t.symbol.trim().toUpperCase(),t);
   }
-  if (!record(binanceExchangeInfo) || !Array.isArray(binanceExchangeInfo.symbols)) {
-    throw new Error("rotation_universe_binance_exchange_info_invalid");
+  const excluded={inactiveOrNonSpot:0,unsupportedQuote:0,excludedBaseAsset:0,invalidMarketRules:0,duplicateMetadata:0};
+  const eligible=[];
+  for(const symbol of [...tabdeal.bySymbol.keys()].sort()){
+    const local=tabdeal.bySymbol.get(symbol);
+    if(local.status!=="TRADING"||local.isSpotTradingAllowed!==true||!hasSpotPermission(local)){excluded.inactiveOrNonSpot++;continue;}
+    const quoteAsset=String(local.quoteAsset||"").toUpperCase();
+    if(quoteAsset!==TABDEAL_ROTATION_UNIVERSE_POLICY.quoteAsset){excluded.unsupportedQuote++;continue;}
+    if(tabdeal.duplicates.has(symbol)){excluded.duplicateMetadata++;continue;}
+    const baseAsset=String(local.baseAsset||"").toUpperCase();
+    if(!/^[A-Z0-9]{2,20}$/.test(baseAsset)||isLeveragedOrExcludedBase(baseAsset)){excluded.excludedBaseAsset++;continue;}
+    const rules=marketRules(local);
+    if(!rules.ready){excluded.invalidMarketRules++;continue;}
+    const remote=binance.bySymbol.get(symbol);
+    const binanceHistoryAvailable=Boolean(remote&&remote.status==="TRADING"&&remote.isSpotTradingAllowed===true&&
+      hasSpotPermission(remote)&&String(remote.quoteAsset||"").toUpperCase()===quoteAsset&&
+      String(remote.baseAsset||"").toUpperCase()===baseAsset);
+    const ticker=tickers.get(symbol);
+    eligible.push({symbol,baseAsset,quoteAsset,quoteUnit:quoteAsset,marketRules:rules,
+      tabdealMarketStatus:local.status,binanceHistoryAvailable,
+      binanceQuoteVolumeUsdt:positive(ticker?.quoteVolume)?Number(ticker.quoteVolume):null,
+      binanceTradeCount24h:Number.isSafeInteger(Number(ticker?.count))?Number(ticker.count):null});
   }
-  if (!Array.isArray(binanceTickers24h)) {
-    throw new Error("rotation_universe_binance_tickers_invalid");
-  }
-
-  const tabdeal = indexMarkets(tabdealExchangeInfo, "tabdeal");
-  const binance = indexMarkets(binanceExchangeInfo.symbols, "binance");
-  const tickers = new Map();
-  const duplicateTickers = new Set();
-  for (const ticker of binanceTickers24h) {
-    if (!record(ticker) || typeof ticker.symbol !== "string") continue;
-    const symbol = ticker.symbol.trim().toUpperCase();
-    if (tickers.has(symbol)) duplicateTickers.add(symbol);
-    else tickers.set(symbol, ticker);
-  }
-
-  const excluded = {
-    tabdealInactiveOrNonSpot: 0,
-    binanceInactiveOrNonSpot: 0,
-    missingOnBinance: 0,
-    missingTicker: 0,
-    belowLiquidityThreshold: 0,
-    insufficientTradeCount: 0,
-    excludedBaseAsset: 0,
-    invalidMarketRules: 0,
-    duplicateMetadata: 0
-  };
-  const eligible = [];
-  const commonTabdeal = [...tabdeal.bySymbol.keys()].sort();
-  for (const symbol of commonTabdeal) {
-    const local = tabdeal.bySymbol.get(symbol);
-    if (local.status !== "TRADING" || local.isSpotTradingAllowed !== true ||
-        !hasSpotPermission(local) ||
-        String(local.quoteAsset || "").toUpperCase() !== "USDT") {
-      excluded.tabdealInactiveOrNonSpot++;
-      continue;
-    }
-    const remote = binance.bySymbol.get(symbol);
-    if (!remote) {
-      excluded.missingOnBinance++;
-      continue;
-    }
-    if (remote.status !== "TRADING" || remote.isSpotTradingAllowed !== true ||
-        !hasSpotPermission(remote) ||
-        String(remote.quoteAsset || "").toUpperCase() !== "USDT" ||
-        String(remote.baseAsset || "").toUpperCase() !== String(local.baseAsset || "").toUpperCase()) {
-      excluded.binanceInactiveOrNonSpot++;
-      continue;
-    }
-    if (tabdeal.duplicates.has(symbol) || binance.duplicates.has(symbol) ||
-        duplicateTickers.has(symbol)) {
-      excluded.duplicateMetadata++;
-      continue;
-    }
-    const baseAsset = String(local.baseAsset || "").toUpperCase();
-    if (!/^[A-Z0-9]{2,20}$/.test(baseAsset) || isLeveragedOrExcludedBase(baseAsset)) {
-      excluded.excludedBaseAsset++;
-      continue;
-    }
-    const ticker = tickers.get(symbol);
-    if (!ticker) {
-      excluded.missingTicker++;
-      continue;
-    }
-    const quoteVolumeUsdt = Number(ticker.quoteVolume);
-    const tradeCount24h = Number(ticker.count);
-    if (!positive(quoteVolumeUsdt)) {
-      excluded.missingTicker++;
-      continue;
-    }
-    if (quoteVolumeUsdt < Number(minimumQuoteVolumeUsdt)) {
-      excluded.belowLiquidityThreshold++;
-      continue;
-    }
-    if (!Number.isSafeInteger(tradeCount24h) || tradeCount24h < minimumTradeCount24h) {
-      excluded.insufficientTradeCount++;
-      continue;
-    }
-    const rules = marketRules(local);
-    if (!rules.ready) {
-      excluded.invalidMarketRules++;
-      continue;
-    }
-    eligible.push({
-      symbol,
-      baseAsset,
-      quoteAsset: "USDT",
-      quoteUnit: "USDT",
-      binanceQuoteVolumeUsdt: quoteVolumeUsdt,
-      quoteVolumeUsdt,
-      tradeCount24h,
-      lastPrice: positive(ticker.lastPrice) ? Number(ticker.lastPrice) : null,
-      marketRules: rules,
-      tabdealMarketStatus: local.status,
-      binanceMarketStatus: remote.status
-    });
-  }
-
-  eligible.sort((a, b) =>
-    b.quoteVolumeUsdt - a.quoteVolumeUsdt || a.symbol.localeCompare(b.symbol)
-  );
-  const coverageComplete = eligible.length <= maximumMarkets;
-  const selected = eligible.slice(0, maximumMarkets);
-  return {
-    schemaVersion: 1,
-    generatedAt: new Date().toISOString(),
-    status: coverageComplete ? "complete" : "capacity_exceeded",
-    quoteAsset: "USDT",
-    minimumQuoteVolumeUsdt: Number(minimumQuoteVolumeUsdt),
-    minimumTradeCount24h: Number(minimumTradeCount24h),
-    maximumMarkets,
-    eligibleBeforeCap: eligible.length,
-    selectedMarketCount: selected.length,
-    omittedBySafetyCap: Math.max(0, eligible.length - selected.length),
-    coverageComplete,
-    tradeAuthorized: false,
-    markets: selected,
-    excluded,
-    limitations: [
-      "Universe membership requires active USDT Spot listing on both Tabdeal and Binance.",
-      "Binance 24-hour quote volume is a discovery liquidity proxy, not Tabdeal-local turnover or executable liquidity.",
-      "Every candidate still requires a fresh Tabdeal local order book, spread/depth checks, verified fees, and complete local execution rules.",
-      "Markets outside the Binance intersection are not covered by this research universe.",
-      "If the safety cap is exceeded, coverageComplete is false and this result must not be used as a complete scan or trade authorization."
-    ],
-    safety: {
-      publicMarketMetadataOnly: true,
-      privateCredentialsUsed: false,
-      accountDataRead: false,
-      ordersPlaced: 0,
-      fundsMoved: false,
-      liveTradingEnabled: false
-    }
-  };
+  eligible.sort((a,b)=>a.symbol.localeCompare(b.symbol));
+  const coverageComplete=eligible.length<=maximumMarkets,selected=eligible.slice(0,maximumMarkets);
+  return {schemaVersion:2,generatedAt:new Date().toISOString(),status:coverageComplete?"complete":"capacity_exceeded",
+    quoteAsset:TABDEAL_ROTATION_UNIVERSE_POLICY.quoteAsset,maximumMarkets,
+    eligibleBeforeCap:eligible.length,selectedMarketCount:selected.length,
+    omittedBySafetyCap:Math.max(0,eligible.length-selected.length),coverageComplete,
+    binanceHistoryEligibleCount:selected.filter(x=>x.binanceHistoryAvailable).length,
+    tradeAuthorized:false,markets:selected,excluded,
+    limitations:["Tabdeal active Spot USDT metadata and local market rules determine universe membership.",
+      "Binance is optional historical candle enrichment; its listing or turnover never determines local eligibility or ranking.",
+      "All executable prices and order-book evidence must come from Tabdeal.",
+      "IRT and other non-USDT quotes remain separate; IRT is observation-only until its denomination and settlement semantics are verified.",
+      "Markets beyond the safety cap are omitted and coverageComplete is false."],
+    safety:{publicMarketMetadataOnly:true,privateCredentialsUsed:false,accountDataRead:false,ordersPlaced:0,fundsMoved:false,liveTradingEnabled:false}};
 }

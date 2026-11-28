@@ -13,7 +13,8 @@ export const TABDEAL_DYNAMIC_HISTORY_POLICY=Object.freeze({
   intervalMs:14_400_000,
   maximumBackfillDays:730,
   minimumHistoryBarsForTournament:2_000,
-  defaultMarkets:TABDEAL_ROTATION_UNIVERSE_POLICY.maximumResearchMarkets,
+  defaultMarkets:TABDEAL_ROTATION_UNIVERSE_POLICY.maximumObservationMarkets,
+  defaultHistoryMarkets:TABDEAL_ROTATION_UNIVERSE_POLICY.maximumHistoryMarkets,
   requestSpacingMs:100,
   timeoutMs:12_000,
   maximumPagesPerSymbol:12,
@@ -99,8 +100,7 @@ export async function runTabdealDynamicRotationHistoryCapture({
   latestOpenTimeBySymbol={},
   maxMarkets=TABDEAL_DYNAMIC_HISTORY_POLICY.defaultMarkets,
   backfillDays=TABDEAL_DYNAMIC_HISTORY_POLICY.maximumBackfillDays,
-  minimumQuoteVolumeUsdt=TABDEAL_ROTATION_UNIVERSE_POLICY.minimumBinanceQuoteVolumeUsdt,
-  minimumTradeCount24h=TABDEAL_ROTATION_UNIVERSE_POLICY.minimumBinanceTradeCount24h,
+  maximumHistoryMarkets=TABDEAL_DYNAMIC_HISTORY_POLICY.defaultHistoryMarkets,
   requestSpacingMs=TABDEAL_DYNAMIC_HISTORY_POLICY.requestSpacingMs,
   timeoutMs=TABDEAL_DYNAMIC_HISTORY_POLICY.timeoutMs,
   maximumPagesPerSymbol=TABDEAL_DYNAMIC_HISTORY_POLICY.maximumPagesPerSymbol,
@@ -108,14 +108,13 @@ export async function runTabdealDynamicRotationHistoryCapture({
   tabdealBase=TABDEAL_BASE
 }={}){
   if(!Number.isSafeInteger(Number(maxMarkets))||Number(maxMarkets)<1||
-     Number(maxMarkets)>TABDEAL_ROTATION_UNIVERSE_POLICY.maximumResearchMarkets||
+     Number(maxMarkets)>TABDEAL_ROTATION_UNIVERSE_POLICY.maximumObservationMarkets||
+     !Number.isSafeInteger(Number(maximumHistoryMarkets))||Number(maximumHistoryMarkets)<0||Number(maximumHistoryMarkets)>TABDEAL_ROTATION_UNIVERSE_POLICY.maximumObservationMarkets||
      !Number.isSafeInteger(Number(backfillDays))||Number(backfillDays)<1||
      Number(backfillDays)>TABDEAL_DYNAMIC_HISTORY_POLICY.maximumBackfillDays||
      !Number.isSafeInteger(Number(maximumPagesPerSymbol))||Number(maximumPagesPerSymbol)<1||
      Number(maximumPagesPerSymbol)>20||
-     !Number.isSafeInteger(Number(requestSpacingMs))||Number(requestSpacingMs)<0||
-     !positive(minimumQuoteVolumeUsdt)||
-     !Number.isSafeInteger(Number(minimumTradeCount24h))||Number(minimumTradeCount24h)<0){
+     !Number.isSafeInteger(Number(requestSpacingMs))||Number(requestSpacingMs)<0){
     fail("tabdeal_dynamic_history_policy_invalid");
   }
   const startedAtMs=now();
@@ -123,24 +122,20 @@ export async function runTabdealDynamicRotationHistoryCapture({
   const latestIndex=normalizedLatestIndex(latestOpenTimeBySymbol);
   const fetchOptions={fetchImpl,sleepImpl,timeoutMs,requestSpacingMs};
 
-  // All data requests are public GETs. No user account endpoints or credentials.
-  const [tabdealInfo,binanceInfo,binanceTickers]=await Promise.all([
-    getJson(buildUrl(tabdealBase,"/exchangeInfo"),fetchOptions),
-    getJson(buildUrl(binanceBase,"/api/v3/exchangeInfo",{permissions:"SPOT"}),fetchOptions),
-    getJson(buildUrl(binanceBase,"/api/v3/ticker/24hr"),fetchOptions)
+  // Tabdeal is authoritative. Binance is optional public history enrichment.
+  const tabdealInfo=await getJson(buildUrl(tabdealBase,"/exchangeInfo"),fetchOptions);
+  if(!Array.isArray(tabdealInfo))fail("tabdeal_dynamic_history_market_discovery_payload_invalid");
+  const [bi]=await Promise.allSettled([
+    getJson(buildUrl(binanceBase,"/api/v3/exchangeInfo",{permissions:"SPOT"}),fetchOptions)
   ]);
-  if(!Array.isArray(tabdealInfo)||!isRecord(binanceInfo)||!Array.isArray(binanceInfo.symbols)||
-     !Array.isArray(binanceTickers)){
-    fail("tabdeal_dynamic_history_market_discovery_payload_invalid");
-  }
-  const universe=buildTabdealRotationUniverse({
-    tabdealExchangeInfo:tabdealInfo,
-    binanceExchangeInfo:binanceInfo,
-    binanceTickers24h:binanceTickers,
-    minimumQuoteVolumeUsdt:Number(minimumQuoteVolumeUsdt),
-    minimumTradeCount24h:Number(minimumTradeCount24h),
-    maximumMarkets:Number(maxMarkets)
-  });
+  const binanceInfo=bi.status==="fulfilled"?bi.value:null;
+  const binanceMetadataAvailable=isRecord(binanceInfo)&&Array.isArray(binanceInfo.symbols);
+  const universe=buildTabdealRotationUniverse({tabdealExchangeInfo:tabdealInfo,
+    binanceExchangeInfo:binanceMetadataAvailable?binanceInfo:null,
+    binanceTickers24h:null,maximumMarkets:Number(maxMarkets)});
+  const sourceErrors=[];
+  if(!binanceMetadataAvailable)sourceErrors.push({provider:"binance_spot",code:"optional_history_metadata_unavailable"});
+  const historyMarkets=universe.markets.filter(row=>row.binanceHistoryAvailable).slice(0,Number(maximumHistoryMarkets));
   if(!Array.isArray(universe.markets)||!universe.markets.length){
     fail("tabdeal_dynamic_history_universe_empty");
   }
@@ -150,10 +145,10 @@ export async function runTabdealDynamicRotationHistoryCapture({
     .map(row=>[String(row.symbol).toUpperCase(),row]));
   const candles=[];
   const books=[];
-  const sourceErrors=[];
   const latestBySymbol={...latestIndex};
   const counts={
-    binanceKlineRequests:0,binanceClosedCandles:0,
+    binanceKlineRequests:0,binanceClosedCandles:0,binanceHistoryEligibleMarkets:historyMarkets.length,
+    localOnlyMarkets:universe.markets.length-historyMarkets.length,
     symbolsWithNewCandles:0,symbolsWithHistoryErrors:0,
     tabdealDepthRequests:0,validTabdealBooks:0,failedTabdealBooks:0,
     paginationCapHits:0
@@ -161,7 +156,7 @@ export async function runTabdealDynamicRotationHistoryCapture({
   const capturedAtMs=now();
   const endTimeMs=capturedAtMs-1;
 
-  for(const market of universe.markets){
+  for(const market of historyMarkets){
     const symbol=market.symbol;
     const knownLatest=Number(latestBySymbol[symbol]);
     const initialStart=Math.floor((capturedAtMs-Number(backfillDays)*DAY_MS)/
@@ -247,11 +242,11 @@ export async function runTabdealDynamicRotationHistoryCapture({
   const snapshot={
     schemaVersion:1,
     provider:"INTERNATIONAL_MARKET_HISTORY",
-    mode:"dynamic_tabdeal_binance_spot_4h",
+    mode:"tabdeal_first_optional_binance_history_4h",
     startedAt:new Date(startedAtMs).toISOString(),
     capturedAt:new Date(now()).toISOString(),
     pairs:universe.markets.map(row=>({
-      baseAsset:row.baseAsset,binanceSymbol:row.symbol,tabdealSymbol:row.symbol
+      baseAsset:row.baseAsset,binanceSymbol:row.binanceHistoryAvailable?row.symbol:null,tabdealSymbol:row.symbol,binanceHistoryAvailable:row.binanceHistoryAvailable
     })),
     intervals:[{interval:"4h",durationMs:TABDEAL_DYNAMIC_HISTORY_POLICY.intervalMs}],
     marketUniverse:{
@@ -259,8 +254,7 @@ export async function runTabdealDynamicRotationHistoryCapture({
       eligibleBeforeCap:universe.eligibleBeforeCap,
       selectedMarketCount:universe.selectedMarketCount,
       omittedBySafetyCap:universe.omittedBySafetyCap,
-      minimumQuoteVolumeUsdt:universe.minimumQuoteVolumeUsdt,
-      minimumTradeCount24h:universe.minimumTradeCount24h,
+      binanceHistoryEligibleCount:universe.binanceHistoryEligibleCount,
       excluded:universe.excluded
     },
     candles,tabdealBooks:books,crossChecks:[],
@@ -278,18 +272,14 @@ export async function runTabdealDynamicRotationHistoryCapture({
     eligibleBeforeCap:universe.eligibleBeforeCap,selectedMarketCount:universe.selectedMarketCount,
     omittedBySafetyCap:universe.omittedBySafetyCap,
     totalBinanceClosedCandles:candles.length,
+    binanceHistoryEligibleMarkets:counts.binanceHistoryEligibleMarkets,localOnlyMarkets:counts.localOnlyMarkets,
     symbolsWithNewCandles:counts.symbolsWithNewCandles,
     validTabdealBooks:counts.validTabdealBooks,
     failedTabdealBooks:counts.failedTabdealBooks,
     sourceErrorCount:sourceErrors.length,
     paginationCapHits:counts.paginationCapHits
   };
-  if(!candles.length&&counts.symbolsWithNewCandles===0&&
-     universe.markets.every(row=>latestIndex[row.symbol])){
-    // A no-new-candle incremental run remains valid; fresh local books are still useful.
-  }else if(!candles.length){
-    fail("tabdeal_dynamic_history_no_closed_candles_captured");
-  }
+  // Local market/book capture remains valid when optional external history is absent.
   return {
     snapshot,universe,latestOpenTimeBySymbol:latestBySymbol,
     counts,summary,sourceErrors,

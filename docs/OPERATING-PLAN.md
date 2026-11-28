@@ -1,4 +1,13 @@
 # Forward-Paper portfolio bot — 2026-11-28
+
+## Market-universe architecture correction — 2026-11-28
+
+- Tabdeal Spot metadata is the sole authority for the local USDT Spot observation universe. The collector no longer requires a Binance listing, Binance 24h turnover, or Binance trade count for a Tabdeal market to be included.
+- Binance is optional historical-candle enrichment only, capped separately at 300 symbols. If Binance is unavailable, the collector still records the Tabdeal market universe and local books; those symbols simply have no external 4h history and cannot enter history-dependent tournament tests.
+- The local observation cap is 1,200 markets and reports incomplete coverage if exceeded. Market ordering is deterministic by symbol, not by external exchange volume. Local book liquidity remains the only venue-specific liquidity evidence.
+- IRT and other non-USDT quote markets remain separate; IRT is observation-only until its denomination and settlement semantics are verified.
+- This removes Binance as a prerequisite for local market discovery and local book capture. It does not make Binance a trading venue and does not authorize orders.
+
 - GitHub Actions quota guard: the strategy-family tournament is triggered by successful dynamic-history completion, so its separate four-hour cron was removed to prevent duplicate runs. Sanitized research artifacts now retain for 7 days; append-only signal-history remains the durable record.
 
 - Quota guard: the Worker keeps its one-minute public-trade capture cadence, but the persistent portfolio evaluator is gated to five-minute UTC boundaries. This cuts its repeated D1 state/signal reads by approximately 80% without weakening the one-minute candle continuity collector. The quarter-hour shadow scan remains separately gated.

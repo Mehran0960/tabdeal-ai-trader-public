@@ -39,12 +39,13 @@ jobs:
           node --check src/tabdeal-dynamic-rotation-history.js
           node --check scripts/collect-tabdeal-dynamic-rotation-history.mjs
           node --test tests/tabdeal-dynamic-rotation-history.test.mjs tests/tabdeal-rotation-universe.test.mjs
-      - name: Collect dynamic Spot USDT candles and fresh local Tabdeal books
+      - name: Collect Tabdeal-first Spot universe, optional Binance history and fresh local books
         run: |
           node scripts/collect-tabdeal-dynamic-rotation-history.mjs \
             --history-dir signal-history/data/international-market-history \
             --state-dir signal-history/data/dynamic-tabdeal-rotation-universe \
-            --max-markets 300 \
+            --max-markets 1200 \
+            --max-history-markets 300 \
             --backfill-days 730 \
             --output artifacts/tabdeal-dynamic-rotation-history/latest.json
       - name: Upload sanitized capture report
