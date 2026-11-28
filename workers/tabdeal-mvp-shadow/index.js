@@ -1411,7 +1411,7 @@ async function runTabdealPaperRetention(env, nowMs = Date.now()) {
 }
 
 
-async function runTabdealCloudflareReadOnlyAuthDiagnostic(env, fetchImpl = fetch, nowMs = Date.now()) {
+export async function runTabdealCloudflareReadOnlyAuthDiagnostic(env, fetchImpl = fetch, nowMs = Date.now()) {
   const apiKey = env.TABDEAL_API_KEY;
   const apiSecret = env.TABDEAL_API_SECRET;
   if (typeof apiKey !== "string" || !apiKey.trim() ||
