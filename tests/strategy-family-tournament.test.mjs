@@ -201,6 +201,22 @@ test("blocks Paper review when the dynamic exchange universe is incomplete",()=>
   assert.deepEqual(report.prospectivePaperCandidates,[]);
 });
 
+test("ignores an open current candle without invalidating the rest of the symbol history",()=>{
+  const rows=makeRows({count:900});
+  const currentOpen=Math.floor(TEST_NOW/INTERVAL)*INTERVAL;
+  const template=rows.find(row=>row.symbol==="BTCUSDT");
+  rows.push({
+    ...template,openTimeMs:currentOpen,closeTimeMs:currentOpen+INTERVAL-1,
+    open:template.close,high:template.close*1.01,low:template.close*0.99,close:template.close
+  });
+  const history=normalizeStrategyTournamentHistory(rows,{nowMs:TEST_NOW});
+  assert.equal(history.available,true);
+  assert.equal(history.excludedInvalidSymbolCount,0);
+  assert.equal(history.symbols.includes("BTCUSDT"),true);
+  assert.equal(history.candlesBySymbol.BTCUSDT.length,900);
+  assert.ok(!history.candlesBySymbol.BTCUSDT.some(row=>row.time===currentOpen));
+});
+
 test("excludes early-closed candle intervals without filling or fabricating a replacement",()=>{
   const rows=makeRows({count:900});
   const sample=rows.find(row=>row.symbol==="BTCUSDT"&&row.openTimeMs===START+400*INTERVAL);
