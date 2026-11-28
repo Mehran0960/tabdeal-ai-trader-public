@@ -130,6 +130,17 @@ test("blocks if the local market is inactive or not Spot", () => {
   assert.equal(report.executionGate, "BLOCKED_TABDEAL_LOCAL_BOOK");
 });
 
+test("Tabdeal book health remains independently visible when market metadata is invalid", () => {
+  const invalidMarkets = markets();
+  invalidMarkets[0].quoteAsset = "IRT";
+  const report = evaluate(krakenCandles(), invalidMarkets, depth());
+  assert.equal(report.sourceHealth.tabdealMarketMetadata.status, "invalid");
+  assert.equal(report.sourceHealth.tabdealOrderBook.status, "usable_snapshot");
+  assert.equal(report.localMarket.status, "invalid_or_unavailable");
+  assert.equal(report.decision, "WAIT");
+  assert.equal(report.ordersCreated, 0);
+});
+
 test("blocks a wide spread or inadequate local depth", () => {
   const report = evaluate(krakenCandles(), markets(), depth(45));
   assert.equal(report.localMarket.status, "liquidity_gate_failed");
