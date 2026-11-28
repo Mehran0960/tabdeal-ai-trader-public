@@ -959,28 +959,51 @@ export async function updateTabdealLocalPaperMarkouts(env, candles, nowMs, symbo
   return {resolvedMarkouts: statements.length};
 }
 
+export function isTabdealFiveMinuteEvaluationDue(latestClosedMinuteOpenMs) {
+  const minuteOpenMs = Number(latestClosedMinuteOpenMs);
+  return Number.isSafeInteger(minuteOpenMs) && minuteOpenMs > 0 &&
+    (minuteOpenMs + TRADE_CANDLE_MS) % (5 * TRADE_CANDLE_MS) === 0;
+}
+
 export async function runTabdealLocalPaperCapture(env, {nowMs = Date.now(), symbol = TRADE_STREAM_SYMBOL} = {}) {
   symbol = String(symbol).trim().toUpperCase();
   if (!TABDEAL_PAPER_WATCHLIST.includes(symbol)) {
     return {status: "blocked", reason: "symbol_not_allowlisted", symbol, liveTradingEnabled: false};
   }
-  const [state, result] = await Promise.all([
+  const [state, latestCandle] = await Promise.all([
     env.DB.prepare(
       "SELECT last_successful_poll_at_ms,last_trade_time_ms,continuity_epoch,last_poll_status " +
       "FROM tabdeal_spot_trade_state WHERE symbol=?"
     ).bind(symbol).first(),
     env.DB.prepare(
-      "SELECT minute_open_ms,open_price,high_price,low_price,close_price,quote_volume," +
-      "trade_count,continuity_epoch,coverage_status,is_closed " +
-      "FROM tabdeal_spot_candles_1m WHERE symbol=? AND is_closed=1 " +
-      "ORDER BY minute_open_ms DESC LIMIT 240"
-    ).bind(symbol).all()
+      "SELECT minute_open_ms FROM tabdeal_spot_candles_1m " +
+      "WHERE symbol=? AND is_closed=1 ORDER BY minute_open_ms DESC LIMIT 1"
+    ).bind(symbol).first()
   ]);
-  if (!state || !result.results?.length) {
+  if (!state || !latestCandle) {
     return {status: "not_ready", reason: "local_candle_history_unavailable", symbol, liveTradingEnabled: false};
   }
   if (!["captured", "no_new_trades", "stale_latest_trade"].includes(state.last_poll_status)) {
     return {status: "blocked", reason: "latest_market_poll_not_usable", symbol, liveTradingEnabled: false};
+  }
+  if (!isTabdealFiveMinuteEvaluationDue(latestCandle.minute_open_ms)) {
+    return {
+      status: "skipped",
+      reason: "awaiting_five_minute_close",
+      symbol,
+      latestCandleOpenMs: Number(latestCandle.minute_open_ms),
+      liveTradingEnabled: false,
+      exchangeOrdersCreated: 0
+    };
+  }
+  const result = await env.DB.prepare(
+    "SELECT minute_open_ms,open_price,high_price,low_price,close_price,quote_volume," +
+    "trade_count,continuity_epoch,coverage_status,is_closed " +
+    "FROM tabdeal_spot_candles_1m WHERE symbol=? AND is_closed=1 " +
+    "ORDER BY minute_open_ms DESC LIMIT 240"
+  ).bind(symbol).all();
+  if (!result.results?.length) {
+    return {status: "not_ready", reason: "local_candle_history_unavailable", symbol, liveTradingEnabled: false};
   }
   const candles = [...result.results].reverse();
   const pollAgeMs = nowMs - Number(state.last_successful_poll_at_ms);
