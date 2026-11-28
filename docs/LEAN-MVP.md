@@ -28,7 +28,7 @@ A recent 4h screen found no candidate that remained profitable in all three prov
 
 | Source / dataset | MVP treatment | Reason |
 |---|---|---|
-| Kraken Spot XBTUSD 4h OHLC | Live Shadow trend context only | Public, no-key; current/open candle is excluded; USD is not converted to USDT |
+| Kraken Spot XBTUSD 4h OHLC | Optional Shadow trend context only | Public, no-key; current/open candle is excluded; USD is not converted to USDT |
 | Binance Spot BTCUSDT 4h OHLCV | Offline research/history only | The research dataset was captured by public GitHub Actions; direct Worker fetch returned 451/403 and is not used in the live Shadow runtime |
 | Tabdeal BTCUSDT Spot /depth | Required local execution check | Must be fetched fresh at decision/submit time; external prices are never executable quotes |
 | Tabdeal exchangeInfo | Required local market-rule check | Verify active Spot pair and filters before any Paper/live request |
@@ -40,7 +40,7 @@ A recent 4h screen found no candidate that remained profitable in all three prov
 
 The local depth gate requires at least 1,000 USDT of quoted depth within 0.25% of mid-price **on each side independently**; strong bids cannot compensate for a thin ask book, and vice versa. Both sides must pass.
 
-If Kraken retrieval is unavailable or the returned candle series is stale/gapped, output **WAIT**. Do not silently convert Kraken USD to USDT or treat it as a Tabdeal price. If the Tabdeal book is stale, crossed, too wide or has insufficient depth, output **WAIT**. A missing source is a veto, not a reason to fabricate or blend prices.
+If Kraken retrieval is unavailable or the returned candle series is stale/gapped, mark external trend context UNKNOWN; continue independent Tabdeal market capture and local Paper processing. The separate research-qualification gate still requires **WAIT** until a strategy is validated. Do not silently convert Kraken USD to USDT or treat it as a Tabdeal price. If the Tabdeal book is stale, crossed, too wide or has insufficient depth, output **WAIT**. A missing source is a veto, not a reason to fabricate or blend prices.
 
 ## Minimal operating flow
 
