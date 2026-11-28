@@ -4,12 +4,14 @@ import {createReadStream} from "node:fs";
 import readline from "node:readline";
 import path from "node:path";
 import {runStrategyFamilyTournament} from "../src/strategy-family-tournament.js";
+import {selectTabdealTournamentUniverse} from "../src/tabdeal-tournament-selection.js";
 
 function arg(name,fallback){const i=process.argv.indexOf(name);return i>=0?process.argv[i+1]??fallback:fallback;}
 const historyDir=arg("--history-dir",path.join("signal-history","data","international-market-history"));
 const universePath=arg("--universe",path.join("signal-history","data","dynamic-tabdeal-rotation-universe","latest-universe.json"));
 const outputPath=arg("--output",path.join("artifacts","strategy-family-tournament","latest.json"));
 let dynamicUniverse=null,requestedSymbols=null;
+let universeSelection=null;
 try{
   dynamicUniverse=JSON.parse(await readFile(universePath,"utf8"));
   if(!Array.isArray(dynamicUniverse?.markets))throw new Error("strategy_tournament_dynamic_universe_invalid");
@@ -24,7 +26,7 @@ try{
 const requestedSet=requestedSymbols?new Set(requestedSymbols):null;
 const files=(await readdir(historyDir)).filter(name=>/^\d{4}-\d{2}\.jsonl$/.test(name)).sort();
 if(!files.length)throw new Error("strategy_tournament_history_files_missing");
-const rows=[];
+const rows=[],bookSnapshots=[];
 let totalRecordsRead=0,eligibleCandlesRead=0;
 for(const name of files){
   const input=createReadStream(path.join(historyDir,name),{encoding:"utf8"});
@@ -37,6 +39,11 @@ for(const name of files){
     let row;
     try{row=JSON.parse(line);}
     catch{throw new Error("strategy_tournament_history_corrupt_"+name+"_line_"+lineNumber);}
+    if(row.recordType==="tabdeal_book"){
+      const symbol=String(row.symbol||"").toUpperCase();
+      if((!requestedSet||requestedSet.has(symbol))&&row.quoteUnit==="USDT")bookSnapshots.push(row);
+      continue;
+    }
     if(row.recordType!=="candle"||row.provider!=="binance_spot"||
        row.interval!=="4h"||row.quoteAsset!=="USDT"||row.quoteUnit!=="USDT")continue;
     const symbol=String(row.symbol||"").toUpperCase();
@@ -45,9 +52,45 @@ for(const name of files){
     eligibleCandlesRead++;
   }
 }
+if(dynamicUniverse){
+  universeSelection=selectTabdealTournamentUniverse({
+    markets:dynamicUniverse.markets,
+    candleRows:rows,
+    bookSnapshots,
+    nowMs:Date.now()
+  });
+  requestedSymbols=universeSelection.selectedSymbols;
+  dynamicUniverse={...dynamicUniverse,universeSelection};
+}
 const report=runStrategyFamilyTournament({
   rows,symbols:requestedSymbols,dynamicUniverse
 });
+if(universeSelection){
+  report.universeSelection=universeSelection;
+  report.universeCoverage=report.universeCoverage||{
+    source:dynamicUniverse.source||"dynamic_tabdeal_binance_spot_usdt",
+    status:dynamicUniverse.status||"unknown",
+    coverageComplete:dynamicUniverse.coverageComplete===true,
+    eligibleBeforeCap:Number(dynamicUniverse.eligibleBeforeCap)||0,
+    selectedMarketCount:Number(dynamicUniverse.selectedMarketCount)||0,
+    omittedBySafetyCap:Number(dynamicUniverse.omittedBySafetyCap)||0
+  };
+  report.universeCoverage.tournamentSelection={
+    method:universeSelection.method,
+    status:universeSelection.status,
+    candidateCountBeforeCap:universeSelection.candidateCountBeforeCap,
+    selectedCount:universeSelection.selectedCount,
+    selectedSymbols:universeSelection.selectedSymbols,
+    tournamentReady:universeSelection.tournamentReady,
+    retrospectiveSelectionBias:universeSelection.retrospectiveSelectionBias
+  };
+  if(!universeSelection.tournamentReady){
+    report.status="data_not_ready";
+    report.reason="tabdeal_local_liquidity_universe_not_ready";
+    report.paperReviewBlockReason="tabdeal_local_liquidity_universe_not_ready";
+    report.prospectivePaperCandidates=[];
+  }
+}
 report.historyFilesRead=files.length;
 report.historyRecordsRead=totalRecordsRead;
 report.historyCandlesRead=eligibleCandlesRead;
@@ -63,6 +106,9 @@ const lines=[
   "- Synchronized 4h bars: "+(report.history?.latestContiguousBars??0),
   "- OOS bars: "+(report.history?.oosBars??0),
   "- Market manifest: "+(dynamicUniverse?"dynamic Tabdeal/Binance USDT Spot":"legacy history fallback"),
+  "- Tabdeal liquidity shortlist: "+(universeSelection?.status||"not applied"),
+  "- Selected local liquid markets: "+(universeSelection?.selectedSymbols||[]).join(", "),
+  "- Local-book samples required: "+(universeSelection?.policy?.minimumBookSnapshots??"n/a"),
   "- Universe coverage complete: "+(report.universeCoverage?.coverageComplete??"not supplied"),
   "- Candidate markets in manifest: "+(report.universeCoverage?.selectedMarketCount??"n/a"),
   "- Paper review block: "+(report.paperReviewBlockReason||"none"),
