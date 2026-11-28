@@ -77,7 +77,7 @@ test("blocks when Kraken history contains a 4h gap", () => {
   payload.result.XXBTZUSD[50][0] += interval / 1000;
   const report = evaluate(payload);
   assert.equal(report.data.status, "invalid_or_stale");
-  assert.equal(report.executionGate, "BLOCKED_KRAKEN_DATA");
+  assert.equal(report.executionGate, "BLOCKED_NO_RESEARCH_QUALIFIED_STRATEGY");
   assert.equal(report.decision, "WAIT");
 });
 
@@ -107,6 +107,19 @@ test("excludes Kraken's current uncommitted 4h candle", () => {
   assert.equal(report.data.status, "usable");
   assert.equal(report.data.candleCount, 100);
   assert.equal(report.decision, "WAIT");
+});
+
+test("Kraken is optional: its outage does not disable independent Tabdeal market capture", () => {
+  const report = evaluate(null, markets(), depth());
+  assert.equal(report.data.status, "invalid_or_stale");
+  assert.equal(report.trend.state, "UNKNOWN");
+  assert.equal(report.localMarket.status, "usable_snapshot");
+  assert.equal(report.sourceHealth.krakenContext.status, "unavailable");
+  assert.equal(report.sourceHealth.tabdealMarketMetadata.status, "usable");
+  assert.equal(report.sourceHealth.tabdealOrderBook.status, "usable_snapshot");
+  assert.equal(report.executionGate, "BLOCKED_NO_RESEARCH_QUALIFIED_STRATEGY");
+  assert.equal(report.decision, "WAIT");
+  assert.equal(report.ordersCreated, 0);
 });
 
 test("blocks if the local market is inactive or not Spot", () => {
