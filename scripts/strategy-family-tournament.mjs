@@ -90,8 +90,10 @@ if(universeSelection){
   };
   if(!universeSelection.tournamentReady){
     report.status="data_not_ready";
-    report.reason="tabdeal_local_liquidity_universe_not_ready";
-    report.paperReviewBlockReason="tabdeal_local_liquidity_universe_not_ready";
+    report.reason=universeSelection.fallbackUsed
+      ?"insufficient_history_symbols"
+      :"tabdeal_local_liquidity_universe_not_ready";
+    report.paperReviewBlockReason=report.reason;
     report.prospectivePaperCandidates=[];
   }
 }
