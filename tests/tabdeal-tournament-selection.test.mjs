@@ -119,21 +119,25 @@ test("falls back to history-only research when fewer than three symbols have fre
   assert.ok(result.excluded.insufficientFreshBookSnapshots>=2);
 });
 
-test("requires minimum closed historical bars and refuses an insufficient universe",()=>{
-  const symbols=["AAAUSDT","BBBUSDT"];
+test("requires at least three history-qualified symbols before running degraded research",()=>{
+  const symbols=["AAAUSDT","BBBUSDT","CCCUSDT"];
+  const rows=[
+    ...candleRows(["AAAUSDT","BBBUSDT"],2_001),
+    ...candleRows(["CCCUSDT"],1_000)
+  ];
   const result=selectTabdealTournamentUniverse({
     markets:symbols.map(symbol=>market(symbol)),
-    candleRows:candleRows(symbols,1_000),
-    bookSnapshots:[...snapshots("AAAUSDT"),...snapshots("BBBUSDT")],
+    candleRows:rows,
+    bookSnapshots:[],
     nowMs:NOW
   });
   assert.equal(result.status,"insufficient_history_symbols");
   assert.equal(result.method,"history_coverage_fallback_no_local_liquidity");
   assert.equal(result.tournamentReady,false);
   assert.equal(result.fallbackUsed,true);
-  assert.equal(result.selectedCount,0);
-  assert.deepEqual(result.selectedSymbols,[]);
-  assert.equal(result.excluded.historyBelowMinimum,2);
+  assert.equal(result.selectedCount,2);
+  assert.deepEqual(result.selectedSymbols,["AAAUSDT","BBBUSDT"]);
+  assert.equal(result.excluded.historyBelowMinimum,1);
 });
 
 test("rejects malformed configuration and never accepts stale, future or wrong-quote books",()=>{
@@ -157,6 +161,32 @@ test("rejects malformed configuration and never accepts stale, future or wrong-q
   assert.equal(result.paperReviewReady,false);
 });
 
+
+test("history-only fallback ranks by valid closed-history coverage and is never Paper-ready",()=>{
+  const symbols=["AAAUSDT","BBBUSDT","CCCUSDT","DDDUSDT"];
+  const rows=[
+    ...candleRows(["AAAUSDT"],2_001),
+    ...candleRows(["BBBUSDT"],2_200),
+    ...candleRows(["CCCUSDT"],2_100),
+    ...candleRows(["DDDUSDT"],2_300)
+  ];
+  const result=selectTabdealTournamentUniverse({
+    markets:symbols.map(symbol=>market(symbol,{ready:false})),
+    candleRows:rows,
+    bookSnapshots:[],
+    nowMs:NOW
+  });
+  assert.equal(result.status,"degraded_history_only");
+  assert.deepEqual(result.selectedSymbols,["DDDUSDT","BBBUSDT","CCCUSDT","AAAUSDT"]);
+  assert.equal(result.selected[0].historyBars,2_300);
+  assert.equal(result.selected[0].marketRulesReady,false);
+  assert.equal(result.localLiquiditySelectionReady,false);
+  assert.equal(result.localBooksReady,false);
+  assert.equal(result.fallbackUsed,true);
+  assert.equal(result.tournamentReady,true);
+  assert.equal(result.paperReviewReady,false);
+  assert.equal(result.retrospectiveSelectionBias,true);
+});
 test("keeps the selection policy independent of external-exchange volume",()=>{
   assert.equal(TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumSymbols,20);
   assert.equal(TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars,2_000);
