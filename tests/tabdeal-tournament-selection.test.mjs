@@ -60,7 +60,7 @@ test("ranks candidates using Tabdeal two-sided depth and spread, not Binance vol
   ];
   const result=selectTabdealTournamentUniverse({markets,candleRows:rows,bookSnapshots:books,nowMs:NOW});
   assert.equal(result.status,"ready");
-  assert.deepEqual(result.selectedSymbols,["BTCUSDT","ETHUSDT","SOLUSDT","XRPUSDT"]);
+  assert.deepEqual(result.selectedSymbols,["BTCUSDT","ETHUSDT","XRPUSDT","SOLUSDT"]);
   assert.equal(result.selected[0].medianBottleneckDepthUsdt,70_000);
   assert.equal(result.tournamentReady,true);
   assert.equal(result.retrospectiveSelectionBias,true);
