@@ -55,7 +55,7 @@ jobs:
             echo "No new depth sample; history unchanged."
           else
             git commit -m "data: append public Tabdeal Spot depth summary"
-                      for attempt in 1 2 3 4; do
+            for attempt in 1 2 3 4; do
               if git push origin signal-history; then
                 exit 0
               fi
