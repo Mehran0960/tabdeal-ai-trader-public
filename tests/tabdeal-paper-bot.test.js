@@ -31,7 +31,7 @@ const goodSignal = (symbol = "BTCUSDT", minuteOpenMs = nowMs - 60_000) => ({
   book: baseBook(),
   bookObservedAtMs: nowMs,
   marketRules: {
-    minQty: "0.00001", maxQty: "100", stepSize: "0.00001", minNotional: "1"
+    minQty: "0.00001", maxQty: "100", stepSize: "0.00001", minNotional: "1", tickSize: "0.01"
   }
 });
 
@@ -162,4 +162,118 @@ test("never creates exchange orders or moves funds", () => {
   assert.equal(result.exchangeOrdersCreated, 0);
   assert.equal(result.fundsMoved, false);
   for (const event of result.events) assert.equal(event.exchangeOrderCreated, false);
+});
+
+
+test("creates three rounded TP tranches whose quantities sum exactly to the paper position", () => {
+  const state = createTabdealPaperBotState({nowMs});
+  const result = evaluateTabdealPaperBotTick({state, signals: [goodSignal()], nowMs});
+  assert.equal(result.action, "BUY");
+  const position = result.state.position;
+  assert.equal(position.takeProfitTargets.length, 3);
+  assert.deepEqual(position.takeProfitTargets.map(target => target.name), ["TP1", "TP2", "TP3"]);
+  assert.deepEqual(position.takeProfitTargets.map(target => target.fraction), [0.4, 0.3, 0.3]);
+  assert.ok(position.takeProfitTargets[0].targetPrice < position.takeProfitTargets[1].targetPrice);
+  assert.ok(position.takeProfitTargets[1].targetPrice < position.takeProfitTargets[2].targetPrice);
+  const trancheTotal = position.takeProfitTargets.reduce((sum, target) => sum + target.quantity, 0);
+  assert.ok(Math.abs(trancheTotal - position.initialQuantity) < 1e-12);
+  for (const target of position.takeProfitTargets) {
+    assert.ok(target.quantity >= Number(goodSignal().marketRules.minQty));
+    assert.ok(target.stopLimitPrice < target.stopTriggerPrice);
+    assert.ok(target.stopNotional === undefined || target.stopLimitPrice * target.quantity >= 1);
+  }
+  assert.equal(result.liveTradingEnabled, false);
+});
+
+test("TP1 sells only its allocated base-asset tranche and credits net USDT to cash", () => {
+  const entered = evaluateTabdealPaperBotTick({
+    state: createTabdealPaperBotState({nowMs}), signals: [goodSignal()], nowMs
+  });
+  const position = entered.state.position;
+  const beforeCash = entered.state.cashBalanceUsdt;
+  const beforeQuantity = position.quantity;
+  const tp1 = position.takeProfitTargets[0];
+  const nextNow = nowMs + 60_000;
+  const next = goodSignal(position.symbol, nowMs);
+  next.candle.high = tp1.targetPrice + 30;
+  next.book = {
+    bids: [[String(tp1.targetPrice + 40), "0.03"], [String(tp1.targetPrice + 30), "0.03"]],
+    asks: [[String(tp1.targetPrice + 50), "0.03"], [String(tp1.targetPrice + 60), "0.03"]]
+  };
+  next.bookObservedAtMs = nextNow;
+
+  const result = evaluateTabdealPaperBotTick({
+    state: entered.state, signals: [next], nowMs: nextNow
+  });
+  assert.equal(result.action, "PARTIAL_SELL");
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].reason, "take_profit_tp1");
+  assert.equal(result.events[0].side, "SELL");
+  assert.ok(result.events[0].quoteNotional > 0);
+  assert.ok(result.events[0].feePaid > 0);
+  assert.ok(result.state.cashBalanceUsdt > beforeCash);
+  assert.ok(result.state.position.quantity < beforeQuantity);
+  assert.ok(Math.abs(result.state.position.quantity -
+    (beforeQuantity - tp1.quantity)) < 1e-10);
+  assert.equal(result.state.position.takeProfitTargets[0].status, "FILLED");
+  assert.ok(result.state.position.takeProfitTargets[1].remainingQuantity > 0);
+  assert.ok(result.state.position.entryCostRemainingUsdt < position.entryDebitUsdt);
+  assert.equal(result.liveTradingEnabled, false);
+  assert.equal(result.exchangeOrdersCreated, 0);
+  assert.equal(result.fundsMoved, false);
+});
+
+test("TP limit is not marked filled merely because the candle high touched it; executable bids must meet the limit", () => {
+  const entered = evaluateTabdealPaperBotTick({
+    state: createTabdealPaperBotState({nowMs}), signals: [goodSignal()], nowMs
+  });
+  const position = entered.state.position;
+  const tp1 = position.takeProfitTargets[0];
+  const nextNow = nowMs + 60_000;
+  const next = goodSignal(position.symbol, nowMs);
+  next.candle.high = tp1.targetPrice + 100;
+  next.book = {
+    bids: [["60000", "0.03"], ["59990", "0.03"]],
+    asks: [["60010", "0.03"], ["60020", "0.03"]]
+  };
+  next.bookObservedAtMs = nextNow;
+
+  const result = evaluateTabdealPaperBotTick({
+    state: entered.state, signals: [next], nowMs: nextNow
+  });
+  assert.equal(result.action, "HOLD");
+  assert.equal(result.reason, "paper_bot_target_touched_but_no_executable_bid_at_limit");
+  assert.equal(result.state.position.takeProfitTargets[0].status, "PENDING");
+  assert.equal(result.events.length, 0);
+});
+
+test("when all targets are crossed, the paper simulator consumes shared bid depth once and closes the whole position", () => {
+  const entered = evaluateTabdealPaperBotTick({
+    state: createTabdealPaperBotState({nowMs}), signals: [goodSignal()], nowMs
+  });
+  const position = entered.state.position;
+  const tp3 = position.takeProfitTargets[2];
+  const nextNow = nowMs + 60_000;
+  const next = goodSignal(position.symbol, nowMs);
+  next.candle.high = tp3.targetPrice + 100;
+  next.book = {
+    bids: [[String(tp3.targetPrice + 100), "0.03"], [String(tp3.targetPrice + 90), "0.03"]],
+    asks: [[String(tp3.targetPrice + 110), "0.03"], [String(tp3.targetPrice + 120), "0.03"]]
+  };
+  next.bookObservedAtMs = nextNow;
+
+  const result = evaluateTabdealPaperBotTick({
+    state: entered.state, signals: [next], nowMs: nextNow
+  });
+  assert.equal(result.action, "SELL");
+  assert.equal(result.state.position, null);
+  assert.equal(result.events.length, 3);
+  assert.deepEqual(result.events.map(event => event.reason), [
+    "take_profit_tp3", "take_profit_tp2", "take_profit_tp1"
+  ]);
+  assert.ok(result.events.every(event => event.side === "SELL" && event.quoteNotional > 0));
+  assert.ok(result.state.cashBalanceUsdt > entered.state.cashBalanceUsdt);
+  assert.equal(result.liveTradingEnabled, false);
+  assert.equal(result.exchangeOrdersCreated, 0);
+  assert.equal(result.fundsMoved, false);
 });
