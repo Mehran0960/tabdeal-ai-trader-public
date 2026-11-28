@@ -91,28 +91,29 @@ test("excludes symbols without order-ready metadata, sufficient bilateral depth,
 });
 
 test("requires enough recent local book samples spanning at least two hours",()=>{
-  const symbols=["AAAUSDT","BBBUSTD","CCCUSDT"];
+  const symbols=["AAAUSDT","BBBUSDT","CCCUSDT"];
   const markets=symbols.map(symbol=>market(symbol));
   const rows=candleRows(symbols);
   const books=[
     book("AAAUSDT",NOW-60*60*1000),
     book("AAAUSDT",NOW-30*60*1000),
-    ...snapshots("BBBUSTD").slice(0,2).map(row=>({...row,capturedAtMs:NOW-60*60*1000+(row.capturedAtMs-(NOW-5*60*60*1000))/8})),
+    book("BBBUSDT",NOW-60*60*1000),
+    book("BBBUSDT",NOW-30*60*1000),
     ...snapshots("CCCUSDT")
   ];
   const result=selectTabdealTournamentUniverse({markets,candleRows:rows,bookSnapshots:books,nowMs:NOW});
   assert.ok(!result.selectedSymbols.includes("AAAUSDT"));
-  assert.ok(!result.selectedSymbols.includes("BBBUSTD"));
+  assert.ok(!result.selectedSymbols.includes("BBBUSDT"));
   assert.ok(result.selectedSymbols.includes("CCCUSDT"));
   assert.ok(result.excluded.insufficientFreshBookSnapshots>=2);
 });
 
 test("requires minimum closed historical bars and refuses an insufficient universe",()=>{
-  const symbols=["AAAUSDT","BBBUSTD"];
+  const symbols=["AAAUSDT","BBBUSDT"];
   const result=selectTabdealTournamentUniverse({
     markets:symbols.map(symbol=>market(symbol)),
     candleRows:candleRows(symbols,1_000),
-    bookSnapshots:[...snapshots("AAAUSDT"),...snapshots("BBBUSTD")],
+    bookSnapshots:[...snapshots("AAAUSDT"),...snapshots("BBBUSDT")],
     nowMs:NOW
   });
   assert.equal(result.status,"insufficient_qualified_local_markets");
@@ -123,10 +124,10 @@ test("requires minimum closed historical bars and refuses an insufficient univer
 
 test("rejects malformed configuration and never accepts stale, future or wrong-quote books",()=>{
   assert.throws(()=>selectTabdealTournamentUniverse({markets:{},candleRows:[],bookSnapshots:[],nowMs:NOW}),/input_invalid/);
-  const symbols=["AAAUSDT","BBBUSTD","CCCUSDT"];
+  const symbols=["AAAUSDT","BBBUSDT","CCCUSDT"];
   const books=[
     ...snapshots("AAAUSDT").map(row=>({...row,quoteUnit:"IRT"})),
-    ...snapshots("BBBUSTD").map(row=>({...row,capturedAtMs:NOW+60_000})),
+    ...snapshots("BBBUSDT").map(row=>({...row,capturedAtMs:NOW+60_000})),
     ...snapshots("CCCUSDT").map(row=>({...row,capturedAtMs:NOW-13*60*60*1000}))
   ];
   const result=selectTabdealTournamentUniverse({
