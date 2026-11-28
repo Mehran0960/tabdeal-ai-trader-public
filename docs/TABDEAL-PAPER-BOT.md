@@ -48,7 +48,7 @@ The fee and latency values are conservative simulation assumptions until the use
 6. TP1/TP2/TP3 are separate partial SELL exits. The Paper bot credits quote proceeds to its USDT cash balance after modeled fees, allocates entry cost proportionally to the amount sold, and retains only the unsold base quantity and its remaining cost basis.
 7. A take-profit limit is not marked filled just because the candle high crossed the target. The current Tabdeal bid book must contain enough executable bids at or above the target after the modeled latency buffer. Shared bid depth is consumed once across targets, highest target first; partial fills remain open for later ticks.
 8. A full stop/trend/risk exit must be completely fillable under the registered book/slippage limits; otherwise the position remains open and reports `EXIT_PENDING`.
-6. It stores portfolio state and virtual fill events in the same D1 batch. Event IDs are stable across retries.
+9. It stores portfolio state and virtual fill events in the same D1 batch. Event IDs are stable across retries.
 
 ## Safety contract
 
