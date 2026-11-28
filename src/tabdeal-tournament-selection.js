@@ -191,12 +191,14 @@ export function selectTabdealTournamentUniverse({
     b.bookSnapshotCount-a.bookSnapshotCount||
     a.symbol.localeCompare(b.symbol));
   historyOnlyCandidates.sort((a,b)=>b.historyBars-a.historyBars||a.symbol.localeCompare(b.symbol));
+  const historyCoverageSelected=historyOnlyCandidates.slice(0,maximumSymbols);
+  const historyCoverageSelectedSymbols=historyCoverageSelected.map(row=>row.symbol);
 
   const localSelected=ranked.slice(0,maximumSymbols);
   const localLiquiditySelectionReady=localSelected.length>=3;
   const fallbackUsed=!localLiquiditySelectionReady;
   const selected=fallbackUsed
-    ?historyOnlyCandidates.slice(0,maximumSymbols)
+    ?historyCoverageSelected
     :localSelected;
   const selectedSymbols=selected.map(row=>row.symbol);
   const tournamentReady=selectedSymbols.length>=3;
@@ -216,6 +218,9 @@ export function selectTabdealTournamentUniverse({
     candidateCountBeforeCap:fallbackUsed?historyOnlyCandidates.length:ranked.length,
     localLiquidityCandidateCount:ranked.length,
     historyCoverageCandidateCount:historyOnlyCandidates.length,
+    historyCoverageSelectedCount:historyCoverageSelected.length,
+    historyCoverageSelectedSymbols,
+    historyCoverageSelected,
     selectedCount:selected.length,
     selectedSymbols,
     selected,
