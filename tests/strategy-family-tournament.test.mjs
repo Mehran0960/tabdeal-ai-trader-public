@@ -63,10 +63,16 @@ test("malformed history outside the selected tournament symbols cannot block the
   assert.equal(history.ignoredRecordCount>0,true);
 });
 
-test("rejects conflicting duplicate candles",()=>{
-  const rows=makeRows(),duplicate={...rows[0],close:rows[0].close*1.01,high:rows[0].high*1.02};
-  assert.throws(()=>normalizeStrategyTournamentHistory([...rows,duplicate],{nowMs:TEST_NOW}),
-    /tournament_conflicting_duplicate/);
+test("quarantines one symbol with a conflicting duplicate while retaining clean symbol histories",()=>{
+  const rows=makeRows();
+  const original=rows.find(row=>row.symbol==="BTCUSDT"&&row.openTimeMs===START+100*INTERVAL);
+  const duplicate={...original,close:original.close*1.01,high:original.high*1.02};
+  const history=normalizeStrategyTournamentHistory([...rows,duplicate],{nowMs:TEST_NOW});
+  assert.equal(history.available,true);
+  assert.equal(history.excludedInvalidSymbolCount,1);
+  assert.ok(history.excludedInvalidBySymbol.BTCUSDT.includes("conflicting_duplicate_candle"));
+  assert.equal(history.symbols.includes("BTCUSDT"),false);
+  assert.deepEqual(history.symbols,["ETHUSDT","SOLUSDT","XRPUSDT","DOGEUSDT"]);
 });
 test("excludes stablecoin and leveraged-token base assets",()=>{
   const rows=makeRows(),excluded=[
@@ -182,11 +188,15 @@ test("excludes early-closed candle intervals without filling or fabricating a re
   assert.ok(!history.candlesBySymbol.BTCUSDT.some(row=>row.time===sample.openTimeMs));
 });
 
-test("rejects candles whose close time extends beyond the expected interval",()=>{
+test("quarantines a symbol with an invalid candle close time without stopping others",()=>{
   const rows=makeRows();
   rows[0].closeTimeMs+=60_000;
-  assert.throws(()=>normalizeStrategyTournamentHistory(rows,{nowMs:TEST_NOW}),
-    /tournament_candle_invalid_/);
+  const history=normalizeStrategyTournamentHistory(rows,{nowMs:TEST_NOW});
+  assert.equal(history.available,true);
+  assert.equal(history.excludedInvalidSymbolCount,1);
+  assert.ok(history.excludedInvalidBySymbol.BTCUSDT.includes("candle_fields_or_ohlc_invalid"));
+  assert.equal(history.symbols.includes("BTCUSDT"),false);
+  assert.equal(history.symbols.length,4);
 });
 
 test("blocks Paper review when historical testing used a retrospective current-liquidity shortlist",()=>{
