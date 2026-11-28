@@ -8,7 +8,6 @@ on:
       - "scripts/tabdeal-live-market-watch.mjs"
       - "tests/tabdeal-live-market-watch.test.mjs"
       - "tests/tabdeal-live-market-watch-irt.test.mjs"
-      - ".github/workflows/tabdeal-live-market-watch.yml"
       - "package.json"
   # Runs are 335 minutes long. Scheduling every five hours leaves at most one
   # pending run in the serialized concurrency group; it starts when the active
@@ -78,8 +77,8 @@ jobs:
             echo "mode=continuous" >> "$GITHUB_OUTPUT"
             echo "duration=335" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "push" ]; then
-            echo "mode=continuous" >> "$GITHUB_OUTPUT"
-            echo "duration=335" >> "$GITHUB_OUTPUT"
+            echo "mode=probe" >> "$GITHUB_OUTPUT"
+            echo "duration=3" >> "$GITHUB_OUTPUT"
           else
             echo "mode=$INPUT_MODE" >> "$GITHUB_OUTPUT"
             echo "duration=$INPUT_DURATION" >> "$GITHUB_OUTPUT"
