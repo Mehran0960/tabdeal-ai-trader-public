@@ -1,4 +1,4 @@
-name: Tabdeal read-only account, open-orders and documented order-lookup checks
+name: Tabdeal read-only account, fees, open-orders and documented order-lookup checks
 
 on:
   push:
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_read_only:
-        description: "Confirm GET /account, GET /openOrders?symbol=PAXGUSDT, and GET /order using a synthetic ID only"
+        description: "Confirm GET /account (commission fields only), GET /openOrders?symbol=PAXGUSDT, and GET /order using a synthetic ID only"
         required: true
         type: boolean
         default: false
@@ -36,7 +36,7 @@ jobs:
           node-version: 22
       - name: Verify strict read-only audit guard tests
         run: node --test tests/tabdeal-account-readonly-audit.test.mjs
-      - name: Check account, open orders and documented order-not-found response
+      - name: Check account commission rates, open orders and documented order-not-found response
         env:
           TABDEAL_API_KEY: ${{ secrets.TABDEAL_API_KEY }}
           TABDEAL_API_SECRET: ${{ secrets.TABDEAL_API_SECRET }}
