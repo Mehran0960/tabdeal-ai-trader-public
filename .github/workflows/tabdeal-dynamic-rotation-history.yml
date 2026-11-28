@@ -68,7 +68,7 @@ jobs:
             echo "No new dynamic market history or universe changes."
           else
             git commit -m "data: append dynamic Tabdeal Spot market history"
-                      for attempt in 1 2 3 4; do
+            for attempt in 1 2 3 4; do
               if git push origin signal-history; then
                 exit 0
               fi
