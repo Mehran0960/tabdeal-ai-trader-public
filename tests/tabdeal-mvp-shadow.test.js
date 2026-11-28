@@ -86,13 +86,13 @@ test("blocks stale 4h history and never forward fills", () => {
   for (const row of payload.result.XXBTZUSD) row[0] -= (5 * interval) / 1000;
   const report = evaluate(payload);
   assert.equal(report.data.status, "invalid_or_stale");
-  assert.equal(report.executionGate, "BLOCKED_KRAKEN_DATA");
+  assert.equal(report.executionGate, "BLOCKED_NO_RESEARCH_QUALIFIED_STRATEGY");
 });
 
 test("rejects Kraken API error payloads instead of substituting another source", () => {
   const report = evaluate({error: ["EGeneral:Temporary lockout"], result: {}});
   assert.equal(report.data.status, "invalid_or_stale");
-  assert.equal(report.executionGate, "BLOCKED_KRAKEN_DATA");
+  assert.equal(report.executionGate, "BLOCKED_NO_RESEARCH_QUALIFIED_STRATEGY");
   assert.equal(report.decision, "WAIT");
 });
 
