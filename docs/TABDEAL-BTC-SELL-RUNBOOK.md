@@ -34,8 +34,17 @@ The executor fetches the account and order book again immediately before the ord
 - Idempotency: each GitHub Actions run has a unique client order ID and permanent Git reference lock. A replay of the same run cannot submit a second SELL.
 - Uncertain submission: no automatic retry is sent. Check the exchange order status before taking any further action.
 - Secret handling: credentials are read from the repository's GitHub Actions Secrets and are not printed to logs.
-- Trigger: manual `workflow_dispatch` only, restricted to this repository's `main` branch. No push, cron, pull-request or automatic signal trigger can sell BTC.
+- Trigger: manual `workflow_dispatch` or a short-lived one-time authorization marker committed to `main`. No cron, pull-request or automatic signal trigger can sell BTC. The one-time marker is deleted before the exchange executor runs.
 
 ## Important
 
 A successful workflow run does not necessarily mean the order is fully filled. Read the `result`, exchange order ID, order status, executed BTC quantity and cumulative USDT proceeds. If status is `NEW` or `PARTIALLY_FILLED`, the remaining quantity is still exposed to market movement and must be reconciled in Tabdeal before another run.
+
+
+## One-time owner authorization trigger
+
+The workflow also accepts a short-lived, single-use authorization marker committed at `ops/tabdeal-btc-live-sell.authorize`. Its format is:
+
+`SELL_ALL_FREE_BTC|<numeric_execution_id>|<expiry_unix_seconds>`
+
+The runner validates the expiry (maximum 15 minutes), consumes/deletes the marker using its scoped Actions token **before** calling the exchange executor, and uses the execution ID as the stable idempotency key. The marker contains no portfolio quantity. Instead, the live executor reads the current free BTC balance, rounds down to the exchange LOT_SIZE, and sells that newly calculated amount only if all current account, open-order, book, spread and filter gates pass. A duplicated/replayed event cannot submit a second SELL under that execution ID.

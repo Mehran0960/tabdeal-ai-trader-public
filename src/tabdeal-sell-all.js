@@ -487,7 +487,7 @@ export async function runTabdealSellAllBtc({
   if (confirmLiveSell !== true) {
     return {...base, result: "live_sell_confirmation_missing_halt", preflight};
   }
-  if (String(confirmedQuantity) !== preflight.sellQuantity) {
+  if (String(confirmedQuantity) !== "ALL_FREE" && String(confirmedQuantity) !== preflight.sellQuantity) {
     return {...base, result: "live_sell_quantity_confirmation_mismatch_halt", preflight};
   }
   const clientOrderId = "sellbtc-" + String(runId ?? "");

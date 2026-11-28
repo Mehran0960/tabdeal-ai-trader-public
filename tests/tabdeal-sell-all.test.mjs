@@ -281,6 +281,33 @@ test("live mode refuses to POST if the confirmed BTC quantity differs from fresh
   assert.equal(calls.some(call => call.method === "POST"), false);
 });
 
+test("ALL_FREE owner authorization sells only the freshly read and lot-rounded free BTC quantity", async () => {
+  const {fetchImpl, calls} = readOnlyFetchMock({
+    postResponse: async (_url, options) => {
+      const params = new URLSearchParams(options.body);
+      return jsonResponse({
+        orderId: 458, clientOrderId: params.get("newClientOrderId"),
+        symbol: "BTCUSDT", side: "SELL", type: "LIMIT", status: "FILLED",
+        origQty: params.get("quantity"), executedQty: params.get("quantity"),
+        cummulativeQuoteQty: "1.01900000"
+      });
+    }
+  });
+  const report = await runTabdealSellAllBtc({
+    apiKey: "test-key", apiSecret: "test-secret",
+    mode: "live_sell", confirmLiveSell: true,
+    confirmedQuantity: "ALL_FREE", runId: "20261128152500",
+    repository: "Mehran0960/tabdeal-ai-trader-public",
+    commitSha: "a".repeat(40), githubToken: "test-github-token",
+    fetchImpl, claimLock: async () => ({claimed: true, result: "test_lock_claimed"})
+  });
+  assert.equal(report.result, "sell_filled");
+  assert.equal(report.preflight.sellQuantity, "0.00001700");
+  assert.equal(report.order.originalQuantity, "0.00001700");
+  assert.equal(report.ordersSubmitted, true);
+  assert.equal(calls.filter(call => call.method === "POST" && new URL(call.url).pathname.endsWith("/order")).length, 1);
+});
+
 test("MARKET live adapter builds one market order and reconciles the fill state", async () => {
   const {fetchImpl, calls} = readOnlyFetchMock({
     postResponse: async (_url, options) => {
