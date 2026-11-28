@@ -39,3 +39,12 @@ The executor fetches the account and order book again immediately before the ord
 ## Important
 
 A successful workflow run does not necessarily mean the order is fully filled. Read the `result`, exchange order ID, order status, executed BTC quantity and cumulative USDT proceeds. If status is `NEW` or `PARTIALLY_FILLED`, the remaining quantity is still exposed to market movement and must be reconciled in Tabdeal before another run.
+
+
+## One-time owner authorization trigger
+
+The workflow also accepts a short-lived, single-use authorization marker committed at `ops/tabdeal-btc-live-sell.authorize`. Its format is:
+
+`SELL_ALL_FREE_BTC|<numeric_execution_id>|<exact_confirmed_quantity>|<expiry_unix_seconds>`
+
+The runner validates the expiry (maximum 15 minutes), consumes/deletes the marker using its scoped Actions token **before** calling the exchange executor, and uses the execution ID as the stable idempotency key. A duplicated/replayed event cannot submit a second SELL under that execution ID. This is only an execution hand-off mechanism; the exchange adapter still re-reads the live account/book and requires the exact quantity to match.
