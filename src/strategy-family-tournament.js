@@ -515,6 +515,10 @@ export function runStrategyFamilyTournament({rows,nowMs=Date.now(),symbols=null,
         selectedCount:Number(dynamicUniverse.universeSelection.selectedCount)||0,
         selectedSymbols:Array.isArray(dynamicUniverse.universeSelection.selectedSymbols)
           ?dynamicUniverse.universeSelection.selectedSymbols:[],
+        localLiquiditySelectionReady:dynamicUniverse.universeSelection.localLiquiditySelectionReady===true,
+        localLiquidityCandidateCount:Number(dynamicUniverse.universeSelection.localLiquidityCandidateCount)||0,
+        fallbackUsed:dynamicUniverse.universeSelection.fallbackUsed===true,
+        localBooksReady:dynamicUniverse.universeSelection.localBooksReady===true,
         paperReviewReady:dynamicUniverse.universeSelection.paperReviewReady===true
       }:null
     }:{source:"legacy_history_without_dynamic_universe_manifest",coverageComplete:false,

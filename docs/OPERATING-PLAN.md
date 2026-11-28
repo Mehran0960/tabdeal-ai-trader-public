@@ -16,7 +16,7 @@
 - The ranking is based only on Tabdeal local median spread and the weaker of bid/ask top-five depth, with a balance adjustment. Binance quote volume, Binance trade count, and external-venue rankings are never used as local liquidity proxies.
 - A market can remain in the full observation universe while being excluded from order-ready tournament selection. This preserves discovery coverage without treating missing filters or weak liquidity as executable.
 - The shortlist uses current local liquidity to select symbols for a retrospective backtest. It is not a point-in-time historical universe and therefore has survivorship/look-ahead bias. Even if a strategy passes the historical statistics, this shortlist cannot promote it to Paper. Point-in-time universe reconstruction and independent prospective validation are mandatory before Paper review.
-- If fewer than three symbols satisfy the data and local-book requirements, the tournament reports data_not_ready instead of silently falling back to alphabetical selection or weakening filters.
+- If fewer than three symbols satisfy the local-book requirements, historical research continues using up to 20 currently listed Tabdeal symbols with at least 2,000 complete closed 4h history bars. The report marks `degraded_history_only`, `fallbackUsed=true`, `localBooksReady=false` and keeps Paper promotion blocked. This fallback does not fabricate or substitute local liquidity evidence. If fewer than three history-qualified symbols exist, the tournament reports `data_not_ready`.
 
 ## Market-universe architecture correction — 2026-11-28
 

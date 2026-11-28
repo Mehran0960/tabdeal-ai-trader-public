@@ -17,7 +17,7 @@ Tabdeal active Spot metadata defines which local markets are monitored. Incomple
 
 ## Historical tournament uses Tabdeal local liquidity evidence
 
-The dynamic strategy tournament no longer takes the first 20 symbols alphabetically. It first requires at least 2,000 complete closed 4h history bars, verified Tabdeal Spot order rules, and at least two fresh Tabdeal-local book snapshots spanning two hours inside the latest 12-hour window. It ranks the remaining symbols using median two-sided top-five depth and median local spread. Binance volume and trade count are not ranking inputs. This is a current-liquidity shortlist applied to historical data, so it has survivorship/look-ahead bias and is explicitly blocked from Paper promotion; point-in-time historical universe reconstruction and prospective validation are still required.
+The dynamic strategy tournament no longer takes the first 20 symbols alphabetically. It first requires at least 2,000 complete closed 4h history bars, verified Tabdeal Spot order rules, and at least two fresh Tabdeal-local book snapshots spanning two hours inside the latest 12-hour window. It ranks the remaining symbols using median two-sided top-five depth and median local spread. Binance volume and trade count are not ranking inputs. When fewer than three symbols pass the local-book gate, the tournament degrades to a history-coverage-only sample instead of stopping unrelated historical research. That fallback is explicitly labeled non-executable and remains blocked from Paper promotion. Both current-liquidity and history-coverage selections are retrospective; point-in-time historical universe reconstruction and prospective validation are still required.
 
 ## Signal discovery is international; execution remains Tabdeal Spot
 

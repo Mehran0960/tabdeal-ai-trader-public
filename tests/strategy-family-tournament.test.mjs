@@ -222,3 +222,36 @@ test("legacy history without a current dynamic market manifest cannot qualify fo
   assert.deepEqual(report.prospectivePaperCandidates,[]);
   assert.equal(report.paperTradingEnabled,false);
 });
+
+test("history-only degraded selection still runs historical research but remains Paper-blocked",()=>{
+  const report=runStrategyFamilyTournament({
+    rows:makeRows({count:900}),nowMs:TEST_NOW,
+    dynamicUniverse:{
+      source:"dynamic_tabdeal_usdt_spot",
+      status:"complete",coverageComplete:true,
+      eligibleBeforeCap:500,selectedMarketCount:500,omittedBySafetyCap:0,
+      universeSelection:{
+        method:"history_coverage_fallback_no_local_liquidity",
+        status:"degraded_history_only",
+        tournamentReady:true,
+        localLiquiditySelectionReady:false,
+        localLiquidityCandidateCount:1,
+        fallbackUsed:true,
+        localBooksReady:false,
+        retrospectiveSelectionBias:true,
+        paperReviewReady:false,
+        selectedSymbols:SYMBOLS.slice(0,5)
+      }
+    }
+  });
+  assert.equal(report.available,true);
+  assert.equal(report.history.symbolCount,5);
+  assert.equal(report.universeCoverage.tournamentUniverseReady,true);
+  assert.equal(report.universeCoverage.retrospectiveSelectionBias,true);
+  assert.equal(report.universeCoverage.tournamentSelection.fallbackUsed,true);
+  assert.equal(report.universeCoverage.tournamentSelection.localBooksReady,false);
+  assert.equal(report.paperReviewBlockReason,"retrospective_local_liquidity_selection_bias");
+  assert.deepEqual(report.prospectivePaperCandidates,[]);
+  assert.equal(report.paperTradingEnabled,false);
+  assert.equal(report.safety.exchangeOrdersPlaced,0);
+});
