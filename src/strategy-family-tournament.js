@@ -464,12 +464,14 @@ export function runStrategyFamilyTournament({rows,nowMs=Date.now(),symbols=null,
       costCases:cases};
   });
   const eligible=gates.filter(row=>row.passedAllCostScenarios);
-  const coverageComplete=!dynamicUniverse||dynamicUniverse.coverageComplete===true;
-  const tournamentUniverseReady=!dynamicUniverse||
+  const hasDynamicUniverse=isRecord(dynamicUniverse);
+  const coverageComplete=hasDynamicUniverse&&dynamicUniverse.coverageComplete===true;
+  const tournamentUniverseReady=hasDynamicUniverse&&
     dynamicUniverse.universeSelection?.tournamentReady===true;
   const retrospectiveSelectionBias=dynamicUniverse?.universeSelection?.retrospectiveSelectionBias===true;
   const paperReviewReady=coverageComplete&&tournamentUniverseReady&&!retrospectiveSelectionBias;
-  const paperReviewBlockReason=!coverageComplete?"dynamic_universe_coverage_incomplete":
+  const paperReviewBlockReason=!hasDynamicUniverse?"dynamic_universe_manifest_missing":
+    !coverageComplete?"dynamic_universe_coverage_incomplete":
     !tournamentUniverseReady?"tabdeal_local_liquidity_universe_not_ready":
     retrospectiveSelectionBias?"retrospective_local_liquidity_selection_bias":null;
   return {
@@ -515,8 +517,8 @@ export function runStrategyFamilyTournament({rows,nowMs=Date.now(),symbols=null,
           ?dynamicUniverse.universeSelection.selectedSymbols:[],
         paperReviewReady:dynamicUniverse.universeSelection.paperReviewReady===true
       }:null
-    }:{source:"legacy_history_without_dynamic_universe_manifest",coverageComplete:true,
-      tournamentUniverseReady:true,retrospectiveSelectionBias:false,tournamentSelection:null},
+    }:{source:"legacy_history_without_dynamic_universe_manifest",coverageComplete:false,
+      tournamentUniverseReady:false,retrospectiveSelectionBias:false,tournamentSelection:null},
     prospectivePaperCandidates:paperReviewReady?eligible.map(row=>row.strategyId):[],
     paperReviewBlockReason,
     paperTradingEnabled:false,
