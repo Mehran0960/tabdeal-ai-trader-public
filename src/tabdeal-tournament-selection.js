@@ -55,6 +55,10 @@ function historyCounts(candleRows,nowMs){
        String(row.quoteUnit||"").toUpperCase()!=="USDT")continue;
     const symbol=String(row.symbol||"").toUpperCase();
     if(!/^[A-Z0-9]{2,20}USDT$/.test(symbol))continue;
+    const baseAsset=String(row.baseAsset||"").toUpperCase();
+    if(symbol!==baseAsset+"USDT"){
+      invalidSymbols.add(symbol);continue;
+    }
     const open=Number(row.openTimeMs),closeTime=Number(row.closeTimeMs);
     if(!Number.isSafeInteger(open)||open<=0||open%14_400_000!==0){
       invalidSymbols.add(symbol);continue;
