@@ -31,7 +31,7 @@ function makeRows({count=900,omitSymbol=null,omitIndex=-1}={}){
 }
 const TEST_NOW=START+900*INTERVAL+1000;
 
-test("pre-registers three Spot-only strategy families and three escalating cost cases",()=>{
+test("pre-registers four Spot-only strategy families and three escalating cost cases",()=>{
   assert.deepEqual(STRATEGY_FAMILIES.map(row=>row.id),["relative_value","momentum","hybrid","donchian_breakout"]);
   assert.deepEqual(STRATEGY_TOURNAMENT_COSTS.map(row=>row.id),["base","moderate","severe"]);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.maximumDrawdownPct,20);
