@@ -55,7 +55,7 @@ jobs:
           if [[ "$EVENT_NAME" == "push" ]]; then
             marker="ops/tabdeal-btc-live-sell.authorize"
             test -f "$marker" || { echo "::error::One-time sell authorization marker is missing."; exit 1; }
-            IFS='|' read -r action execution_id quantity expires extra < "$marker"
+            IFS='|' read -r action execution_id expires extra < "$marker"
             [[ -z "${extra:-}" ]] || { echo "::error::Authorization marker format invalid."; exit 1; }
             [[ "$action" == "SELL_ALL_FREE_BTC" ]] || { echo "::error::Authorization action invalid."; exit 1; }
             [[ "$execution_id" =~ ^[0-9]{10,20}$ ]] || { echo "::error::Execution ID invalid."; exit 1; }
@@ -64,7 +64,7 @@ jobs:
             now="$(date -u +%s)"
             (( expires > now && expires <= now + 900 )) || { echo "::error::One-time sell authorization expired or expiry is too far ahead."; exit 1; }
             echo "live=true" >> "$GITHUB_OUTPUT"
-            echo "quantity=$quantity" >> "$GITHUB_OUTPUT"
+            echo "quantity=ALL_FREE" >> "$GITHUB_OUTPUT"
             echo "execution_id=$execution_id" >> "$GITHUB_OUTPUT"
             echo "consume_marker=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Single-use owner authorization validated. Fresh account and market checks still run before any exchange order."
