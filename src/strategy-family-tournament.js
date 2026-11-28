@@ -13,7 +13,14 @@ export const STRATEGY_TOURNAMENT_POLICY = Object.freeze({
   relativeEntryZ: -1, relativeExitZ: 0.25, relativeSwitchAdvantageZ: 0.75,
   relativeMinimumHoldBars: 6, momentumSwitchAdvantage: 0.15,
   momentumMinimumHoldBars: 3, hybridSwitchAdvantage: 0.15,
-  hybridMinimumHoldBars: 6, windowBars: 30, minimumOosWindows: 20,
+  hybridMinimumHoldBars: 6,
+  donchianEntryLookbackBars: 55,
+  donchianExitLookbackBars: 20,
+  donchianAtrLookbackBars: 20,
+  donchianMinimumBreakoutAtr: 0.10,
+  donchianSwitchAdvantageAtr: 0.50,
+  donchianMinimumHoldBars: 6,
+  windowBars: 30, minimumOosWindows: 20,
   minimumSwitches: 6, minimumOutperformanceWindowRatePct: 60,
   maximumDrawdownPct: 20, maximumFdrQValue: 0.05,
   initialCapitalUsdt: 1_000, maximumExposureFraction: 1
@@ -21,7 +28,8 @@ export const STRATEGY_TOURNAMENT_POLICY = Object.freeze({
 export const STRATEGY_FAMILIES = Object.freeze([
   Object.freeze({id:"relative_value", name:"Relative-value rotation"}),
   Object.freeze({id:"momentum", name:"Cross-sectional momentum"}),
-  Object.freeze({id:"hybrid", name:"Trend + relative-value hybrid"})
+  Object.freeze({id:"hybrid", name:"Trend + relative-value hybrid"}),
+  Object.freeze({id:"donchian_breakout", name:"Donchian channel breakout (55/20)"})
 ]);
 export const STRATEGY_TOURNAMENT_COSTS = Object.freeze([
   Object.freeze({id:"base", feeBpsPerOrder:40, slippageBpsPerOrder:10}),
@@ -244,6 +252,27 @@ function buildTournamentFeatures(history) {
         volReturns.push(Math.log(price[j]/price[j-1]));
       }
       const volatility30=sampleStd(volReturns);
+      const marketCandles=history.candlesBySymbol[symbol];
+      const entryStart=i-STRATEGY_TOURNAMENT_POLICY.donchianEntryLookbackBars;
+      const exitStart=i-STRATEGY_TOURNAMENT_POLICY.donchianExitLookbackBars;
+      const entryChannelHigh=Math.max(...marketCandles
+        .slice(entryStart,i).map(row=>Number(row.high)));
+      const exitChannelLow=Math.min(...marketCandles
+        .slice(exitStart,i).map(row=>Number(row.low)));
+      const trueRanges=[];
+      for(let j=i-STRATEGY_TOURNAMENT_POLICY.donchianAtrLookbackBars+1;j<=i;j++){
+        const candle=marketCandles[j],previousClose=marketCandles[j-1].close;
+        trueRanges.push(Math.max(
+          candle.high-candle.low,
+          Math.abs(candle.high-previousClose),
+          Math.abs(candle.low-previousClose)
+        ));
+      }
+      const atr20=mean(trueRanges);
+      const breakoutStrengthAtr=atr20>EPS?(price[i]-entryChannelHigh)/atr20:null;
+      const donchianBreakout=finite(breakoutStrengthAtr)&&
+        breakoutStrengthAtr>=STRATEGY_TOURNAMENT_POLICY.donchianMinimumBreakoutAtr;
+      const donchianExit=price[i]<=exitChannelLow;
       const relativeHistory=relative[symbol].slice(i-STRATEGY_TOURNAMENT_POLICY.relativeZWindowBars,i);
       const relativeAverage=mean(relativeHistory),relativeDeviation=sampleStd(relativeHistory,relativeAverage);
       const relativeZ=relativeDeviation>EPS?(relative[symbol][i]-relativeAverage)/relativeDeviation:0;
@@ -251,7 +280,13 @@ function buildTournamentFeatures(history) {
       const riskAdjustedMomentum=return60/Math.max((volatility30||0)*Math.sqrt(60),0.0001);
       const trendConfirmed=finite(fast)&&finite(slow)&&price[i]>slow&&fast>slow&&return12>0;
       assets[symbol]={close:price[i],return60,return24,return12,return3,volatility30,
-        relativeZ,riskAdjustedMomentum,trendConfirmed};
+        relativeZ,riskAdjustedMomentum,trendConfirmed,
+        donchianEntryChannelHigh:entryChannelHigh,
+        donchianExitChannelLow:exitChannelLow,
+        donchianAtr20:atr20,
+        breakoutStrengthAtr,
+        donchianBreakout,
+        donchianExit};
       rawMomentum.push({symbol,value:riskAdjustedMomentum});
     }
     rawMomentum.sort((a,b)=>a.value-b.value||a.symbol.localeCompare(b.symbol));
@@ -283,6 +318,26 @@ function chooseTarget(strategyId,featureRow,heldSymbol,heldBars) {
     if(!featureRow.riskOn)return {target:null,reason:"hybrid_market_regime_risk_off"};
     candidate=eligible.filter(symbol=>assets[symbol].return60>0&&assets[symbol].return3>0)
       .sort((a,b)=>assets[b].hybridScore-assets[a].hybridScore||a.localeCompare(b))[0]||null;
+  }else if(strategyId==="donchian_breakout"){
+    candidate=symbols.filter(symbol=>assets[symbol].donchianBreakout===true)
+      .sort((a,b)=>assets[b].breakoutStrengthAtr-assets[a].breakoutStrengthAtr||
+        a.localeCompare(b))[0]||null;
+    if(!heldSymbol){
+      return {target:candidate,reason:candidate?"donchian_55_bar_breakout":"no_qualified_breakout"};
+    }
+    const held=assets[heldSymbol];
+    if(!held)return {target:candidate,reason:candidate?"held_symbol_missing_rotate":"held_symbol_missing_exit"};
+    if(held.donchianExit===true){
+      return {target:candidate===heldSymbol?null:candidate,
+        reason:candidate&&candidate!==heldSymbol?"donchian_20_bar_channel_exit_rotate":"donchian_20_bar_channel_exit"};
+    }
+    if(candidate&&candidate!==heldSymbol&&
+       heldBars>=STRATEGY_TOURNAMENT_POLICY.donchianMinimumHoldBars&&
+       assets[candidate].breakoutStrengthAtr>
+         (Number(held.breakoutStrengthAtr)||0)+STRATEGY_TOURNAMENT_POLICY.donchianSwitchAdvantageAtr){
+      return {target:candidate,reason:"donchian_stronger_breakout_rotation"};
+    }
+    return {target:heldSymbol,reason:"hold_donchian_position"};
   }else fail("tournament_strategy_not_allowlisted");
   if(!heldSymbol)return {target:candidate,reason:candidate?"qualified_entry":"no_qualified_asset"};
   const held=assets[heldSymbol],heldTrend=held?.trendConfirmed===true;
