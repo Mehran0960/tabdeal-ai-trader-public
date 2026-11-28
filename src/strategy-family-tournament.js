@@ -174,7 +174,7 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
     return {available:false,reason:"tournament_too_few_eligible_symbols",selectedSymbols,
       ignoredRecordCount,duplicateCount,excludedIncompleteCandleCount,excludedIncompleteBySymbol,
       ...exclusionDiagnostics,
-      perSymbolBars:Object.fromEntries([...bySymbol].map(([symbol,map])=>[symbol,map.size))};
+      perSymbolBars:Object.fromEntries([...bySymbol].map(([symbol,map])=>[symbol,map.size]))};
   }
   const timeSets=selectedSymbols.map(symbol=>new Set(bySymbol.get(symbol).keys()));
   const common=[...timeSets[0]].filter(time=>timeSets.every(set=>set.has(time))).sort((a,b)=>a-b);
