@@ -462,10 +462,19 @@ export function runStrategyFamilyTournament({rows,nowMs=Date.now(),symbols=null,
   });
   const eligible=gates.filter(row=>row.passedAllCostScenarios);
   const coverageComplete=!dynamicUniverse||dynamicUniverse.coverageComplete===true;
+  const tournamentUniverseReady=!dynamicUniverse||
+    dynamicUniverse.universeSelection?.tournamentReady===true;
+  const retrospectiveSelectionBias=dynamicUniverse?.universeSelection?.retrospectiveSelectionBias===true;
+  const paperReviewReady=coverageComplete&&tournamentUniverseReady&&!retrospectiveSelectionBias;
+  const paperReviewBlockReason=!coverageComplete?"dynamic_universe_coverage_incomplete":
+    !tournamentUniverseReady?"tabdeal_local_liquidity_universe_not_ready":
+    retrospectiveSelectionBias?"retrospective_local_liquidity_selection_bias":null;
   return {
     available:true,reportType:"TABDEAL_STRATEGY_FAMILY_TOURNAMENT",
     generatedAt:new Date(nowMs).toISOString(),
-    status:eligible.length?"paper_review_candidates_found":"no_family_passed_all_gates",
+    status:eligible.length
+      ?paperReviewReady?"paper_review_candidates_found":"historical_gates_passed_but_universe_review_blocked"
+      :"no_family_passed_all_gates",
     market:"Tabdeal Spot USDT candidate universe; Binance Spot USDT closed 4h candles for research",
     history:{symbols:history.symbols,symbolCount:history.symbols.length,
       alignedBars:history.alignedBars,latestContiguousBars:history.latestContiguousBars,
@@ -491,12 +500,24 @@ export function runStrategyFamilyTournament({rows,nowMs=Date.now(),symbols=null,
       eligibleBeforeCap:Number(dynamicUniverse.eligibleBeforeCap)||0,
       selectedMarketCount:Number(dynamicUniverse.selectedMarketCount)||0,
       omittedBySafetyCap:Number(dynamicUniverse.omittedBySafetyCap)||0,
-      tournamentMinimumBars:STRATEGY_TOURNAMENT_POLICY.minimumHistoryBarsForDynamicUniverse
-    }:{source:"legacy_history_without_dynamic_universe_manifest",coverageComplete:true},
-    prospectivePaperCandidates:coverageComplete?eligible.map(row=>row.strategyId):[],
-    paperReviewBlockReason:coverageComplete?null:"dynamic_universe_coverage_incomplete",
+      tournamentMinimumBars:STRATEGY_TOURNAMENT_POLICY.minimumHistoryBarsForDynamicUniverse,
+      tournamentUniverseReady,
+      retrospectiveSelectionBias,
+      tournamentSelection:dynamicUniverse.universeSelection?{
+        method:dynamicUniverse.universeSelection.method,
+        status:dynamicUniverse.universeSelection.status,
+        candidateCountBeforeCap:Number(dynamicUniverse.universeSelection.candidateCountBeforeCap)||0,
+        selectedCount:Number(dynamicUniverse.universeSelection.selectedCount)||0,
+        selectedSymbols:Array.isArray(dynamicUniverse.universeSelection.selectedSymbols)
+          ?dynamicUniverse.universeSelection.selectedSymbols:[],
+        paperReviewReady:dynamicUniverse.universeSelection.paperReviewReady===true
+      }:null
+    }:{source:"legacy_history_without_dynamic_universe_manifest",coverageComplete:true,
+      tournamentUniverseReady:true,retrospectiveSelectionBias:false,tournamentSelection:null},
+    prospectivePaperCandidates:paperReviewReady?eligible.map(row=>row.strategyId):[],
+    paperReviewBlockReason,
     paperTradingEnabled:false,
-    promotionRule:"A family is only eligible for a separately reviewed prospective Paper stage if every cost case passes all gates. This historical tournament never starts Paper or live trading.",
+    promotionRule:"Every cost case and research gate must pass. Dynamic-universe results selected using current local liquidity are retrospective research only; a point-in-time universe and prospective validation are required before Paper review. This historical tournament never starts Paper or live trading.",
     limitations:[
       "Current historical coverage is limited to the synchronized symbols listed in this report; the dynamic exchange universe does not automatically imply historical candle coverage.",
       "Signal discovery uses Binance Spot candles; these are not Tabdeal executable prices.",
