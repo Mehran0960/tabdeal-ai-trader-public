@@ -30,6 +30,15 @@
 - Binance is optional history enrichment; Alternative.me is optional daily sentiment context; Bitycle is pending written technical, rights and pricing confirmation. No one provider is a global prerequisite.
 - GitHub Actions jobs must not depend on unrelated workflow success except for true data lineage. Failure of a downstream consumer must not prevent upstream collectors or sibling consumers. Use isolated concurrency groups and bounded retries.
 - No change in this resilience work authorizes live orders, weakens strategy gates, or changes the one-minute local capture cadence.
+# Read-only account fee verification — 2026-11-28
+
+- Signed GET `/account` returned HTTP 200, account type `SPOT`, and `canTrade=true`.
+- Account-level commission fields returned `makerCommission=40` and `takerCommission=40`, normalized as **40 bps (0.40%) per filled order**. This confirms the current account's Maker and Taker rates at the audit time; it does not prove a future tier cannot change.
+- GET `/openOrders?symbol=PAXGUSDT` succeeded and returned zero open orders.
+- GET `/order` used only the fixed synthetic client ID and returned documented API code 1204 (order not found), as expected.
+- Audit run: [46194026207](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46194026207). Only signed GET requests were sent; no POST, cancellation, transfer, withdrawal or funds movement occurred. Balance values, order details and credentials were not extracted or logged.
+- The tournament base fee is now aligned with the observed 40 bps account rate. Slippage remains a conservative model assumption and must still be measured from actual local fills before any live promotion.
+
 # Forward-Paper portfolio bot — 2026-11-28
 
 ## Historical strategy universe selection — 2026-11-29
