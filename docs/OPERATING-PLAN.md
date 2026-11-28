@@ -1,3 +1,10 @@
+## Latest four-family tournament outcome — 2026-11-28
+
+- Four families (relative value, momentum, hybrid, Donchian 55/20) were compared across the same fixed OOS window, 5 local-liquidity-qualified symbols and a separate 20-symbol history-only track. All 12 local strategy/cost hypotheses failed; every q-value was approximately 0.9999.
+- The broad relative-value base case returned +31.58% but had 34.82% max drawdown, -43.32% severe-cost return and q≈0.9999. It remains research-only and cannot be promoted.
+- The complete results, order turnover and frictionless diagnostics are archived in [the four-family report](research/2026-11-28-four-family-strategy-screen.md).
+- The account Maker/Taker rates were verified via signed read-only GET at 40 bps each. No live order or funds movement was attempted.
+
 ## Independent Donchian breakout family — 2026-11-29
 
 - Added a fourth pre-registered long-only Spot strategy family, 55/20 Donchian channel breakout, to diversify the logic beyond the three existing EMA-trend-conditioned relative/momentum families.
