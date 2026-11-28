@@ -187,6 +187,28 @@ test("history-only fallback ranks by valid closed-history coverage and is never 
   assert.equal(result.paperReviewReady,false);
   assert.equal(result.retrospectiveSelectionBias,true);
 });
+
+test("history selector excludes only symbols with malformed or conflicting candles",()=>{
+  const symbols=["BADUSDT","CONFLICTUSDT","AAAUSDT","BBBUSDT","CCCUSDT"];
+  const rows=candleRows(symbols);
+  const malformed=rows.find(row=>row.symbol==="BADUSDT");
+  malformed.high=-1;
+  const duplicateSource=rows.find(row=>row.symbol==="CONFLICTUSDT");
+  rows.push({...duplicateSource,close:duplicateSource.close*1.01,high:duplicateSource.high*1.01});
+  const result=selectTabdealTournamentUniverse({
+    markets:symbols.map(symbol=>market(symbol,{ready:false})),
+    candleRows:rows,
+    bookSnapshots:[],
+    nowMs:NOW
+  });
+  assert.equal(result.status,"degraded_history_only");
+  assert.deepEqual(result.selectedSymbols,["AAAUSDT","BBBUSDT","CCCUSDT"]);
+  assert.equal(result.historyCoverageCandidateCount,3);
+  assert.equal(result.tournamentReady,true);
+  assert.equal(result.localBooksReady,false);
+  assert.equal(result.paperReviewReady,false);
+  assert.equal(result.excluded.historyBelowMinimum,2);
+});
 test("keeps the selection policy independent of external-exchange volume",()=>{
   assert.equal(TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumSymbols,20);
   assert.equal(TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars,2_000);
