@@ -34,7 +34,7 @@ The executor fetches the account and order book again immediately before the ord
 - Idempotency: each GitHub Actions run has a unique client order ID and permanent Git reference lock. A replay of the same run cannot submit a second SELL.
 - Uncertain submission: no automatic retry is sent. Check the exchange order status before taking any further action.
 - Secret handling: credentials are read from the repository's GitHub Actions Secrets and are not printed to logs.
-- Trigger: manual `workflow_dispatch` only, restricted to this repository's `main` branch. No push, cron, pull-request or automatic signal trigger can sell BTC.
+- Trigger: manual `workflow_dispatch` or a short-lived one-time authorization marker committed to `main`. No cron, pull-request or automatic signal trigger can sell BTC. The one-time marker is deleted before the exchange executor runs.
 
 ## Important
 
