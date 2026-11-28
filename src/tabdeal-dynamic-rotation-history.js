@@ -125,15 +125,14 @@ export async function runTabdealDynamicRotationHistoryCapture({
   // Tabdeal is authoritative. Binance is optional public history enrichment.
   const tabdealInfo=await getJson(buildUrl(tabdealBase,"/exchangeInfo"),fetchOptions);
   if(!Array.isArray(tabdealInfo))fail("tabdeal_dynamic_history_market_discovery_payload_invalid");
-  const [bi,bt]=await Promise.allSettled([
-    getJson(buildUrl(binanceBase,"/api/v3/exchangeInfo",{permissions:"SPOT"}),fetchOptions),
-    getJson(buildUrl(binanceBase,"/api/v3/ticker/24hr"),fetchOptions)
+  const [bi]=await Promise.allSettled([
+    getJson(buildUrl(binanceBase,"/api/v3/exchangeInfo",{permissions:"SPOT"}),fetchOptions)
   ]);
-  const binanceInfo=bi.status==="fulfilled"?bi.value:null,binanceTickers=bt.status==="fulfilled"?bt.value:null;
-  const binanceMetadataAvailable=isRecord(binanceInfo)&&Array.isArray(binanceInfo.symbols)&&Array.isArray(binanceTickers);
+  const binanceInfo=bi.status==="fulfilled"?bi.value:null;
+  const binanceMetadataAvailable=isRecord(binanceInfo)&&Array.isArray(binanceInfo.symbols);
   const universe=buildTabdealRotationUniverse({tabdealExchangeInfo:tabdealInfo,
     binanceExchangeInfo:binanceMetadataAvailable?binanceInfo:null,
-    binanceTickers24h:Array.isArray(binanceTickers)?binanceTickers:null,maximumMarkets:Number(maxMarkets)});
+    binanceTickers24h:null,maximumMarkets:Number(maxMarkets)});
   const sourceErrors=[];
   if(!binanceMetadataAvailable)sourceErrors.push({provider:"binance_spot",code:"optional_history_metadata_unavailable"});
   const historyMarkets=universe.markets.filter(row=>row.binanceHistoryAvailable).slice(0,Number(maximumHistoryMarkets));
