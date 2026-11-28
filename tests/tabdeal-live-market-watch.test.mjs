@@ -305,11 +305,18 @@ test("evaluates USDT and IRT markets in separate quote groups without converting
   }
   const result=evaluateTabdealRelativeWatch({state,markets,nowMs:NOW});
   assert.equal(result.status,"provisional_relative_value_watch_candidate");
-  assert.deepEqual(new Set(result.candidates.map(row=>row.quoteUnit)),new Set(["USDT","IRT"]));
-  const irt=result.candidates.find(row=>row.quoteUnit==="IRT");
+  assert.deepEqual(new Set(result.candidates.map(row=>row.quoteUnit)),new Set(["USDT"]));
+  assert.equal(result.candidate.quoteUnitVerified,true);
+  const irt=result.observationOnlyCandidates.find(row=>row.quoteUnit==="IRT");
   assert.equal(irt.targetAsset,"ETH");
   assert.equal(irt.quoteUnitVerified,false);
+  assert.equal(irt.classification,"observation_only_unverified_quote_unit");
+  assert.equal(irt.tradeAuthorized,false);
+  const irtOnly=evaluateTabdealRelativeWatch({state,markets:markets.filter(row=>row.quoteAsset==="IRT"),nowMs:NOW});
+  assert.equal(irtOnly.status,"observation_only_candidates");
+  assert.equal(irtOnly.candidate,null);
+  assert.equal(irtOnly.candidates.length,0);
+  assert.equal(irtOnly.observationOnlyCandidates.length,1);
   assert.equal(result.tradeAuthorized,false);
-  assert.equal(result.candidate.quoteUnitVerified,false);
   assert.ok(result.statusLimitations.some(row=>row.includes("IRT")));
 });
