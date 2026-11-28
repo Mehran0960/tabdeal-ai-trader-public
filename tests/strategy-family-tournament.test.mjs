@@ -51,11 +51,12 @@ test("does not forward-fill a gap in the latest common contiguous segment",()=>{
   assert.equal(history.reason,"tournament_aligned_contiguous_history_below_minimum");
 });
 test("malformed history outside the selected tournament symbols cannot block their evaluation",()=>{
-  const rows=makeRows({count:900});
+  const rows=makeRows({count:2_001});
   const excluded={...rows.find(row=>row.symbol==="DOGEUSDT"),open:-1,high:-2,low:-3,close:-4};
   const selected=SYMBOLS.filter(symbol=>symbol!=="DOGEUSDT");
+  const nowMs=START+2_001*INTERVAL+1_000;
   const history=normalizeStrategyTournamentHistory([...rows,excluded],{
-    nowMs:TEST_NOW,symbols:selected
+    nowMs,symbols:selected
   });
   assert.equal(history.available,true);
   assert.deepEqual(history.symbols,selected);
