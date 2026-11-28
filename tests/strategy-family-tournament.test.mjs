@@ -74,6 +74,31 @@ test("quarantines one symbol with a conflicting duplicate while retaining clean 
   assert.equal(history.symbols.includes("BTCUSDT"),false);
   assert.deepEqual(history.symbols,["ETHUSDT","SOLUSDT","XRPUSDT","DOGEUSDT"]);
 });
+test("skips malformed non-object records while retaining valid symbol histories",()=>{
+  const rows=makeRows({count:900});
+  rows.push(null);
+  rows.push("not-a-candle-record");
+  const history=normalizeStrategyTournamentHistory(rows,{nowMs:TEST_NOW});
+  assert.equal(history.available,true);
+  assert.equal(history.invalidRecordCount,2);
+  assert.equal(history.excludedInvalidSymbolCount,0);
+  assert.equal(history.symbols.length,5);
+});
+
+test("returns data-not-ready when symbol quarantine leaves fewer than three clean histories",()=>{
+  const rows=makeRows({count:900});
+  for(const row of rows){
+    if(row.symbol==="BTCUSDT"||row.symbol==="ETHUSDT"||row.symbol==="SOLUSDT"){
+      if(row.openTimeMs===START+100*INTERVAL)row.high=-1;
+    }
+  }
+  const history=normalizeStrategyTournamentHistory(rows,{nowMs:TEST_NOW});
+  assert.equal(history.available,false);
+  assert.equal(history.reason,"tournament_too_few_eligible_symbols");
+  assert.equal(history.excludedInvalidSymbolCount,3);
+  assert.deepEqual(Object.keys(history.excludedInvalidBySymbol).sort(),["BTCUSDT","ETHUSDT","SOLUSDT"]);
+});
+
 test("excludes stablecoin and leveraged-token base assets",()=>{
   const rows=makeRows(),excluded=[
     {...rows[0],symbol:"USDCUSDT",baseAsset:"USDC"},
