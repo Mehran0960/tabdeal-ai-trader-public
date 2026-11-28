@@ -186,6 +186,10 @@ if(universeSelection){
     tournamentReady:universeSelection.tournamentReady,
     localLiquiditySelectionReady:universeSelection.localLiquiditySelectionReady===true,
     localLiquidityCandidateCount:Number(universeSelection.localLiquidityCandidateCount)||0,
+    historyCoverageCandidateCount:Number(universeSelection.historyCoverageCandidateCount)||0,
+    historyCoverageSelectedCount:Number(universeSelection.historyCoverageSelectedCount)||0,
+    historyCoverageSelectedSymbols:Array.isArray(universeSelection.historyCoverageSelectedSymbols)
+      ?universeSelection.historyCoverageSelectedSymbols:[],
     fallbackUsed:universeSelection.fallbackUsed===true,
     localBooksReady:universeSelection.localBooksReady===true,
     retrospectiveSelectionBias:universeSelection.retrospectiveSelectionBias
