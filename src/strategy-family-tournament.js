@@ -71,6 +71,8 @@ function eligibleBase(base) {
 export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbols=null}={}) {
   if(!Array.isArray(rows)||!Number.isSafeInteger(nowMs))fail("tournament_history_or_clock_invalid");
   const bySymbol=new Map();
+  const requestedFilter=Array.isArray(symbols)
+    ?new Set(symbols.map(value=>String(value).toUpperCase())):null;
   let ignoredRecordCount=0,duplicateCount=0,excludedIncompleteCandleCount=0;
   const excludedIncompleteBySymbol={};
   for(const row of rows){
@@ -82,6 +84,7 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
       ignoredRecordCount++;continue;
     }
     const symbol=String(row.symbol||"").toUpperCase();
+    if(requestedFilter&&!requestedFilter.has(symbol)){ignoredRecordCount++;continue;}
     const baseAsset=String(row.baseAsset||"").toUpperCase();
     if(!/^[A-Z0-9]{2,20}USDT$/.test(symbol)||symbol!==baseAsset+"USDT"||!eligibleBase(baseAsset)){
       ignoredRecordCount++;continue;
