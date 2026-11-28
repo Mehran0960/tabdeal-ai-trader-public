@@ -10,6 +10,11 @@ function safeCode(data) {
     (typeof data.code==="number"||typeof data.code==="string")?data.code:null;
 }
 
+function safeCommissionBps(value) {
+  const number=Number(value);
+  return Number.isSafeInteger(number)&&number>=0&&number<=10_000?number:null;
+}
+
 async function readOnlyGet({apiKey,apiSecret,path,params,fetchImpl}) {
   try {
     const request=buildTabdealSignedReadRequest({apiKey,apiSecret,path,params});
@@ -39,10 +44,15 @@ async function readOnlyGet({apiKey,apiSecret,path,params,fetchImpl}) {
       if(!data||typeof data!=="object"||Array.isArray(data)) {
         return {ok:false,httpStatus:response.status,result:"unexpected_schema"};
       }
+      const makerCommissionBps=safeCommissionBps(data.makerCommission);
+      const takerCommissionBps=safeCommissionBps(data.takerCommission);
       return {
         ok:true,httpStatus:response.status,
         accountType:typeof data.accountType==="string"?data.accountType:null,
-        canTrade:typeof data.canTrade==="boolean"?data.canTrade:null
+        canTrade:typeof data.canTrade==="boolean"?data.canTrade:null,
+        makerCommissionBps,
+        takerCommissionBps,
+        commissionFieldsAvailable:makerCommissionBps!==null&&takerCommissionBps!==null
       };
     }
     if(path==="/openOrders") {
@@ -92,13 +102,23 @@ export async function runTabdealTradeReadAudit({
     apiKey,apiSecret,path:"/order",
     params:{symbol:"PAXGUSDT",origClientOrderId:AUDIT_CLIENT_ORDER_ID},fetchImpl
   });
+  const commissionScheduleAvailable=accountRead.ok&&
+    accountRead.commissionFieldsAvailable===true;
   const allOk=accountRead.ok&&openOrdersRead.ok&&orderLookupRead.ok;
-  const status=allOk?"SIGNED_ACCOUNT_OPEN_ORDERS_AND_ORDER_LOOKUP_CONFIRMED"
-    :accountRead.ok&&openOrdersRead.ok?"ACCOUNT_AND_OPEN_ORDERS_OK_ORDER_LOOKUP_FAILED"
-    :accountRead.ok?"ACCOUNT_READ_OK_OTHER_ORDER_READS_NOT_CONFIRMED"
-    :"SIGNED_TRADE_READS_NOT_CONFIRMED";
+  const status=allOk
+    ?commissionScheduleAvailable
+      ?"SIGNED_ACCOUNT_OPEN_ORDERS_ORDER_LOOKUP_AND_FEES_CONFIRMED"
+      :"SIGNED_READS_OK_COMMISSION_FIELDS_MISSING"
+    :accountRead.ok&&openOrdersRead.ok
+      ?commissionScheduleAvailable
+        ?"ACCOUNT_AND_OPEN_ORDERS_OK_ORDER_LOOKUP_FAILED"
+        :"ACCOUNT_AND_OPEN_ORDERS_OK_COMMISSION_FIELDS_MISSING"
+      :accountRead.ok
+        ?"ACCOUNT_READ_OK_OTHER_ORDER_READS_NOT_CONFIRMED"
+        :"SIGNED_TRADE_READS_NOT_CONFIRMED";
   return {
     status,checkedAt,credentialsPresent,accountRead,openOrdersRead,orderLookupRead,
+    commissionScheduleAvailable,
     symbolChecked:"PAXGUSDT",orderLookupUsedSyntheticClientOrderId:true,
     securityClass:"TRADE",ordersSubmitted:false,cancelAttempted:false,fundsMoved:false,
     balancesExtracted:false,balancesLogged:false,orderDetailsLogged:false,credentialsLogged:false
@@ -113,11 +133,14 @@ export function safeAuditSummary(report) {
     accountRead:report.accountRead,openOrdersRead:report.openOrdersRead,
     orderLookupRead:report.orderLookupRead,symbolChecked:report.symbolChecked,
     orderLookupUsedSyntheticClientOrderId:report.orderLookupUsedSyntheticClientOrderId,
+    commissionScheduleAvailable:report.commissionScheduleAvailable===true,
+    makerCommissionBps:report.accountRead?.makerCommissionBps??null,
+    takerCommissionBps:report.accountRead?.takerCommissionBps??null,
     securityClass:report.securityClass,
     ordersSubmitted:false,cancelAttempted:false,fundsMoved:false,
     balancesExtracted:false,balancesLogged:false,
     orderDetailsLogged:false,credentialsLogged:false,
-    note:"Only signed GET requests were sent. The account response can contain balance fields; this audit extracts only accountType/canTrade and does not persist or log balance values. GET access does not prove POST /order permission."
+    note:"Only signed GET requests were sent. The account response can contain balance fields; this audit extracts only accountType, canTrade and maker/taker commission rates and does not persist or log balance values. Commission rates are reported in basis points. GET access does not prove POST /order permission."
   };
 }
 
@@ -132,6 +155,8 @@ async function main() {
       "- API secret variable present: "+(report.credentialsPresent.apiSecret?"yes":"no")+"\n"+
       "- GET /account: "+(report.accountRead.ok?"success":"not confirmed")+"\n"+
       "- Account canTrade flag: "+(report.accountRead.canTrade??"not returned")+"\n"+
+      "- Account maker commission: "+(report.accountRead.makerCommissionBps===null?"not returned":report.accountRead.makerCommissionBps+" bps ("+(report.accountRead.makerCommissionBps/100).toFixed(4)+"%)")+"\n"+
+      "- Account taker commission: "+(report.accountRead.takerCommissionBps===null?"not returned":report.accountRead.takerCommissionBps+" bps ("+(report.accountRead.takerCommissionBps/100).toFixed(4)+"%)")+"\n"+
       "- GET /openOrders?symbol=PAXGUSDT: "+(report.openOrdersRead.ok?"success":"not confirmed")+"\n"+
       "- Open-order count: "+(report.openOrdersRead.openOrderCount??"not returned")+"\n"+
       "- GET /order with synthetic client ID: "+(report.orderLookupRead.ok?"success":"not confirmed")+"\n"+
@@ -142,6 +167,6 @@ async function main() {
       "- Balance values, order details and credentials: not logged\n\n"+
       "> Successful GET requests do not prove that POST /order will be accepted.\n","utf8");
   }
-  // Account and open-order reads are the core capability checks. Keep an unclassified\n  // synthetic order lookup visible as unresolved without masking those successful checks.\n  if(!report.accountRead.ok||!report.openOrdersRead.ok) process.exitCode=1;
+  // Account and open-order reads are the core capability checks. Keep an unclassified\n  // synthetic order lookup visible as unresolved without masking those successful checks.\n  if(!report.accountRead.ok||!report.openOrdersRead.ok||!report.commissionScheduleAvailable) process.exitCode=1;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) await main();
