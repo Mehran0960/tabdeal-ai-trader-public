@@ -30,7 +30,10 @@ This module adds a persistent, single-position, multi-asset forward-Paper portfo
 | Maximum book age | 8 seconds |
 | Maximum signal age | 120 seconds |
 | Stop loss | 2 × ATR(14) below simulated entry |
-| Take profit | 3R |
+| TP1 | 1R; sell 40% of acquired base asset |
+| TP2 | 2R; sell 30% of acquired base asset |
+| TP3 | 3R; sell the remaining 30% |
+| Stop-limit protection buffer | 50 bps below stop trigger for live OCO planning; not an execution guarantee |
 | Ambiguous stop and target in same 1m candle | stop is assumed first |
 
 The fee and latency values are conservative simulation assumptions until the user's actual account fee tier and execution outcomes are independently audited. They are not represented as the user's actual fees.
@@ -41,15 +44,28 @@ The fee and latency values are conservative simulation assumptions until the use
 2. One portfolio tick reads the latest signal/candle per watchlist symbol. It only requests fresh exchange metadata and local depth for a qualified candidate or the currently held symbol.
 3. It rejects stale/incomplete signals, invalid or inactive Spot markets, stale/crossed/wide books, insufficient two-sided depth, invalid lot filters, insufficient cash, or an order-book walk that cannot fill the full virtual quantity.
 4. It ranks simultaneous candidates deterministically and opens no more than one virtual position.
-5. For an open position, it checks stop, take-profit and trend-alignment exit conditions. If a valid exit cannot be fully filled in the book within the slippage limit, it preserves the position and reports `EXIT_PENDING`; it does not invent a fill.
-6. It stores portfolio state and virtual fill events in the same D1 batch. Event IDs are stable across retries.
+5. For an open position, it checks the stop, risk limits and trend-alignment exit conditions before take-profit targets. If the stop and one or more targets appear inside the same 1m candle, the simulator assumes the stop came first.
+6. TP1/TP2/TP3 are separate partial SELL exits. The Paper bot credits quote proceeds to its USDT cash balance after modeled fees, allocates entry cost proportionally to the amount sold, and retains only the unsold base quantity and its remaining cost basis.
+7. A take-profit limit is not marked filled just because the candle high crossed the target. The current Tabdeal bid book must contain enough executable bids at or above the target after the modeled latency buffer. Shared bid depth is consumed once across targets, highest target first; partial fills remain open for later ticks.
+8. A full stop/trend/risk exit must be completely fillable under the registered book/slippage limits; otherwise the position remains open and reports `EXIT_PENDING`.
+9. It stores portfolio state and virtual fill events in the same D1 batch. Event IDs are stable across retries.
 
 ## Safety contract
 
-The module imports only the existing risk calculator and paper order-book simulator. It has no API-key or secret inputs, no authenticated account requests, and no exchange-order POST path. The Worker endpoint is GET-only and reports `liveTradingEnabled=false`, `exchangeOrdersCreated=0`, and `fundsMoved=false`.
+The module imports only the existing risk calculator, paper order-book simulator and pure Spot take-profit ladder planner. It has no API-key or secret inputs, no authenticated account requests, and no exchange-order POST path. The Worker endpoint is GET-only and reports `liveTradingEnabled=false`, `exchangeOrdersCreated=0`, and `fundsMoved=false`.
+
+## How TP proceeds become USDT
+
+For a `BTCUSDT` position, every take-profit tranche is a **Spot SELL BTCUSDT** order: the bot sells the tranche's BTC quantity and the resulting quote proceeds are credited as USDT, less the actual exchange commission. It does not convert by a separate wallet-transfer operation. The paper ledger records `quoteNotional`, modeled fee, net USDT cash proceeds, realized P&L and remaining BTC quantity separately.
+
+The official Tabdeal Spot API documents both ordinary SELL orders and OCO SELL orders. A live OCO pairs one target-price LIMIT SELL with one STOP_LOSS_LIMIT SELL for the same quantity; execution of one child order cancels the other. The intended live ladder is therefore three independent OCO SELL lists over 40%, 30% and 30% of the bought base asset, each with its own stop protection. The pure planner emits tranche quantities and prices, while the existing API adapter can build an individual OCO request; batch placement, reconciliation and restart-safe order management are **not yet enabled**.
+
+Each OCO tranche must independently satisfy Tabdeal's quantity, step-size, tick-size and minimum-notional filters for both child orders. With a 1 USDT minimum order, a 1.05 USDT position cannot be split into three valid tranches: the smallest 30% tranche is far below the minimum. The bot must reject a three-target entry at that size or use a separately approved single-target profile; it must never pretend that three small orders can be placed. A stop-limit order also cannot guarantee a fill through a fast price gap.
 
 Do not connect this module to the live Spot execution adapter or change these invariants as part of Paper validation. A historical strategy candidate passing its research gates and a forward-Paper bot operating correctly are separate acceptance tests; neither guarantees positive future returns.
 
 ## Current limitations and promotion rule
 
-The latest registered strategy tournament documented in the operating plan has not produced a family passing every historical cost, out-of-sample, benchmark, drawdown and multiple-testing gate. The forward-Paper portfolio is therefore an operational validation stage, not promotion to live trading. It must accumulate a meaningful sample of completed entries and exits, then be evaluated net of actual fees, modeled slippage, missed fills, stale-data blocks, drawdown, and benchmark returns. Do not loosen filters to force more trades.
+The latest registered strategy tournament documented in the operating plan has not produced a family passing every historical cost, out-of-sample, benchmark, drawdown and multiple-testing gate. The forward-Paper portfolio is therefore an operational validation stage, not promotion to live trading. It must accumulate a meaningful sample of completed entries and exits across all three targets and stop exits, then be evaluated net of actual fees, modeled slippage, missed fills, stale-data blocks, drawdown, and benchmark returns. Do not loosen filters to force more trades.
+
+The Paper portfolio uses a 100 USDT virtual starting balance, not the user's real exchange balance. The current 40/30/30 split is an engineering test profile, not a proven optimal exit strategy or a promise of future returns.

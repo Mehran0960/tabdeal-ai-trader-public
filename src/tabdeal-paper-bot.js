@@ -1,5 +1,6 @@
 import {calculateRiskPlan} from "./risk.js";
 import {walkPaperOrderbook} from "./paper-engine.js";
+import {buildSpotTakeProfitLadder, SPOT_TAKE_PROFIT_TARGETS} from "./spot-take-profit-ladder.js";
 
 export const TABDEAL_PAPER_BOT_POLICY = Object.freeze({
   portfolioId: "tabdeal-forward-paper-v1",
@@ -17,7 +18,9 @@ export const TABDEAL_PAPER_BOT_POLICY = Object.freeze({
   maximumBookAgeMs: 8000,
   maximumSignalAgeMs: 120000,
   stopAtrMultiple: 2,
-  takeProfitRiskMultiple: 3
+  takeProfitRiskMultiple: 3,
+  stopLimitOffsetBps: 50,
+  takeProfitTargets: SPOT_TAKE_PROFIT_TARGETS
 });
 
 const finite = value => Number.isFinite(Number(value));
@@ -108,7 +111,8 @@ function validSignal(input, nowMs) {
 
 function marketRulesReady(rules) {
   return record(rules) && positive(rules.minQty) && positive(rules.stepSize) &&
-    positive(rules.minNotional) && (!rules.maxQty || positive(rules.maxQty));
+    positive(rules.minNotional) && positive(rules.tickSize) &&
+    (!rules.maxQty || positive(rules.maxQty));
 }
 
 function paperEquity(state, bookBySymbol = {}) {
@@ -149,7 +153,7 @@ function updateRiskState(state, equity, nowMs) {
 
 function makeEvent({symbol, side, quantity, price, notional, fee, reason, nowMs, candleOpenMs, realizedPnlUsdt = null}) {
   return {
-    eventId: [symbol, side, candleOpenMs, reason].join(":"),
+    eventId: [symbol, side, candleOpenMs, reason, nowMs].join(":"),
     symbol, side, quantity, averagePrice: price, quoteNotional: notional,
     feePaid: fee, reason, eventAtMs: nowMs, candleOpenMs, realizedPnlUsdt,
     execution: "PAPER_ONLY_LOCAL_TABDEAL_ORDERBOOK",
@@ -157,17 +161,40 @@ function makeEvent({symbol, side, quantity, price, notional, fee, reason, nowMs,
   };
 }
 
-function tryPaperExit(state, input, reason, nowMs) {
+function remainingEntryCost(position) {
+  const quantity = Number(position.quantity);
+  const stored = Number(position.entryCostRemainingUsdt);
+  if (Number.isFinite(stored) && stored >= 0) return stored;
+  const initial = Number(position.initialQuantity || position.quantity);
+  const originalDebit = Number(position.entryDebitUsdt);
+  if (positive(initial) && Number.isFinite(originalDebit) && originalDebit >= 0) {
+    return originalDebit * quantity / initial;
+  }
+  return 0;
+}
+
+function applySellBookFills(remainingLevels, eligibleIndexes, fills) {
+  for (const fill of fills) {
+    const originalIndex = eligibleIndexes[fill.levelIndex];
+    if (!Number.isInteger(originalIndex) || !remainingLevels[originalIndex]) continue;
+    remainingLevels[originalIndex][1] = Math.max(
+      0, Number(remainingLevels[originalIndex][1]) - Number(fill.quantity)
+    );
+  }
+}
+
+function tryPaperExit(state, input, reason, nowMs, bookOverride = null) {
   const position = state.position;
-  const gate = bookGate(input, nowMs);
+  const gate = bookOverride ? {ok: true, book: bookOverride} : bookGate(input, nowMs);
   if (!gate.ok) return {changed: false, reason: gate.reason};
+  const quantity = Number(position.quantity);
   const fill = walkPaperOrderbook({
-    side: "sell", quantity: Number(position.quantity), levels: gate.book.bids,
+    side: "sell", quantity, levels: gate.book.bids,
     latencyBufferBps: TABDEAL_PAPER_BOT_POLICY.latencyBufferBps,
     maxSlippageBps: TABDEAL_PAPER_BOT_POLICY.maximumSlippageBps
   });
   if (fill.status !== "filled" ||
-      Math.abs(fill.filledQuantity - Number(position.quantity)) > Math.max(1e-12, Number(position.quantity) * 1e-8)) {
+      Math.abs(fill.filledQuantity - quantity) > Math.max(1e-12, quantity * 1e-8)) {
     return {changed: false, reason: "paper_bot_exit_not_fully_fillable"};
   }
   const notional = fill.quoteNotional;
@@ -177,7 +204,8 @@ function tryPaperExit(state, input, reason, nowMs) {
   }
   const fee = notional * TABDEAL_PAPER_BOT_POLICY.feeBpsPerSide / 10000;
   const netProceeds = notional - fee;
-  const realizedPnlUsdt = netProceeds - Number(position.entryDebitUsdt);
+  const allocatedEntryCost = remainingEntryCost(position);
+  const realizedPnlUsdt = netProceeds - allocatedEntryCost;
   state.cashBalanceUsdt = Number(state.cashBalanceUsdt) + netProceeds;
   state.realizedPnlUsdt = Number(state.realizedPnlUsdt || 0) + realizedPnlUsdt;
   const event = makeEvent({
@@ -188,6 +216,91 @@ function tryPaperExit(state, input, reason, nowMs) {
   state.position = null;
   state.lastProcessedCandleBySymbol[position.symbol] = Number(input.candle.minuteOpenMs);
   return {changed: true, event, reason: "paper_bot_position_closed"};
+}
+
+function tryPaperTargetExits(state, input, gate, nowMs) {
+  const position = state.position;
+  if (!Array.isArray(position.takeProfitTargets) || !position.takeProfitTargets.length) {
+    return {changed: false, events: [], reason: "paper_bot_take_profit_ladder_missing"};
+  }
+  const remainingBids = gate.book.bids.map(([price, quantity]) => [price, quantity]);
+  const buffer = TABDEAL_PAPER_BOT_POLICY.latencyBufferBps / 10000;
+  const targets = [...position.takeProfitTargets]
+    .filter(target => Number(input.candle.high) >= Number(target.targetPrice) &&
+      Number(target.remainingQuantity) > 1e-12)
+    .sort((a, b) => Number(b.riskMultiple) - Number(a.riskMultiple));
+  const events = [];
+
+  for (const target of targets) {
+    if (!state.position) break;
+    const targetQuantity = Math.min(
+      Number(target.remainingQuantity), Number(state.position.quantity)
+    );
+    if (!positive(targetQuantity)) continue;
+
+    const eligibleIndexes = [];
+    const eligibleBids = [];
+    for (let index = 0; index < remainingBids.length; index++) {
+      const [price, amount] = remainingBids[index];
+      if (Number(amount) > 1e-12 && Number(price) * (1 - buffer) >= Number(target.targetPrice)) {
+        eligibleIndexes.push(index);
+        eligibleBids.push([price, amount]);
+      }
+    }
+    if (!eligibleBids.length) continue;
+
+    const fill = walkPaperOrderbook({
+      side: "sell", quantity: targetQuantity, levels: eligibleBids,
+      latencyBufferBps: TABDEAL_PAPER_BOT_POLICY.latencyBufferBps,
+      maxSlippageBps: TABDEAL_PAPER_BOT_POLICY.maximumSlippageBps
+    });
+    if (!positive(fill.filledQuantity) || !positive(fill.avgFillPrice)) continue;
+
+    const filledQuantity = Math.min(
+      Number(fill.filledQuantity), Number(target.remainingQuantity), Number(state.position.quantity)
+    );
+    const notional = fill.quoteNotional * filledQuantity / Number(fill.filledQuantity);
+    if (!positive(notional)) continue;
+
+    const fee = notional * TABDEAL_PAPER_BOT_POLICY.feeBpsPerSide / 10000;
+    const netProceeds = notional - fee;
+    const currentQuantity = Number(state.position.quantity);
+    const currentEntryCost = remainingEntryCost(state.position);
+    const allocatedEntryCost = currentEntryCost * filledQuantity / currentQuantity;
+    const realizedPnlUsdt = netProceeds - allocatedEntryCost;
+
+    state.cashBalanceUsdt = Number(state.cashBalanceUsdt) + netProceeds;
+    state.realizedPnlUsdt = Number(state.realizedPnlUsdt || 0) + realizedPnlUsdt;
+    state.position.quantity = Math.max(0, currentQuantity - filledQuantity);
+    state.position.entryCostRemainingUsdt = Math.max(0, currentEntryCost - allocatedEntryCost);
+    target.remainingQuantity = Math.max(0, Number(target.remainingQuantity) - filledQuantity);
+    target.filledQuantity = Number(target.filledQuantity || 0) + filledQuantity;
+    target.status = target.remainingQuantity <= Math.max(1e-12, Number(target.quantity) * 1e-8)
+      ? "FILLED" : "PARTIALLY_FILLED";
+
+    applySellBookFills(remainingBids, eligibleIndexes, fill.fills || []);
+    const event = makeEvent({
+      symbol: position.symbol, side: "SELL", quantity: filledQuantity,
+      price: fill.avgFillPrice, notional, fee,
+      reason: "take_profit_" + String(target.name).toLowerCase(),
+      nowMs, candleOpenMs: Number(input.candle.minuteOpenMs), realizedPnlUsdt
+    });
+    events.push(event);
+  }
+
+  if (!events.length) return {
+    changed: false, events, reason: targets.length
+      ? "paper_bot_target_touched_but_no_executable_bid_at_limit"
+      : "paper_bot_no_take_profit_target_touched"
+  };
+
+  const symbol = position.symbol;
+  state.lastProcessedCandleBySymbol[symbol] = Number(input.candle.minuteOpenMs);
+  if (Number(state.position?.quantity || 0) <= 1e-12) state.position = null;
+  return {
+    changed: true, events,
+    reason: state.position ? "paper_bot_take_profit_partial_fills" : "paper_bot_take_profit_ladder_completed"
+  };
 }
 
 function entryScore(input) {
@@ -258,53 +371,72 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
     const candle = input.candle;
     const indicators = input.analysis.indicators;
     const stopTouched = Number(candle.low) <= Number(position.stopPrice);
-    const targetTouched = Number(candle.high) >= Number(position.takeProfitPrice);
     const trendLost = Number(indicators.ema9) <= Number(indicators.ema21) ||
       Number(indicators.ema21) <= Number(indicators.ema50) ||
       Number(indicators.ema5m12) <= Number(indicators.ema5m26);
-    // If both barriers occur inside one 1m candle, assume the stop was hit first.
-    const exitReason = stopTouched ? "stop_loss"
-      : targetTouched ? "take_profit"
-      : current.halted ? current.haltReason
-      : trendLost ? "trend_alignment_lost"
-      : null;
 
     const gate = bookGate(input, nowMs);
     if (!gate.ok) return {
       state: current, events, changed: false,
-      action: exitReason ? "EXIT_PENDING" : "HOLD",
-      reason: exitReason ? "exit_pending_" + exitReason + "_" + gate.reason : gate.reason,
+      action: stopTouched || current.halted || trendLost ? "EXIT_PENDING" : "HOLD",
+      reason: stopTouched || current.halted || trendLost
+        ? "exit_pending_" + (stopTouched ? "stop_loss" : current.haltReason || "trend_alignment_lost") + "_" + gate.reason
+        : gate.reason,
       liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
     };
     const equity = paperEquity(current, {[position.symbol]: gate});
     const risk = updateRiskState(current, equity, nowMs);
-    const finalReason = exitReason || (risk.halted ? risk.haltReason : null);
-    if (!finalReason) {
-      current.lastProcessedCandleBySymbol[position.symbol] = Number(candle.minuteOpenMs);
-      current.position.lastMarkPrice = gate.book.bid;
-      current.position.lastUpdatedAtMs = nowMs;
+    // If stop and one or more targets occur in the same candle, conservatively
+    // assume the stop was hit first. Risk and trend exits also close all remaining quantity.
+    const finalReason = stopTouched ? "stop_loss"
+      : risk.halted ? risk.haltReason
+      : trendLost ? "trend_alignment_lost"
+      : null;
+
+    if (finalReason) {
+      const exit = tryPaperExit(current, input, finalReason, nowMs, gate.book);
+      if (!exit.changed) return {
+        state: current, events, changed: false, action: "EXIT_PENDING",
+        reason: exit.reason, risk,
+        liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
+      };
+      events.push(exit.event);
+      current.tradeCount += 1;
       current.lastRunAtMs = nowMs;
+      const postExitRisk = updateRiskState(current, current.cashBalanceUsdt, nowMs);
       return {
-        state: current, events, changed: true, action: "HOLD",
-        reason: "paper_bot_position_within_exit_rules",
-        risk, liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
+        state: current, events, changed: true, action: "SELL",
+        reason: finalReason, risk: postExitRisk,
+        liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
       };
     }
 
-    const exit = tryPaperExit(current, input, finalReason, nowMs);
-    if (!exit.changed) return {
-      state: current, events, changed: false, action: "EXIT_PENDING",
-      reason: exit.reason, risk,
-      liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
-    };
-    events.push(exit.event);
-    current.tradeCount += 1;
+    const targetExit = tryPaperTargetExits(current, input, gate, nowMs);
+    if (targetExit.changed) {
+      events.push(...targetExit.events);
+      current.tradeCount += targetExit.events.length;
+      current.lastRunAtMs = nowMs;
+      const equityAfter = current.position
+        ? paperEquity(current, {[position.symbol]: gate})
+        : current.cashBalanceUsdt;
+      const postExitRisk = updateRiskState(current, equityAfter, nowMs);
+      return {
+        state: current, events, changed: true,
+        action: current.position ? "PARTIAL_SELL" : "SELL",
+        reason: targetExit.reason, risk: postExitRisk,
+        liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
+      };
+    }
+
+    current.lastProcessedCandleBySymbol[position.symbol] = Number(candle.minuteOpenMs);
+    current.position.lastMarkPrice = gate.book.bid;
+    current.position.lastUpdatedAtMs = nowMs;
     current.lastRunAtMs = nowMs;
-    const postExitRisk = updateRiskState(current, current.cashBalanceUsdt, nowMs);
     return {
-      state: current, events, changed: true, action: "SELL",
-      reason: finalReason, risk: postExitRisk,
-      liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
+      state: current, events, changed: true, action: "HOLD",
+      reason: targetExit.reason === "paper_bot_target_touched_but_no_executable_bid_at_limit"
+        ? targetExit.reason : "paper_bot_position_within_exit_rules",
+      risk, liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
     };
   }
 
@@ -385,20 +517,52 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
       current.lastProcessedCandleBySymbol[input.symbol] = Number(input.candle.minuteOpenMs);
       continue;
     }
-    const stopPrice = fill.avgFillPrice - TABDEAL_PAPER_BOT_POLICY.stopAtrMultiple * atr;
-    const riskPerUnit = fill.avgFillPrice - stopPrice;
-    const takeProfitPrice = fill.avgFillPrice + TABDEAL_PAPER_BOT_POLICY.takeProfitRiskMultiple * riskPerUnit;
+    const proposedStopPrice = fill.avgFillPrice - TABDEAL_PAPER_BOT_POLICY.stopAtrMultiple * atr;
+    const exitLadder = buildSpotTakeProfitLadder({
+      symbol: input.symbol,
+      quantity: fill.filledQuantity,
+      entryPrice: fill.avgFillPrice,
+      stopPrice: proposedStopPrice,
+      quantityStep: input.marketRules.stepSize,
+      minQuantity: input.marketRules.minQty,
+      maxQuantity: input.marketRules.maxQty,
+      minNotional: input.marketRules.minNotional,
+      priceTick: input.marketRules.tickSize,
+      stopLimitOffsetBps: TABDEAL_PAPER_BOT_POLICY.stopLimitOffsetBps,
+      targets: TABDEAL_PAPER_BOT_POLICY.takeProfitTargets
+    });
+    if (!exitLadder.ok) {
+      current.lastProcessedCandleBySymbol[input.symbol] = Number(input.candle.minuteOpenMs);
+      continue;
+    }
+    const takeProfitTargets = exitLadder.ladder.map(target => ({
+      name: target.name,
+      riskMultiple: target.riskMultiple,
+      fraction: target.fraction,
+      quantity: target.quantity,
+      remainingQuantity: target.quantity,
+      filledQuantity: 0,
+      targetPrice: target.targetPrice,
+      stopTriggerPrice: target.stopTriggerPrice,
+      stopLimitPrice: target.stopLimitPrice,
+      status: "PENDING"
+    }));
+    const stopPrice = exitLadder.stopPrice;
+    const takeProfitPrice = takeProfitTargets.at(-1).targetPrice;
     current.cashBalanceUsdt = Math.max(0, Number(current.cashBalanceUsdt) - debit);
     current.position = {
       symbol: input.symbol,
       strategyVersion: TABDEAL_PAPER_BOT_POLICY.strategyVersion,
       quantity: fill.filledQuantity,
+      initialQuantity: fill.filledQuantity,
       entryPrice: fill.avgFillPrice,
       entryNotionalUsdt: notional,
       entryFeeUsdt: fee,
       entryDebitUsdt: debit,
+      entryCostRemainingUsdt: debit,
       stopPrice,
       takeProfitPrice,
+      takeProfitTargets,
       entryCandleOpenMs: Number(input.candle.minuteOpenMs),
       entryAtMs: nowMs,
       lastMarkPrice: book.bid
