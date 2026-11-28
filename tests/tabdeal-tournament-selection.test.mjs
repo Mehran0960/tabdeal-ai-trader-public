@@ -49,7 +49,7 @@ function snapshots(symbol,options={}){
 }
 
 test("ranks candidates using Tabdeal two-sided depth and spread, not Binance volume",()=>{
-  const symbols=["BTCUSDT","ETHUSDT","SOLUSDT","XRPUSDT"];
+  const symbols=["BTCUSDT","ETHUSDT","SOLUSDT","XRPUSDT","ADAUSDT","DOTUSDT"];
   const markets=symbols.map(symbol=>market(symbol));
   const rows=candleRows(symbols);
   const books=[
@@ -65,6 +65,10 @@ test("ranks candidates using Tabdeal two-sided depth and spread, not Binance vol
   assert.equal(result.tournamentReady,true);
   assert.equal(result.retrospectiveSelectionBias,true);
   assert.equal(result.paperReviewReady,false);
+  assert.equal(result.localLiquidityCandidateCount,4);
+  assert.equal(result.historyCoverageCandidateCount,6);
+  assert.equal(result.historyCoverageSelectedCount,6);
+  assert.deepEqual(result.historyCoverageSelectedSymbols,["ADAUSDT","BTCUSDT","DOTUSDT","ETHUSDT","SOLUSDT","XRPUSDT"]);
   assert.ok(result.excludedRankingInputs.includes("Binance quote volume"));
 });
 

@@ -15,6 +15,10 @@ Some venue-neutral research and risk modules remain mirrored for compatibility. 
 
 Tabdeal active Spot metadata defines which local markets are monitored. Incomplete order filters do not erase a market from observation; they only block order readiness for that instrument. Binance is not an execution venue and is no longer required for a Tabdeal market to enter the local USDT Spot observation universe. When available, Binance closed 4h candles may enrich historical research for cross-listed symbols only; a Tabdeal-only market remains monitored with Tabdeal-local books even without Binance history. Binance volume, trade count, listing status and prices do not determine local market eligibility or execution liquidity. Kraken may provide independent market-regime context in the Shadow monitor, but its outage does not stop Tabdeal market capture or local Paper evaluation. Every executable quote, book, pair rule and order belongs to Tabdeal.
 
+## Two independent historical research tracks
+
+When at least three symbols pass Tabdeal's local liquidity checks, the tournament runs its primary local-liquidity track and a separate broader history-coverage track covering up to 20 currently listed symbols with sufficient valid closed 4h history. The broad track is discovery-only: it has no local-book qualification and cannot be Paper-promoted. Results are reported separately so a promising broad-market pattern cannot be mistaken for an executable local opportunity. If the local track is not ready, the history-only fallback remains the primary track and no duplicate broad run is needed.
+
 ## Historical-data fault isolation
 
 A bad candle or conflicting duplicate quarantines only its symbol; malformed JSONL lines are skipped and counted in the report. Healthy symbol histories continue independently. Current open and early-closed candles are excluded without filling gaps. At least three clean, aligned symbol series are required or the tournament reports `data_not_ready`.

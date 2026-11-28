@@ -1,3 +1,10 @@
+## Dual-track research — 2026-11-29
+
+- The tournament runs a primary shortlist using Tabdeal-local two-sided liquidity and a second independent history-coverage shortlist (up to 20 symbols) when it adds symbols beyond the local shortlist.
+- The local track is the only one with current local-book qualification; the broad track is explicitly discovery-only and remains Paper-blocked because its universe is selected retrospectively from currently available history.
+- The two reports are stored separately in `historyCoverageResearch`; broad results never replace or alter the primary local-track status, candidate list or promotion gate.
+- If the local track has fewer than three qualified symbols, the primary switches to the existing `degraded_history_only` mode; the broad track is not run twice. If fewer than three history-qualified series exist, the tournament reports `data_not_ready`.
+
 ## Research-history fault isolation — 2026-11-29
 
 - A malformed candle, symbol/base mismatch, or conflicting duplicate quarantines only that instrument's entire history series for the current tournament. Clean symbols continue through the shared aligned-history screen.

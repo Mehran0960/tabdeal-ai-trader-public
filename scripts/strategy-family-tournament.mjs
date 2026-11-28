@@ -78,10 +78,96 @@ if(dynamicUniverse){
   requestedSymbols=universeSelection.selectedSymbols;
   dynamicUniverse={...dynamicUniverse,universeSelection};
 }
-const report=runStrategyFamilyTournament({
+let report=runStrategyFamilyTournament({
   rows,symbols:requestedSymbols,dynamicUniverse
 });
 if(universeSelection){
+  const historyCoverageSymbols=Array.isArray(universeSelection.historyCoverageSelectedSymbols)
+    ?universeSelection.historyCoverageSelectedSymbols:[];
+  const primarySymbols=new Set(Array.isArray(universeSelection.selectedSymbols)
+    ?universeSelection.selectedSymbols:[]);
+  const hasBroaderHistoryUniverse=historyCoverageSymbols.length>=3&&
+    historyCoverageSymbols.some(symbol=>!primarySymbols.has(symbol));
+  if(universeSelection.fallbackUsed===true){
+    report.historyCoverageResearch={
+      status:"primary_already_uses_history_only_fallback",
+      available:report.available===true,
+      selectedSymbols:historyCoverageSymbols,
+      localLiquiditySelectionReady:false,
+      paperReviewReady:false
+    };
+  }else if(universeSelection.localLiquiditySelectionReady===true&&hasBroaderHistoryUniverse){
+    const broadSelection={
+      ...universeSelection,
+      method:"history_coverage_research_only",
+      status:"degraded_history_only",
+      candidateCountBeforeCap:Number(universeSelection.historyCoverageCandidateCount)||historyCoverageSymbols.length,
+      selectedCount:historyCoverageSymbols.length,
+      selectedSymbols:historyCoverageSymbols,
+      selected:Array.isArray(universeSelection.historyCoverageSelected)
+        ?universeSelection.historyCoverageSelected:[],
+      fallbackUsed:true,
+      localLiquiditySelectionReady:false,
+      localBooksReady:false,
+      tournamentReady:true,
+      retrospectiveSelectionBias:true,
+      paperReviewReady:false
+    };
+    const broadUniverse={...dynamicUniverse,universeSelection:broadSelection};
+    try{
+      const broadReport=runStrategyFamilyTournament({
+        rows,symbols:historyCoverageSymbols,dynamicUniverse:broadUniverse
+      });
+      report.historyCoverageResearch={
+        status:broadReport.status,
+        available:broadReport.available===true,
+        reason:broadReport.reason||null,
+        selectedSymbols:historyCoverageSymbols,
+        history:broadReport.history?{
+          symbolCount:broadReport.history.symbolCount,
+          symbols:broadReport.history.symbols,
+          alignedBars:broadReport.history.alignedBars,
+          latestContiguousBars:broadReport.history.latestContiguousBars,
+          latestClosedAt:broadReport.history.latestClosedAt
+        }:null,
+        results:Array.isArray(broadReport.results)?broadReport.results:[],
+        localLiquiditySelectionReady:false,
+        localBooksReady:false,
+        retrospectiveSelectionBias:true,
+        paperReviewReady:false,
+        paperReviewBlockReason:broadReport.paperReviewBlockReason||
+          "retrospective_local_liquidity_selection_bias",
+        paperTradingEnabled:false,
+        liveTradingEnabled:false,
+        exchangeOrdersPlaced:0
+      };
+    }catch(error){
+      const message=String(error?.message||"");
+      report.historyCoverageResearch={
+        status:"research_track_error",
+        available:false,
+        reason:/^[a-z0-9_]+$/.test(message)?message:"history_coverage_research_failed",
+        selectedSymbols:historyCoverageSymbols,
+        localLiquiditySelectionReady:false,
+        localBooksReady:false,
+        retrospectiveSelectionBias:true,
+        paperReviewReady:false,
+        paperTradingEnabled:false,
+        liveTradingEnabled:false,
+        exchangeOrdersPlaced:0
+      };
+    }
+  }else{
+    report.historyCoverageResearch={
+      status:historyCoverageSymbols.length>=3?"same_universe_as_primary":"insufficient_history_symbols",
+      available:report.available===true,
+      selectedSymbols:historyCoverageSymbols,
+      localLiquiditySelectionReady:universeSelection.localLiquiditySelectionReady===true,
+      localBooksReady:universeSelection.localBooksReady===true,
+      retrospectiveSelectionBias:true,
+      paperReviewReady:false
+    };
+  }
   report.universeSelection=universeSelection;
   report.universeCoverage=report.universeCoverage||{
     source:dynamicUniverse.source||"dynamic_tabdeal_binance_spot_usdt",
@@ -100,6 +186,10 @@ if(universeSelection){
     tournamentReady:universeSelection.tournamentReady,
     localLiquiditySelectionReady:universeSelection.localLiquiditySelectionReady===true,
     localLiquidityCandidateCount:Number(universeSelection.localLiquidityCandidateCount)||0,
+    historyCoverageCandidateCount:Number(universeSelection.historyCoverageCandidateCount)||0,
+    historyCoverageSelectedCount:Number(universeSelection.historyCoverageSelectedCount)||0,
+    historyCoverageSelectedSymbols:Array.isArray(universeSelection.historyCoverageSelectedSymbols)
+      ?universeSelection.historyCoverageSelectedSymbols:[],
     fallbackUsed:universeSelection.fallbackUsed===true,
     localBooksReady:universeSelection.localBooksReady===true,
     retrospectiveSelectionBias:universeSelection.retrospectiveSelectionBias
@@ -137,7 +227,9 @@ const lines=[
   "- Tournament universe mode: "+(universeSelection?.status||"not applied"),
   "- Local liquidity ranking ready: "+(universeSelection?.localLiquiditySelectionReady??false),
   "- History-only fallback used: "+(universeSelection?.fallbackUsed??false),
-  "- Selected research markets: "+(universeSelection?.selectedSymbols||[]).join(", "),
+  "- Selected local-liquidity markets: "+(universeSelection?.selectedSymbols||[]).join(", "),
+  "- Broad history-only track: "+(report.historyCoverageResearch?.status||"not_run"),
+  "- Broad history-only symbols: "+(report.historyCoverageResearch?.selectedSymbols||[]).join(", "),
   "- Local-book samples required for liquidity ranking: "+(universeSelection?.policy?.minimumBookSnapshots??"n/a"),
   "- Universe coverage complete: "+(report.universeCoverage?.coverageComplete??"not supplied"),
   "- Candidate markets in manifest: "+(report.universeCoverage?.selectedMarketCount??"n/a"),
@@ -153,6 +245,15 @@ for(const row of report.results||[]){
     Number(row.excessVsEqualWeightPct).toFixed(2)+"%; switches "+row.switchCount+
     "; winning windows "+Number(row.outperformanceWindowRatePct).toFixed(1)+"%; q="+
     Number(row.fdrQValue).toFixed(4));
+}
+if(report.historyCoverageResearch?.results?.length){
+  lines.push("","### Broad history-only research (non-Paper)");
+  for(const row of report.historyCoverageResearch.results){
+    lines.push("- "+row.strategyId+" / "+row.costScenario+
+      ": net "+Number(row.totalReturnPct).toFixed(2)+"%; max DD "+
+      Number(row.maxDrawdownPct).toFixed(2)+"%; switches "+row.switchCount+
+      "; q="+Number(row.fdrQValue).toFixed(4));
+  }
 }
 lines.push("","This is a fixed-parameter historical research screen. It does not initiate Paper or live trading.");
 const summary=lines.join("\n");
