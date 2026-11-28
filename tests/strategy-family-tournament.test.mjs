@@ -213,3 +213,11 @@ test("blocks Paper review when historical testing used a retrospective current-l
   assert.equal(report.paperTradingEnabled,false);
   assert.equal(report.safety.exchangeOrdersPlaced,0);
 });
+
+test("legacy history without a current dynamic market manifest cannot qualify for Paper review",()=>{
+  const report=runStrategyFamilyTournament({rows:makeRows({count:900}),nowMs:TEST_NOW});
+  assert.equal(report.universeCoverage.coverageComplete,false);
+  assert.equal(report.paperReviewBlockReason,"dynamic_universe_manifest_missing");
+  assert.deepEqual(report.prospectivePaperCandidates,[]);
+  assert.equal(report.paperTradingEnabled,false);
+});
