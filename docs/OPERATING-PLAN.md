@@ -9,6 +9,15 @@
 - No change in this resilience work authorizes live orders, weakens strategy gates, or changes the one-minute local capture cadence.
 # Forward-Paper portfolio bot — 2026-11-28
 
+## Historical strategy universe selection — 2026-11-29
+
+- The strategy-family tournament does not use alphabetic ordering to choose its limited 20-symbol research sample.
+- Eligible symbols must have at least 2,000 valid closed Tabdeal-paired Binance Spot USDT 4h history bars, active Tabdeal market metadata with complete order rules, and at least two fresh successful Tabdeal order-book snapshots spanning two hours within the preceding 12 hours.
+- The ranking is based only on Tabdeal local median spread and the weaker of bid/ask top-five depth, with a balance adjustment. Binance quote volume, Binance trade count, and external-venue rankings are never used as local liquidity proxies.
+- A market can remain in the full observation universe while being excluded from order-ready tournament selection. This preserves discovery coverage without treating missing filters or weak liquidity as executable.
+- The shortlist uses current local liquidity to select symbols for a retrospective backtest. It is not a point-in-time historical universe and therefore has survivorship/look-ahead bias. Even if a strategy passes the historical statistics, this shortlist cannot promote it to Paper. Point-in-time universe reconstruction and independent prospective validation are mandatory before Paper review.
+- If fewer than three symbols satisfy the data and local-book requirements, the tournament reports data_not_ready instead of silently falling back to alphabetical selection or weakening filters.
+
 ## Market-universe architecture correction — 2026-11-28
 
 - Tabdeal active Spot metadata is the sole authority for the local USDT Spot observation universe. Markets with incomplete order filters remain visible for observation but are flagged not order-ready. The collector no longer requires a Binance listing, Binance 24h turnover, or Binance trade count for a Tabdeal market to be included.

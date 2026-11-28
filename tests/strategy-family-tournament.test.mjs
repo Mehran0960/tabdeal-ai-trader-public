@@ -50,6 +50,19 @@ test("does not forward-fill a gap in the latest common contiguous segment",()=>{
   assert.equal(history.available,false);
   assert.equal(history.reason,"tournament_aligned_contiguous_history_below_minimum");
 });
+test("malformed history outside the selected tournament symbols cannot block their evaluation",()=>{
+  const rows=makeRows({count:2_001});
+  const excluded={...rows.find(row=>row.symbol==="DOGEUSDT"),open:-1,high:-2,low:-3,close:-4};
+  const selected=SYMBOLS.filter(symbol=>symbol!=="DOGEUSDT");
+  const nowMs=START+2_001*INTERVAL+1_000;
+  const history=normalizeStrategyTournamentHistory([...rows,excluded],{
+    nowMs,symbols:selected
+  });
+  assert.equal(history.available,true);
+  assert.deepEqual(history.symbols,selected);
+  assert.equal(history.ignoredRecordCount>0,true);
+});
+
 test("rejects conflicting duplicate candles",()=>{
   const rows=makeRows(),duplicate={...rows[0],close:rows[0].close*1.01,high:rows[0].high*1.02};
   assert.throws(()=>normalizeStrategyTournamentHistory([...rows,duplicate],{nowMs:TEST_NOW}),
@@ -174,4 +187,38 @@ test("rejects candles whose close time extends beyond the expected interval",()=
   rows[0].closeTimeMs+=60_000;
   assert.throws(()=>normalizeStrategyTournamentHistory(rows,{nowMs:TEST_NOW}),
     /tournament_candle_invalid_/);
+});
+
+test("blocks Paper review when historical testing used a retrospective current-liquidity shortlist",()=>{
+  const report=runStrategyFamilyTournament({
+    rows:makeRows({count:900}),nowMs:TEST_NOW,
+    dynamicUniverse:{
+      source:"dynamic_tabdeal_binance_spot_usdt",
+      status:"complete",coverageComplete:true,
+      eligibleBeforeCap:235,selectedMarketCount:235,omittedBySafetyCap:0,
+      universeSelection:{
+        method:"tabdeal_recent_local_orderbook_liquidity",
+        tournamentReady:true,
+        retrospectiveSelectionBias:true,
+        paperReviewReady:false,
+        selectedSymbols:["BTCUSDT","ETHUSDT","SOLUSDT"]
+      }
+    }
+  });
+  assert.equal(report.available,true);
+  assert.equal(report.universeCoverage.coverageComplete,true);
+  assert.equal(report.universeCoverage.tournamentUniverseReady,true);
+  assert.equal(report.universeCoverage.retrospectiveSelectionBias,true);
+  assert.equal(report.paperReviewBlockReason,"retrospective_local_liquidity_selection_bias");
+  assert.deepEqual(report.prospectivePaperCandidates,[]);
+  assert.equal(report.paperTradingEnabled,false);
+  assert.equal(report.safety.exchangeOrdersPlaced,0);
+});
+
+test("legacy history without a current dynamic market manifest cannot qualify for Paper review",()=>{
+  const report=runStrategyFamilyTournament({rows:makeRows({count:900}),nowMs:TEST_NOW});
+  assert.equal(report.universeCoverage.coverageComplete,false);
+  assert.equal(report.paperReviewBlockReason,"dynamic_universe_manifest_missing");
+  assert.deepEqual(report.prospectivePaperCandidates,[]);
+  assert.equal(report.paperTradingEnabled,false);
 });

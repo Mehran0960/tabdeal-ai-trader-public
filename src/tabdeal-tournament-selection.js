@@ -1,0 +1,184 @@
+const isRecord=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
+const finite=value=>Number.isFinite(Number(value));
+const positive=value=>finite(value)&&Number(value)>0;
+
+export const TABDEAL_TOURNAMENT_SELECTION_POLICY=Object.freeze({
+  maximumSymbols:20,
+  minimumHistoryBars:2_000,
+  maximumBookAgeMs:12*60*60*1000,
+  minimumBookSnapshots:2,
+  minimumBookSpanMs:2*60*60*1000,
+  maximumMedianSpreadBps:35,
+  minimumMedianDepthPerSideUsdt:1_000
+});
+
+function median(values){
+  const sorted=values.filter(Number.isFinite).sort((a,b)=>a-b);
+  if(!sorted.length)return null;
+  const mid=Math.floor(sorted.length/2);
+  return sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2;
+}
+
+function normalizeBook(row,nowMs){
+  if(!isRecord(row)||row.recordType!=="tabdeal_book"||
+     String(row.quoteUnit||"").toUpperCase()!=="USDT"||row.status!=="ok")return null;
+  const capturedAtMs=Number(row.capturedAtMs);
+  const bestBid=Number(row.bestBid),bestAsk=Number(row.bestAsk);
+  const reportedSpreadBps=Number(row.spreadBps);
+  const spreadBps=positive(bestBid)&&positive(bestAsk)&&bestAsk>bestBid
+    ?(bestAsk-bestBid)/((bestAsk+bestBid)/2)*10_000:null;
+  const bidDepth=Number(row.bidDepthTop5Quote),askDepth=Number(row.askDepthTop5Quote);
+  if(!Number.isSafeInteger(capturedAtMs)||capturedAtMs<=0||capturedAtMs>nowMs||
+     nowMs-capturedAtMs>TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumBookAgeMs||
+     !positive(bestBid)||!positive(bestAsk)||bestAsk<=bestBid||
+     !finite(reportedSpreadBps)||reportedSpreadBps<0||
+     !finite(spreadBps)||Math.abs(reportedSpreadBps-spreadBps)>Math.max(1,spreadBps*0.02)||
+     !finite(bidDepth)||bidDepth<0||!finite(askDepth)||askDepth<0)return null;
+  return {
+    symbol:String(row.symbol||"").toUpperCase(),
+    capturedAtMs,
+    spreadBps,
+    bidDepth,
+    askDepth,
+    bottleneckDepth:Math.min(bidDepth,askDepth),
+    depthBalanceRatio:Math.max(bidDepth,askDepth)>0
+      ?Math.min(bidDepth,askDepth)/Math.max(bidDepth,askDepth):0
+  };
+}
+
+function historyCounts(candleRows,nowMs){
+  const bySymbol=new Map();
+  for(const row of candleRows||[]){
+    if(!isRecord(row)||row.recordType!=="candle"||row.provider!=="binance_spot"||
+       row.interval!=="4h"||String(row.quoteAsset||"").toUpperCase()!=="USDT"||
+       String(row.quoteUnit||"").toUpperCase()!=="USDT")continue;
+    const symbol=String(row.symbol||"").toUpperCase();
+    const open=Number(row.openTimeMs),closeTime=Number(row.closeTimeMs);
+    if(!/^[A-Z0-9]{2,20}USDT$/.test(symbol)||
+       !Number.isSafeInteger(open)||!Number.isSafeInteger(closeTime)||
+       open<=0||open%14_400_000!==0||closeTime!==open+14_400_000-1||
+       closeTime>=nowMs)continue;
+    const openPrice=Number(row.open),high=Number(row.high),low=Number(row.low),close=Number(row.close);
+    const baseVolume=Number(row.baseVolume),tradeCount=Number(row.tradeCount);
+    if(![openPrice,high,low,close].every(positive)||
+       !finite(baseVolume)||baseVolume<0||
+       !Number.isSafeInteger(tradeCount)||tradeCount<0||
+       high<Math.max(openPrice,close,low)||low>Math.min(openPrice,close,high))continue;
+    if(!bySymbol.has(symbol))bySymbol.set(symbol,new Set());
+    bySymbol.get(symbol).add(open);
+  }
+  return new Map([...bySymbol].map(([symbol,times])=>[symbol,times.size]));
+}
+
+/**
+ * Selects current Tabdeal Spot candidates using only local order-book history,
+ * market-rule readiness and the availability of closed historical candles.
+ * Binance turnover/volume is deliberately not a ranking input.
+ */
+export function selectTabdealTournamentUniverse({
+  markets,
+  candleRows,
+  bookSnapshots,
+  nowMs=Date.now(),
+  maximumSymbols=TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumSymbols
+}={}){
+  if(!Array.isArray(markets)||!Array.isArray(candleRows)||!Array.isArray(bookSnapshots)||
+     !Number.isSafeInteger(nowMs)||nowMs<=0||
+     !Number.isSafeInteger(maximumSymbols)||maximumSymbols<1||
+     maximumSymbols>TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumSymbols){
+    throw new Error("tabdeal_tournament_selection_input_invalid");
+  }
+  const counts=historyCounts(candleRows,nowMs);
+  const marketBySymbol=new Map();
+  for(const market of markets){
+    if(!isRecord(market))continue;
+    const symbol=String(market.symbol||"").toUpperCase();
+    if(/^[A-Z0-9]{2,30}$/.test(symbol)&&!marketBySymbol.has(symbol))marketBySymbol.set(symbol,market);
+  }
+  const booksBySymbol=new Map();
+  const seen=new Set();
+  for(const row of bookSnapshots){
+    const normalized=normalizeBook(row,nowMs);
+    if(!normalized||!marketBySymbol.has(normalized.symbol))continue;
+    const key=normalized.symbol+":"+normalized.capturedAtMs;
+    if(seen.has(key))continue;
+    seen.add(key);
+    if(!booksBySymbol.has(normalized.symbol))booksBySymbol.set(normalized.symbol,[]);
+    booksBySymbol.get(normalized.symbol).push(normalized);
+  }
+
+  const excluded={
+    historyBelowMinimum:0,
+    orderRulesNotReady:0,
+    insufficientFreshBookSnapshots:0,
+    spreadTooWide:0,
+    depthTooThin:0
+  };
+  const ranked=[];
+  for(const [symbol,market] of marketBySymbol){
+    const historyBars=counts.get(symbol)||0;
+    if(historyBars<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars){
+      excluded.historyBelowMinimum++;continue;
+    }
+    const marketRulesReady=market.marketRulesReady===true||market.marketRules?.ready===true;
+    if(!marketRulesReady){excluded.orderRulesNotReady++;continue;}
+    const samples=(booksBySymbol.get(symbol)||[]).sort((a,b)=>a.capturedAtMs-b.capturedAtMs);
+    const latest=samples.at(-1);
+    const spanMs=samples.length?latest.capturedAtMs-samples[0].capturedAtMs:0;
+    if(samples.length<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumBookSnapshots||
+       spanMs<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumBookSpanMs||
+       !latest||nowMs-latest.capturedAtMs>TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumBookAgeMs){
+      excluded.insufficientFreshBookSnapshots++;continue;
+    }
+    const medianSpreadBps=median(samples.map(row=>row.spreadBps));
+    const medianBidDepthUsdt=median(samples.map(row=>row.bidDepth));
+    const medianAskDepthUsdt=median(samples.map(row=>row.askDepth));
+    const medianBottleneckDepthUsdt=median(samples.map(row=>row.bottleneckDepth));
+    const medianDepthBalanceRatio=median(samples.map(row=>row.depthBalanceRatio));
+    if(medianSpreadBps>TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumMedianSpreadBps){
+      excluded.spreadTooWide++;continue;
+    }
+    if(medianBottleneckDepthUsdt<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumMedianDepthPerSideUsdt){
+      excluded.depthTooThin++;continue;
+    }
+    const latestBookAgeMs=nowMs-latest.capturedAtMs;
+    const liquidityScore=medianBottleneckDepthUsdt*medianDepthBalanceRatio/(1+medianSpreadBps);
+    ranked.push({
+      symbol,baseAsset:String(market.baseAsset||symbol.replace(/USDT$/,"")).toUpperCase(),
+      historyBars,marketRulesReady:true,
+      bookSnapshotCount:samples.length,bookSnapshotSpanMs:spanMs,latestBookAgeMs,
+      medianSpreadBps,medianBidDepthUsdt,medianAskDepthUsdt,
+      medianBottleneckDepthUsdt,medianDepthBalanceRatio,liquidityScore
+    });
+  }
+  ranked.sort((a,b)=>b.liquidityScore-a.liquidityScore||
+    b.medianBottleneckDepthUsdt-a.medianBottleneckDepthUsdt||
+    a.medianSpreadBps-b.medianSpreadBps||
+    b.bookSnapshotCount-a.bookSnapshotCount||
+    a.symbol.localeCompare(b.symbol));
+  const selected=ranked.slice(0,maximumSymbols);
+  const selectedSymbols=selected.map(row=>row.symbol);
+  const tournamentReady=selectedSymbols.length>=3;
+  return {
+    schemaVersion:1,
+    method:"tabdeal_recent_local_orderbook_liquidity",
+    generatedAt:new Date(nowMs).toISOString(),
+    status:tournamentReady?"ready":"insufficient_qualified_local_markets",
+    maximumSymbols,
+    minimumHistoryBars:TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars,
+    candidateCountBeforeCap:ranked.length,
+    selectedCount:selected.length,
+    selectedSymbols,
+    selected,
+    excluded,
+    tournamentReady,
+    retrospectiveSelectionBias:true,
+    paperReviewReady:false,
+    selectionBiasWarning:"Current 12-hour Tabdeal book liquidity is used to choose symbols for a historical backtest. This is a survivor-conditioned shortlist, not a point-in-time historical universe; it must not be used by itself to promote a strategy to Paper.",
+    rankingInputs:["Tabdeal median two-sided top-five depth","Tabdeal median spread","Tabdeal market-rule readiness","closed 4h history availability"],
+    excludedRankingInputs:["Binance quote volume","Binance trade count","Binance ranking","external venue liquidity"],
+    policy:TABDEAL_TOURNAMENT_SELECTION_POLICY
+  };
+}
+
+export const tabdealTournamentSelectionInternals=Object.freeze({median,historyCounts,normalizeBook});
