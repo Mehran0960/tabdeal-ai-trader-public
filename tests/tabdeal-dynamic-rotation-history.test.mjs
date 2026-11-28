@@ -65,10 +65,10 @@ test("collects dynamic cross-listed Spot USDT 4h history and Tabdeal local books
   const {fetchImpl,calls}=fakeFetch();
   const report=await runTabdealDynamicRotationHistoryCapture({
     fetchImpl,now:()=>NOW,sleepImpl:async()=>{},requestSpacingMs:0,
-    backfillDays:1,maxMarkets:3
+    backfillDays:1,maxMarkets:4
   });
   assert.equal(report.universe.coverageComplete,true);
-  assert.equal(report.universe.selectedMarketCount,3);
+  assert.equal(report.universe.selectedMarketCount,4);
   assert.equal(report.snapshot.candles.length,6);
   assert.equal(report.snapshot.tabdealBooks.length,4);
   assert.equal(report.summary.validTabdealBooks,4);
