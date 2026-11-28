@@ -115,14 +115,26 @@ export function selectTabdealTournamentUniverse({
     depthTooThin:0
   };
   const ranked=[];
+  const historyOnlyCandidates=[];
   for(const [symbol,market] of marketBySymbol){
     const historyBars=counts.get(symbol)||0;
     if(historyBars<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars){
       excluded.historyBelowMinimum++;continue;
     }
     const marketRulesReady=market.marketRulesReady===true||market.marketRules?.ready===true;
+    const allValidSamples=(booksBySymbol.get(symbol)||[]).sort((a,b)=>a.capturedAtMs-b.capturedAtMs);
+    const latestAnyBook=allValidSamples.at(-1);
+    historyOnlyCandidates.push({
+      symbol,baseAsset:String(market.baseAsset||symbol.replace(/USDT$/,"")).toUpperCase(),
+      historyBars,marketRulesReady,
+      localBookSnapshotCount:allValidSamples.length,
+      localBookSnapshotSpanMs:allValidSamples.length
+        ?allValidSamples.at(-1).capturedAtMs-allValidSamples[0].capturedAtMs:0,
+      latestLocalBookAgeMs:latestAnyBook?nowMs-latestAnyBook.capturedAtMs:null,
+      localLiquidityQualified:false
+    });
     if(!marketRulesReady){excluded.orderRulesNotReady++;continue;}
-    const samples=(booksBySymbol.get(symbol)||[]).sort((a,b)=>a.capturedAtMs-b.capturedAtMs);
+    const samples=allValidSamples;
     const latest=samples.at(-1);
     const spanMs=samples.length?latest.capturedAtMs-samples[0].capturedAtMs:0;
     if(samples.length<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumBookSnapshots||
@@ -156,26 +168,49 @@ export function selectTabdealTournamentUniverse({
     a.medianSpreadBps-b.medianSpreadBps||
     b.bookSnapshotCount-a.bookSnapshotCount||
     a.symbol.localeCompare(b.symbol));
-  const selected=ranked.slice(0,maximumSymbols);
+  historyOnlyCandidates.sort((a,b)=>b.historyBars-a.historyBars||a.symbol.localeCompare(b.symbol));
+
+  const localSelected=ranked.slice(0,maximumSymbols);
+  const localLiquiditySelectionReady=localSelected.length>=3;
+  const fallbackUsed=!localLiquiditySelectionReady;
+  const selected=fallbackUsed
+    ?historyOnlyCandidates.slice(0,maximumSymbols)
+    :localSelected;
   const selectedSymbols=selected.map(row=>row.symbol);
   const tournamentReady=selectedSymbols.length>=3;
+  const method=fallbackUsed
+    ?"history_coverage_fallback_no_local_liquidity"
+    :"tabdeal_recent_local_orderbook_liquidity";
+  const status=fallbackUsed
+    ?tournamentReady?"degraded_history_only":"insufficient_history_symbols"
+    : "ready";
   return {
     schemaVersion:1,
-    method:"tabdeal_recent_local_orderbook_liquidity",
+    method,
     generatedAt:new Date(nowMs).toISOString(),
-    status:tournamentReady?"ready":"insufficient_qualified_local_markets",
+    status,
     maximumSymbols,
     minimumHistoryBars:TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars,
-    candidateCountBeforeCap:ranked.length,
+    candidateCountBeforeCap:fallbackUsed?historyOnlyCandidates.length:ranked.length,
+    localLiquidityCandidateCount:ranked.length,
+    historyCoverageCandidateCount:historyOnlyCandidates.length,
     selectedCount:selected.length,
     selectedSymbols,
     selected,
     excluded,
+    localLiquiditySelectionReady,
+    localLiquidityQualifiedCount:ranked.length,
+    fallbackUsed,
+    localBooksReady:localLiquiditySelectionReady,
     tournamentReady,
     retrospectiveSelectionBias:true,
     paperReviewReady:false,
-    selectionBiasWarning:"Current 12-hour Tabdeal book liquidity is used to choose symbols for a historical backtest. This is a survivor-conditioned shortlist, not a point-in-time historical universe; it must not be used by itself to promote a strategy to Paper.",
-    rankingInputs:["Tabdeal median two-sided top-five depth","Tabdeal median spread","Tabdeal market-rule readiness","closed 4h history availability"],
+    selectionBiasWarning:fallbackUsed
+      ?"Local liquidity evidence was insufficient, so historical research continues using the best-covered eligible Tabdeal symbols. This fallback is research-only and cannot qualify a strategy for Paper."
+      :"Current 12-hour Tabdeal book liquidity is used to choose symbols for a historical backtest. This is a survivor-conditioned shortlist, not a point-in-time historical universe; it must not be used by itself to promote a strategy to Paper.",
+    rankingInputs:fallbackUsed
+      ?["closed 4h history coverage","active Tabdeal Spot symbol manifest; no local liquidity qualification"]
+      :["Tabdeal median two-sided top-five depth","Tabdeal median spread","Tabdeal market-rule readiness","closed 4h history availability"],
     excludedRankingInputs:["Binance quote volume","Binance trade count","Binance ranking","external venue liquidity"],
     policy:TABDEAL_TOURNAMENT_SELECTION_POLICY
   };
