@@ -1,4 +1,5 @@
 import test from "node:test";
+import {pushSignalHistoryWithRetry} from "../scripts/tabdeal-live-market-watch.mjs";
 import assert from "node:assert/strict";
 import {
   TABDEAL_LIVE_WATCH_POLICY,
@@ -319,4 +320,35 @@ test("evaluates USDT and IRT markets in separate quote groups without converting
   assert.equal(irtOnly.observationOnlyCandidates.length,1);
   assert.equal(result.tradeAuthorized,false);
   assert.ok(result.statusLimitations.some(row=>row.includes("IRT")));
+});
+
+test("retries shared history publication with fetch and rebase after a push race",()=>{
+  const calls=[];
+  const result=pushSignalHistoryWithRetry(args=>{
+    calls.push(args);
+    if(args[0]==="push"&&calls.filter(row=>row[0]==="push").length===1)throw new Error("non_fast_forward");
+  });
+  assert.deepEqual(result,{pushed:true,attempts:2});
+  assert.deepEqual(calls,[
+    ["push","origin","HEAD:signal-history"],
+    ["fetch","origin","signal-history"],
+    ["rebase","origin/signal-history"],
+    ["push","origin","HEAD:signal-history"]
+  ]);
+});
+
+test("aborts rather than force-pushing when concurrent history changes conflict",()=>{
+  const calls=[];
+  assert.throws(()=>pushSignalHistoryWithRetry(args=>{
+    calls.push(args);
+    if(args[0]==="push")throw new Error("non_fast_forward");
+    if(args[0]==="rebase")throw new Error("conflict");
+  }),/signal_history_rebase_conflict_or_fetch_failure/);
+  assert.deepEqual(calls,[
+    ["push","origin","HEAD:signal-history"],
+    ["fetch","origin","signal-history"],
+    ["rebase","origin/signal-history"],
+    ["rebase","--abort"]
+  ]);
+  assert.equal(calls.some(args=>args.includes("--force")),false);
 });

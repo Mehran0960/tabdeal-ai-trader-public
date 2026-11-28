@@ -75,6 +75,7 @@ export async function probeTabdealSpotTradeStreams({
   const topicByName = new Map(topics.map(row => [row.topic, row]));
   const topicById = new Map(topics.map(row => [row.id, row]));
   const errors = [];
+  let earlyTerminationReason = null;
   const startedAtMs = clock();
   if (!Number.isFinite(startedAtMs)) throw new Error("tabdeal_spot_trade_probe_clock_invalid");
 
@@ -134,6 +135,8 @@ export async function probeTabdealSpotTradeStreams({
       });
       resolve({
         schemaVersion: 1,
+        probeWindowComplete: endedAtMs - startedAtMs >= durationMs,
+        terminationReason: earlyTerminationReason,
         provider: "TABDEAL_SPOT_WS_CAPABILITY_PROBE",
         websocketUrl: TABDEAL_SPOT_PUBLIC_WS_URL,
         symbol: TABDEAL_SPOT_TRADE_PROBE_SYMBOL,
@@ -145,7 +148,9 @@ export async function probeTabdealSpotTradeStreams({
         nonJsonMessageCount,
         conclusion: results.some(row => row.messageCount > 0)
           ? "one_or_more_undocumented_spot_trade_topics_emitted_messages"
-          : results.length > 0 && results.every(row => row.rejected)
+          : earlyTerminationReason
+            ? "probe_window_incomplete_websocket_closed_early"
+            : results.length > 0 && results.every(row => row.rejected)
             ? "all_tested_spot_trade_topics_rejected_by_server"
             : results.some(row => row.rejected)
               ? "some_tested_spot_trade_topics_rejected_by_server"
@@ -328,14 +333,46 @@ export async function probeTabdealSpotTradeStreams({
       finish(new Error("tabdeal_spot_trade_probe_websocket_error"));
     });
     ws.addEventListener("close", () => {
-      if (!finished) finish(new Error("tabdeal_spot_trade_probe_closed_early"));
+      if (!finished) {
+        earlyTerminationReason = "websocket_closed_before_requested_probe_window";
+        finish();
+      }
     });
   });
 }
 
 async function main() {
   const durationMs = Number(process.env.TABDEAL_SPOT_TRADE_PROBE_DURATION_MS || 30_000);
-  const report = await probeTabdealSpotTradeStreams({durationMs});
+  let report;
+  try {
+    report = await probeTabdealSpotTradeStreams({durationMs});
+  } catch (error) {
+    const now = new Date().toISOString();
+    report = {
+      schemaVersion: 1,
+      provider: "TABDEAL_SPOT_WS_CAPABILITY_PROBE",
+      startedAt: now,
+      endedAt: now,
+      durationMs: 0,
+      probeWindowComplete: false,
+      terminationReason: String(error?.message || "probe_failed").slice(0, 120),
+      topics: [],
+      errors: [{code: String(error?.message || "probe_failed").slice(0, 120)}],
+      nonJsonMessageCount: 0,
+      conclusion: "probe_unavailable",
+      safety: {
+        publicWebsocketOnly: true,
+        apiKeyUsed: false,
+        apiSecretUsed: false,
+        authenticatedAccountAccess: false,
+        privateEndpointsUsed: false,
+        placesOrders: false,
+        cancelsOrders: false,
+        movesFunds: false,
+        liveTradingEnabled: false
+      }
+    };
+  }
   const outputPath = path.join("artifacts", "tabdeal-spot-trade-probe", "latest.json");
   await mkdir(path.dirname(outputPath), {recursive: true});
   await writeFile(outputPath, JSON.stringify(report, null, 2) + "\n", "utf8");

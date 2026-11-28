@@ -38,6 +38,34 @@ async function loadRollingState(filePath,nowMs){
     throw error;
   }
 }
+export function pushSignalHistoryWithRetry(git,{maxAttempts=4}={}){
+  if(typeof git!=="function"||!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>8){
+    fail("signal_history_retry_policy_invalid");
+  }
+  let lastPushError=null;
+  for(let attempt=1;attempt<=maxAttempts;attempt++){
+    try{
+      git(["push","origin","HEAD:signal-history"]);
+      return {pushed:true,attempts:attempt};
+    }catch(error){
+      lastPushError=error;
+      if(attempt===maxAttempts)break;
+      try{
+        git(["fetch","origin","signal-history"]);
+        git(["rebase","origin/signal-history"]);
+      }catch(rebaseError){
+        try{git(["rebase","--abort"]);}catch{}
+        const failure=new Error("signal_history_rebase_conflict_or_fetch_failure");
+        failure.cause=rebaseError;
+        throw failure;
+      }
+    }
+  }
+  const failure=new Error("signal_history_push_failed_after_retries");
+  failure.cause=lastPushError;
+  throw failure;
+}
+
 async function persistStateToSignalHistory({state,historyRepo,stateRelativePath,nowMs}){
   if(!historyRepo)return {persisted:false,reason:"history_repo_not_configured"};
   const absolute=path.join(historyRepo,stateRelativePath);
@@ -61,13 +89,8 @@ async function persistStateToSignalHistory({state,historyRepo,stateRelativePath,
   git(["config","user.name","github-actions[bot]"]);
   git(["config","user.email","41898282+github-actions[bot]@users.noreply.github.com"]);
   git(["commit","-m","data: checkpoint continuous Tabdeal live market watch"]);
-  try{
-    git(["push","origin","HEAD:signal-history"]);
-  }catch{
-    git(["pull","--rebase","origin","signal-history"]);
-    git(["push","origin","HEAD:signal-history"]);
-  }
-  return {persisted:true,reason:"rolling_minute_history_checkpointed",relativePath:relative};
+  const publish=pushSignalHistoryWithRetry(git);
+  return {persisted:true,reason:"rolling_minute_history_checkpointed",relativePath:relative,pushAttempts:publish.attempts};
 }
 
 async function main(){
