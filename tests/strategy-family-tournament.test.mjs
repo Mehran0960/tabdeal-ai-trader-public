@@ -71,6 +71,16 @@ test("compares all families on identical OOS dates and costs without activating 
   assert.equal(report.reportType,"TABDEAL_STRATEGY_FAMILY_TOURNAMENT");
   assert.equal(report.results.length,9);
   assert.equal(report.gates.length,3);
+  assert.equal(report.frictionlessDiagnostics.length,3);
+  assert.equal(report.frictionlessDiagnosticPolicy.includedInFdr,false);
+  assert.equal(report.frictionlessDiagnosticPolicy.includedInPromotionGates,false);
+  for(const row of report.frictionlessDiagnostics){
+    assert.equal(row.costScenario,"frictionless_diagnostic_only");
+    assert.equal(row.fdrIncluded,false);
+    assert.equal(row.promotionEligible,false);
+    assert.ok(Number.isFinite(row.grossReturnPct));
+    assert.ok(Number.isFinite(row.grossExcessVsEqualWeightPct));
+  }
   assert.equal(report.history.symbolCount,5);
   assert.equal(report.history.oosBars,270);
   for(const row of report.results){
