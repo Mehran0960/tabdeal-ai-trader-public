@@ -88,7 +88,7 @@ test("incremental capture starts after each symbol's last confirmed closed candl
   const report=await runTabdealDynamicRotationHistoryCapture({
     fetchImpl,now:()=>NOW,sleepImpl:async()=>{},requestSpacingMs:0,
     latestOpenTimeBySymbol:Object.fromEntries(SYMBOLS.filter(symbol=>symbol!=="LOCALUSDT").map(symbol=>[symbol,previous])),
-    backfillDays:1,maxMarkets:3
+    backfillDays:1,maxMarkets:4
   });
   const firstKline=calls.find(url=>url.pathname.endsWith("/api/v3/klines"));
   assert.equal(Number(firstKline.searchParams.get("startTime")),previous+INTERVAL);
