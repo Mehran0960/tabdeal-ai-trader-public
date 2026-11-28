@@ -84,13 +84,19 @@ test("excludes symbols without order-ready metadata, sufficient bilateral depth,
     ...snapshots("THINUSDT",{bidDepth:500,askDepth:700})
   ];
   const result=selectTabdealTournamentUniverse({markets,candleRows:rows,bookSnapshots:books,nowMs:NOW});
-  assert.deepEqual(result.selectedSymbols,["AAAUSDT"]);
+  assert.deepEqual(result.selectedSymbols,["AAAUSDT","BADUSDT","THINUSDT","WIDEUSDT"]);
+  assert.equal(result.status,"degraded_history_only");
+  assert.equal(result.method,"history_coverage_fallback_no_local_liquidity");
+  assert.equal(result.localLiquiditySelectionReady,false);
+  assert.equal(result.fallbackUsed,true);
+  assert.equal(result.tournamentReady,true);
+  assert.equal(result.paperReviewReady,false);
   assert.equal(result.excluded.orderRulesNotReady,1);
   assert.equal(result.excluded.spreadTooWide,1);
   assert.equal(result.excluded.depthTooThin,1);
 });
 
-test("requires enough recent local book samples spanning at least two hours",()=>{
+test("falls back to history-only research when fewer than three symbols have fresh local book samples",()=>{
   const symbols=["AAAUSDT","BBBUSDT","CCCUSDT"];
   const markets=symbols.map(symbol=>market(symbol));
   const rows=candleRows(symbols);
@@ -102,9 +108,14 @@ test("requires enough recent local book samples spanning at least two hours",()=
     ...snapshots("CCCUSDT")
   ];
   const result=selectTabdealTournamentUniverse({markets,candleRows:rows,bookSnapshots:books,nowMs:NOW});
-  assert.ok(!result.selectedSymbols.includes("AAAUSDT"));
-  assert.ok(!result.selectedSymbols.includes("BBBUSDT"));
-  assert.ok(result.selectedSymbols.includes("CCCUSDT"));
+  assert.deepEqual(result.selectedSymbols,["AAAUSDT","BBBUSDT","CCCUSDT"]);
+  assert.equal(result.status,"degraded_history_only");
+  assert.equal(result.method,"history_coverage_fallback_no_local_liquidity");
+  assert.equal(result.localLiquiditySelectionReady,false);
+  assert.equal(result.fallbackUsed,true);
+  assert.equal(result.localBooksReady,false);
+  assert.equal(result.tournamentReady,true);
+  assert.equal(result.paperReviewReady,false);
   assert.ok(result.excluded.insufficientFreshBookSnapshots>=2);
 });
 
@@ -116,9 +127,12 @@ test("requires minimum closed historical bars and refuses an insufficient univer
     bookSnapshots:[...snapshots("AAAUSDT"),...snapshots("BBBUSDT")],
     nowMs:NOW
   });
-  assert.equal(result.status,"insufficient_qualified_local_markets");
+  assert.equal(result.status,"insufficient_history_symbols");
+  assert.equal(result.method,"history_coverage_fallback_no_local_liquidity");
   assert.equal(result.tournamentReady,false);
-  assert.equal(result.selectedCount,0);
+  assert.equal(result.fallbackUsed,true);
+  assert.equal(result.selectedCount,2);
+  assert.deepEqual(result.selectedSymbols,["AAAUSDT","BBBUSDT"]);
   assert.equal(result.excluded.historyBelowMinimum,2);
 });
 
@@ -135,8 +149,12 @@ test("rejects malformed configuration and never accepts stale, future or wrong-q
     candleRows:candleRows(symbols),
     bookSnapshots:books,nowMs:NOW
   });
-  assert.equal(result.selectedCount,0);
-  assert.equal(result.tournamentReady,false);
+  assert.equal(result.status,"degraded_history_only");
+  assert.equal(result.method,"history_coverage_fallback_no_local_liquidity");
+  assert.equal(result.selectedCount,3);
+  assert.equal(result.tournamentReady,true);
+  assert.equal(result.localLiquiditySelectionReady,false);
+  assert.equal(result.paperReviewReady,false);
 });
 
 test("keeps the selection policy independent of external-exchange volume",()=>{
