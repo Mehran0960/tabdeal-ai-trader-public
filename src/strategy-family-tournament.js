@@ -120,7 +120,6 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
     if(!Number.isSafeInteger(candle.openTimeMs)||!Number.isSafeInteger(candle.closeTimeMs)||
        candle.openTimeMs<=0||candle.openTimeMs%INTERVAL_MS!==0||
        candle.closeTimeMs<candle.openTimeMs||candle.closeTimeMs>expectedClose||
-       candle.closeTimeMs>=nowMs||
        ![candle.open,candle.high,candle.low,candle.close].every(positive)||
        !finite(candle.baseVolume)||candle.baseVolume<0||
        !Number.isSafeInteger(candle.tradeCount)||candle.tradeCount<0||
@@ -129,6 +128,9 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
       markInvalid(symbol,"candle_fields_or_ohlc_invalid");
       continue;
     }
+    // A current, not-yet-closed bar is not malformed; ignore it without
+    // using it as history or invalidating the rest of the symbol's closed series.
+    if(candle.openTimeMs>=nowMs||candle.closeTimeMs>=nowMs)continue;
     // Exchange listing/status transitions can produce an early-closed interval.
     // Exclude it and preserve the gap; never pad or treat it as a complete 4h bar.
     if(candle.closeTimeMs<expectedClose){
