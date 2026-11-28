@@ -177,7 +177,12 @@ test("compares all families on identical OOS dates and costs without activating 
   assert.equal(report.reportType,"TABDEAL_STRATEGY_FAMILY_TOURNAMENT");
   assert.equal(report.results.length,12);
   assert.equal(report.gates.length,4);
-  assert.equal(report.frictionlessDiagnostics.length,3);
+  assert.equal(report.frictionlessDiagnostics.length,4);
+  assert.deepEqual(new Set(report.results.map(row=>row.strategyId)),new Set(STRATEGY_FAMILIES.map(row=>row.id)));
+  for(const family of STRATEGY_FAMILIES){
+    assert.equal(report.results.filter(row=>row.strategyId===family.id).length,3);
+    assert.ok(report.frictionlessDiagnostics.some(row=>row.strategyId===family.id));
+  }
   assert.equal(report.frictionlessDiagnosticPolicy.includedInFdr,false);
   assert.equal(report.frictionlessDiagnosticPolicy.includedInPromotionGates,false);
   for(const row of report.frictionlessDiagnostics){
