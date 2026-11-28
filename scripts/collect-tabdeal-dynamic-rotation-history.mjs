@@ -69,6 +69,7 @@ async function main(){
     source:"tabdeal_active_spot_usdt_with_optional_binance_history",
     historyCoveragePolicy:{
       interval:"4h",backfillDays,minimumBarsForTournament:2000,
+      maximumHistoryMarkets:maxHistoryMarkets,
       latestOpenTimeBySymbol:capture.latestOpenTimeBySymbol
     }
   },null,2)+"\n","utf8");
@@ -82,12 +83,10 @@ async function main(){
       eligibleBeforeCap:capture.universe.eligibleBeforeCap,
       selectedMarketCount:capture.universe.selectedMarketCount,
       omittedBySafetyCap:capture.universe.omittedBySafetyCap,
-      minimumQuoteVolumeUsdt:capture.universe.minimumQuoteVolumeUsdt,
-      minimumTradeCount24h:capture.universe.minimumTradeCount24h,
       excluded:capture.universe.excluded,
       markets:capture.universe.markets.map(row=>({
-        symbol:row.symbol,baseAsset:row.baseAsset,quoteVolumeUsdt:row.quoteVolumeUsdt,
-        tradeCount24h:row.tradeCount24h,marketRulesReady:row.marketRules.ready
+        symbol:row.symbol,baseAsset:row.baseAsset,binanceHistoryAvailable:row.binanceHistoryAvailable,
+        binanceQuoteVolumeUsdt:row.binanceQuoteVolumeUsdt,marketRulesReady:row.marketRules.ready
       }))
     },
     collection:capture.summary,
@@ -111,7 +110,6 @@ async function main(){
     "- Eligible before cap: "+report.universe.eligibleBeforeCap,
     "- Selected markets: "+report.universe.selectedMarketCount,
     "- Coverage complete: "+report.universe.coverageComplete,
-    "- Tabdeal markets selected: "+capture.universe.selectedMarketCount,
     "- Markets with optional Binance history: "+capture.summary.binanceHistoryEligibleMarkets,
     "- New/updated Binance candles: "+appendResult.appendedRecordCount,
     "- Valid Tabdeal local books: "+capture.summary.validTabdealBooks,
