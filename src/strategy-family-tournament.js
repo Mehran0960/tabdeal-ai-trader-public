@@ -422,7 +422,19 @@ export function runStrategyFamilyTournament({rows,nowMs=Date.now(),symbols=null,
     history:{...history,splitIndex,firstFeatureIndex:firstIndex},
     safety:{liveTradingEnabled:false,exchangeOrdersPlaced:0,fundsMoved:false}};
   const results=[];
+  const frictionlessDiagnostics=[];
+  const diagnosticCost={id:"frictionless_diagnostic_only",feeBpsPerOrder:0,slippageBpsPerOrder:0};
   for(const family of STRATEGY_FAMILIES){
+    const diagnostic=simulateFamily({strategyId:family.id,history,features,splitIndex,
+      cost:diagnosticCost,initialCapital:Number(initialCapitalUsdt)});
+    frictionlessDiagnostics.push({
+      strategyId:family.id,costScenario:diagnosticCost.id,
+      grossReturnPct:diagnostic.totalReturnPct,
+      grossExcessVsEqualWeightPct:diagnostic.excessVsEqualWeightPct,
+      maxDrawdownPct:diagnostic.maxDrawdownPct,
+      switchCount:diagnostic.switchCount,orderCount:diagnostic.orderCount,
+      fdrIncluded:false,promotionEligible:false
+    });
     for(const cost of STRATEGY_TOURNAMENT_COSTS){
       results.push(simulateFamily({strategyId:family.id,history,features,splitIndex,cost,
         initialCapital:Number(initialCapitalUsdt)}));
@@ -465,6 +477,13 @@ export function runStrategyFamilyTournament({rows,nowMs=Date.now(),symbols=null,
       split:"70% discovery/warmup, 30% fixed out-of-sample; parameters pre-registered"},
     policy:STRATEGY_TOURNAMENT_POLICY,costScenarios:STRATEGY_TOURNAMENT_COSTS,
     results,gates,
+    frictionlessDiagnostics,
+    frictionlessDiagnosticPolicy:{
+      purpose:"separate gross signal behavior from modeled transaction-cost drag",
+      feeBpsPerOrder:0,slippageBpsPerOrder:0,
+      includedInFdr:false,includedInPromotionGates:false,
+      warning:"Frictionless results are diagnostic only and are not executable performance estimates."
+    },
     universeCoverage:dynamicUniverse?{
       source:dynamicUniverse.source||"dynamic_tabdeal_binance_spot_usdt",
       status:dynamicUniverse.status||"unknown",
