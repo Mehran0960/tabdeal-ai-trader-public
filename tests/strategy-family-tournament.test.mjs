@@ -32,10 +32,13 @@ function makeRows({count=900,omitSymbol=null,omitIndex=-1}={}){
 const TEST_NOW=START+900*INTERVAL+1000;
 
 test("pre-registers three Spot-only strategy families and three escalating cost cases",()=>{
-  assert.deepEqual(STRATEGY_FAMILIES.map(row=>row.id),["relative_value","momentum","hybrid"]);
+  assert.deepEqual(STRATEGY_FAMILIES.map(row=>row.id),["relative_value","momentum","hybrid","donchian_breakout"]);
   assert.deepEqual(STRATEGY_TOURNAMENT_COSTS.map(row=>row.id),["base","moderate","severe"]);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.maximumDrawdownPct,20);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.discoveryFraction,0.70);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.donchianEntryLookbackBars,55);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.donchianExitLookbackBars,20);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.donchianMinimumHoldBars,6);
 });
 test("normalizes synchronized closed Binance USDT candles and keeps one contiguous segment",()=>{
   const history=normalizeStrategyTournamentHistory(makeRows(),{nowMs:TEST_NOW});
@@ -109,12 +112,71 @@ test("excludes stablecoin and leveraged-token base assets",()=>{
   assert.equal(history.symbols.includes("USDCUSDT"),false);
   assert.equal(history.symbols.includes("BTCUPUSDT"),false);
 });
+test("builds prior-bar 55/20 Donchian channels and ATR without reading the current bar into entry high",()=>{
+  const symbols=["BTCUSDT","ETHUSDT","SOLUSDT"];
+  const candlesBySymbol={};
+  for(const symbol of symbols){
+    candlesBySymbol[symbol]=Array.from({length:200},(_,i)=>({
+      time:START+i*INTERVAL,open:100,high:101,low:99,close:100,volume:1000
+    }));
+  }
+  candlesBySymbol.BTCUSDT[199]={time:START+199*INTERVAL,open:100,high:104,low:99,close:103,volume:1000};
+  const {features,firstIndex}=strategyTournamentInternals.buildTournamentFeatures({
+    symbols,candlesBySymbol,latestContiguousBars:200
+  });
+  const row=features[199];
+  assert.ok(firstIndex<=199);
+  assert.equal(row.assets.BTCUSDT.donchianEntryChannelHigh,101);
+  assert.equal(row.assets.BTCUSDT.donchianExitChannelLow,99);
+  assert.ok(row.assets.BTCUSDT.donchianAtr20>0);
+  assert.ok(row.assets.BTCUSDT.breakoutStrengthAtr>=STRATEGY_TOURNAMENT_POLICY.donchianMinimumBreakoutAtr);
+  assert.equal(row.assets.BTCUSDT.donchianBreakout,true);
+  assert.equal(row.assets.BTCUSDT.donchianExit,false);
+  assert.equal(row.assets.ETHUSDT.donchianBreakout,false);
+});
+
+test("Donchian breakout entry ranks fresh channel breaks without requiring the shared EMA trend flag",()=>{
+  const row={assets:{
+    BTCUSDT:{donchianBreakout:true,breakoutStrengthAtr:1.2,donchianExit:false,trendConfirmed:false},
+    ETHUSDT:{donchianBreakout:true,breakoutStrengthAtr:1.8,donchianExit:false,trendConfirmed:false},
+    SOLUSDT:{donchianBreakout:false,breakoutStrengthAtr:0.2,donchianExit:false,trendConfirmed:true}
+  }};
+  const result=strategyTournamentInternals.chooseTarget("donchian_breakout",row,null,0);
+  assert.deepEqual(result,{target:"ETHUSDT",reason:"donchian_55_bar_breakout"});
+});
+
+test("Donchian exits on a 20-bar channel breakdown and rotates only after its minimum hold",()=>{
+  const row={assets:{
+    BTCUSDT:{donchianBreakout:false,breakoutStrengthAtr:-0.2,donchianExit:true},
+    ETHUSDT:{donchianBreakout:true,breakoutStrengthAtr:1.4,donchianExit:false}
+  }};
+  const exit=strategyTournamentInternals.chooseTarget("donchian_breakout",row,"BTCUSDT",20);
+  assert.deepEqual(exit,{target:"ETHUSDT",reason:"donchian_20_bar_channel_exit_rotate"});
+  const holdRow={assets:{
+    BTCUSDT:{donchianBreakout:false,breakoutStrengthAtr:0.3,donchianExit:false},
+    ETHUSDT:{donchianBreakout:true,breakoutStrengthAtr:1.0,donchianExit:false}
+  }};
+  const tooEarly=strategyTournamentInternals.chooseTarget("donchian_breakout",holdRow,"BTCUSDT",5);
+  assert.deepEqual(tooEarly,{target:"BTCUSDT",reason:"hold_donchian_position"});
+  const rotate=strategyTournamentInternals.chooseTarget("donchian_breakout",holdRow,"BTCUSDT",6);
+  assert.deepEqual(rotate,{target:"ETHUSDT",reason:"donchian_stronger_breakout_rotation"});
+});
+
+test("Donchian does not open a position without a fresh upper-channel breakout",()=>{
+  const row={assets:{
+    BTCUSDT:{donchianBreakout:false,breakoutStrengthAtr:-0.1,donchianExit:false},
+    ETHUSDT:{donchianBreakout:false,breakoutStrengthAtr:-0.5,donchianExit:false}
+  }};
+  const result=strategyTournamentInternals.chooseTarget("donchian_breakout",row,null,0);
+  assert.deepEqual(result,{target:null,reason:"no_qualified_breakout"});
+});
+
 test("compares all families on identical OOS dates and costs without activating trading",()=>{
   const report=runStrategyFamilyTournament({rows:makeRows(),nowMs:TEST_NOW});
   assert.equal(report.available,true);
   assert.equal(report.reportType,"TABDEAL_STRATEGY_FAMILY_TOURNAMENT");
-  assert.equal(report.results.length,9);
-  assert.equal(report.gates.length,3);
+  assert.equal(report.results.length,12);
+  assert.equal(report.gates.length,4);
   assert.equal(report.frictionlessDiagnostics.length,3);
   assert.equal(report.frictionlessDiagnosticPolicy.includedInFdr,false);
   assert.equal(report.frictionlessDiagnosticPolicy.includedInPromotionGates,false);
