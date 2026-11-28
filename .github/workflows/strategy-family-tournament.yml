@@ -5,6 +5,10 @@ on:
     workflows: ["Tabdeal Dynamic Spot Market History"]
     types: [completed]
     branches: [main]
+  # Independent fallback: consume the latest completed snapshot even if the
+  # dynamic collector's workflow_run event was missed or failed.
+  schedule:
+    - cron: "25 */12 * * *"
   workflow_dispatch:
 
 permissions:

@@ -214,6 +214,11 @@ export function evaluateTabdealMvpShadow({
     executionGate: "BLOCKED_NO_RESEARCH_QUALIFIED_STRATEGY",
     ordersCreated: 0,
     liveTradingEnabled: false,
+    sourceHealth: {
+      krakenContext: {status: "not_checked", required: false},
+      tabdealMarketMetadata: {status: "not_checked", required: true},
+      tabdealOrderBook: {status: "not_checked", required: true}
+    },
     safety: {publicGetOnly: true, privateCredentialsUsed: false, accountDataRead: false,
       orderSubmissionAttempted: false, exchangeOrdersPlaced: 0, fundsMoved: false}
   };
@@ -249,20 +254,50 @@ export function evaluateTabdealMvpShadow({
       errorDetail: /^[A-Za-z0-9 _:-]+$/.test(safeMessage) ? safeMessage : "normalization_failed"
     };
   }
+  report.sourceHealth.krakenContext = {
+    status: report.data.status === "usable" ? "usable" : "unavailable",
+    required: false,
+    role: "independent_trend_context_only"
+  };
+  let market = null, book = null;
   try {
-    const market = normalizeTabdealMarket(tabdealExchangeInfo);
-    const book = normalizeTabdealBook(tabdealDepth, nowMs, bookRequestDurationMs);
+    market = normalizeTabdealMarket(tabdealExchangeInfo);
+    report.sourceHealth.tabdealMarketMetadata = {status: "usable", required: true};
+  } catch (error) {
+    report.sourceHealth.tabdealMarketMetadata = {
+      status: tabdealExchangeInfo === null ? "unavailable" : "invalid",
+      required: true,
+      errorCode: errorCode(error, "tabdeal_market_invalid")
+    };
+  }
+  try {
+    book = normalizeTabdealBook(tabdealDepth, nowMs, bookRequestDurationMs);
+    report.sourceHealth.tabdealOrderBook = {
+      status: book.spreadPass && book.depthPass ? "usable_snapshot" : "liquidity_gate_failed",
+      required: true
+    };
+  } catch (error) {
+    report.sourceHealth.tabdealOrderBook = {
+      status: tabdealDepth === null ? "unavailable" : "invalid",
+      required: true,
+      errorCode: errorCode(error, "tabdeal_book_invalid")
+    };
+  }
+  if (market && book) {
     report.localMarket = {
       status: book.spreadPass && book.depthPass ? "usable_snapshot" : "liquidity_gate_failed",
       ...book,
       rules: market.rules
     };
-  } catch (error) {
-    report.localMarket = {status: "invalid_or_unavailable", errorCode: errorCode(error, "tabdeal_market_invalid")};
+  } else {
+    report.localMarket = {
+      status: "invalid_or_unavailable",
+      errorCode: !market ? report.sourceHealth.tabdealMarketMetadata.errorCode : report.sourceHealth.tabdealOrderBook.errorCode
+    };
   }
-  if (report.data.status !== "usable") {
-    report.executionGate = "BLOCKED_KRAKEN_DATA";
-  } else if (!["usable_snapshot"].includes(report.localMarket.status)) {
+  // Kraken is optional context; it cannot disable local Tabdeal monitoring.
+  // Strategy qualification remains a separate mandatory promotion gate.
+  if (!["usable_snapshot"].includes(report.localMarket.status)) {
     report.executionGate = "BLOCKED_TABDEAL_LOCAL_BOOK";
   }
   // A research failure always vetoes execution, even when the current trend looks bullish.

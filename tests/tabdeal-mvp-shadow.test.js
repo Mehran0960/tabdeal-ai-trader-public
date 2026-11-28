@@ -77,7 +77,7 @@ test("blocks when Kraken history contains a 4h gap", () => {
   payload.result.XXBTZUSD[50][0] += interval / 1000;
   const report = evaluate(payload);
   assert.equal(report.data.status, "invalid_or_stale");
-  assert.equal(report.executionGate, "BLOCKED_KRAKEN_DATA");
+  assert.equal(report.executionGate, "BLOCKED_NO_RESEARCH_QUALIFIED_STRATEGY");
   assert.equal(report.decision, "WAIT");
 });
 
@@ -86,13 +86,13 @@ test("blocks stale 4h history and never forward fills", () => {
   for (const row of payload.result.XXBTZUSD) row[0] -= (5 * interval) / 1000;
   const report = evaluate(payload);
   assert.equal(report.data.status, "invalid_or_stale");
-  assert.equal(report.executionGate, "BLOCKED_KRAKEN_DATA");
+  assert.equal(report.executionGate, "BLOCKED_NO_RESEARCH_QUALIFIED_STRATEGY");
 });
 
 test("rejects Kraken API error payloads instead of substituting another source", () => {
   const report = evaluate({error: ["EGeneral:Temporary lockout"], result: {}});
   assert.equal(report.data.status, "invalid_or_stale");
-  assert.equal(report.executionGate, "BLOCKED_KRAKEN_DATA");
+  assert.equal(report.executionGate, "BLOCKED_NO_RESEARCH_QUALIFIED_STRATEGY");
   assert.equal(report.decision, "WAIT");
 });
 
@@ -109,12 +109,36 @@ test("excludes Kraken's current uncommitted 4h candle", () => {
   assert.equal(report.decision, "WAIT");
 });
 
+test("Kraken is optional: its outage does not disable independent Tabdeal market capture", () => {
+  const report = evaluate(null, markets(), depth());
+  assert.equal(report.data.status, "invalid_or_stale");
+  assert.equal(report.trend.state, "UNKNOWN");
+  assert.equal(report.localMarket.status, "usable_snapshot");
+  assert.equal(report.sourceHealth.krakenContext.status, "unavailable");
+  assert.equal(report.sourceHealth.tabdealMarketMetadata.status, "usable");
+  assert.equal(report.sourceHealth.tabdealOrderBook.status, "usable_snapshot");
+  assert.equal(report.executionGate, "BLOCKED_NO_RESEARCH_QUALIFIED_STRATEGY");
+  assert.equal(report.decision, "WAIT");
+  assert.equal(report.ordersCreated, 0);
+});
+
 test("blocks if the local market is inactive or not Spot", () => {
   const invalid = markets();
   invalid[0].isSpotTradingAllowed = false;
   const report = evaluate(krakenCandles(), invalid);
   assert.equal(report.localMarket.status, "invalid_or_unavailable");
   assert.equal(report.executionGate, "BLOCKED_TABDEAL_LOCAL_BOOK");
+});
+
+test("Tabdeal book health remains independently visible when market metadata is invalid", () => {
+  const invalidMarkets = markets();
+  invalidMarkets[0].quoteAsset = "IRT";
+  const report = evaluate(krakenCandles(), invalidMarkets, depth());
+  assert.equal(report.sourceHealth.tabdealMarketMetadata.status, "invalid");
+  assert.equal(report.sourceHealth.tabdealOrderBook.status, "usable_snapshot");
+  assert.equal(report.localMarket.status, "invalid_or_unavailable");
+  assert.equal(report.decision, "WAIT");
+  assert.equal(report.ordersCreated, 0);
 });
 
 test("blocks a wide spread or inadequate local depth", () => {

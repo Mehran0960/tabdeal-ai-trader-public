@@ -80,3 +80,10 @@ Official terms: [Telegram Bot Developer Terms, section 4.3](https://telegram.org
 - Public repository stays credential-free; API keys, account data, private logs and Telegram account sessions never belong here.
 - No data provider or channel is "trusted" merely because it is popular, paid, or well-known.
 - No signal source creates an order. Paper and live promotion require the same independent evidence and risk gates as any other strategy.
+
+## Failure isolation contract
+
+- Provider adapters execute independently and report per-source health, freshness, completeness and schema validity. A failed provider cannot prevent another provider's collector from running.
+- Binance history, Kraken cross-check/context, Alternative.me sentiment and any future licensed vendor feed are enrichment only. Tabdeal local market rules and a fresh local book remain the only venue-specific execution evidence.
+- A missing source reduces only the analyses that require it. No fabricated candles, quote conversion, silent source substitution or hidden stale fallback is permitted.
+- Bitycle remains optional until full OHLCV schema, exchange coverage, quote-unit semantics, history limits, rate limits, costs and data-use rights are confirmed in writing.
