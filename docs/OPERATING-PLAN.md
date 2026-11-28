@@ -1,9 +1,18 @@
+## Independent components and failure domains — 2026-11-29
+
+- Every collector, provider adapter, market-universe builder, research engine, strategy tournament, sentiment feed, Paper ledger and reporting job is an independently scheduled/failable component. No provider outage may cancel unrelated collection or evaluation jobs.
+- Shared contracts are versioned and explicit: provider, venue, instrument, base/quote units, interval, event/capture timestamps, completeness/freshness, provenance, rights status and schema version. Persist source-specific data before any cross-source join.
+- Missing optional sources degrade only the dependent feature and must be reported as unavailable; they must never be silently imputed, forward-filled or treated as agreement. Required local execution evidence (Tabdeal market rules and fresh local order book) remains mandatory for any execution assessment.
+- Kraken is non-blocking context for the Shadow monitor. Its outage leaves trend context UNKNOWN, while Tabdeal local market capture remains usable. Research qualification remains a separate mandatory promotion gate.
+- Binance is optional history enrichment; Alternative.me is optional daily sentiment context; Bitycle is pending written technical, rights and pricing confirmation. No one provider is a global prerequisite.
+- GitHub Actions jobs must not depend on unrelated workflow success except for true data lineage. Failure of a downstream consumer must not prevent upstream collectors or sibling consumers. Use isolated concurrency groups and bounded retries.
+- No change in this resilience work authorizes live orders, weakens strategy gates, or changes the one-minute local capture cadence.
 # Forward-Paper portfolio bot — 2026-11-28
 
 ## Market-universe architecture correction — 2026-11-28
 
 - Tabdeal Spot metadata is the sole authority for the local USDT Spot observation universe. The collector no longer requires a Binance listing, Binance 24h turnover, or Binance trade count for a Tabdeal market to be included.
-- Binance is optional historical-candle enrichment only, capped separately at 300 symbols. If Binance is unavailable, the collector still records the Tabdeal market universe and local books; those symbols simply have no external 4h history and cannot enter history-dependent tournament tests.
+- Binance is optional historical-candle enrichment only, capped separately at 400 symbols. If Binance is unavailable, the collector still records the Tabdeal market universe and local books; those symbols simply have no external 4h history and cannot enter history-dependent tournament tests.
 - The local observation cap is 1,200 markets and reports incomplete coverage if exceeded. Market ordering is deterministic by symbol, not by external exchange volume. Local book liquidity remains the only venue-specific liquidity evidence.
 - IRT and other non-USDT quote markets remain separate; IRT is observation-only until its denomination and settlement semantics are verified.
 - This removes Binance as a prerequisite for local market discovery and local book capture. It does not make Binance a trading venue and does not authorize orders.
