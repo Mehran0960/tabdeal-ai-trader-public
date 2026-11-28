@@ -1,6 +1,15 @@
 name: Tabdeal Strategy Family Tournament
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "src/strategy-family-tournament.js"
+      - "src/tabdeal-tournament-selection.js"
+      - "scripts/strategy-family-tournament.mjs"
+      - "tests/strategy-family-tournament.test.mjs"
+      - "tests/tabdeal-tournament-selection.test.mjs"
+      - ".github/workflows/strategy-family-tournament.yml"
   workflow_run:
     workflows: ["Tabdeal Dynamic Spot Market History"]
     types: [completed]
@@ -37,8 +46,9 @@ jobs:
       - name: Syntax-check tournament and run focused tests
         run: |
           node --check src/strategy-family-tournament.js
+          node --check src/tabdeal-tournament-selection.js
           node --check scripts/strategy-family-tournament.mjs
-          node --test tests/strategy-family-tournament.test.mjs
+          node --test tests/strategy-family-tournament.test.mjs tests/tabdeal-tournament-selection.test.mjs
       - name: Compare all strategy families across the latest dynamic universe
         run: |
           node scripts/strategy-family-tournament.mjs \
@@ -51,4 +61,4 @@ jobs:
           name: tabdeal-strategy-family-tournament-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/strategy-family-tournament/latest.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
