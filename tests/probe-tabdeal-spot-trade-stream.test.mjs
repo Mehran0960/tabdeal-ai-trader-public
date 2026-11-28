@@ -184,3 +184,25 @@ test("records only safe public fields from a topic rejection object", async () =
   assert.equal(report.topics[0].messageCount, 0);
   assert.equal(report.topics[0].acknowledged, false);
 });
+
+test("returns a partial capability report when the server closes the socket early",async()=>{
+  class EarlyCloseWebSocket extends FakeWebSocket{
+    send(message){
+      const request=JSON.parse(message);
+      this.sent.push(request);
+      queueMicrotask(()=>{
+        this.emit("message",{data:JSON.stringify({result:null,id:request.id})});
+        if(request.id===2)this.emit("close",{code:1001});
+      });
+    }
+  }
+  const report=await probeTabdealSpotTradeStreams({
+    durationMs:5_000,
+    WebSocketImpl:EarlyCloseWebSocket,
+    clock:()=>1_800_000_000_010
+  });
+  assert.equal(report.probeWindowComplete,false);
+  assert.equal(report.terminationReason,"websocket_closed_before_requested_probe_window");
+  assert.equal(report.conclusion,"probe_window_incomplete_websocket_closed_early");
+  assert.equal(report.safety.placesOrders,false);
+});
