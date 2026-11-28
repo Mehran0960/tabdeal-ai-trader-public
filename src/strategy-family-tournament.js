@@ -73,10 +73,25 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
   const bySymbol=new Map();
   const requestedFilter=Array.isArray(symbols)
     ?new Set(symbols.map(value=>String(value).toUpperCase())):null;
-  let ignoredRecordCount=0,duplicateCount=0,excludedIncompleteCandleCount=0;
+  const invalidSymbols=new Set();
+  const excludedInvalidBySymbol={};
+  let ignoredRecordCount=0,invalidRecordCount=0,duplicateCount=0;
+  let excludedIncompleteCandleCount=0;
   const excludedIncompleteBySymbol={};
+  const markInvalid=(symbol,reason)=>{
+    invalidSymbols.add(symbol);
+    if(!excludedInvalidBySymbol[symbol])excludedInvalidBySymbol[symbol]=[];
+    if(excludedInvalidBySymbol[symbol].length<5&&!excludedInvalidBySymbol[symbol].includes(reason)){
+      excludedInvalidBySymbol[symbol].push(reason);
+    }
+    invalidRecordCount++;
+  };
+
   for(const row of rows){
-    if(!isRecord(row))fail("tournament_history_record_invalid");
+    if(!isRecord(row)){
+      invalidRecordCount++;
+      continue;
+    }
     if(row.recordType!=="candle"||row.provider!=="binance_spot"||
        row.interval!==STRATEGY_TOURNAMENT_POLICY.interval||
        String(row.quoteAsset||"").toUpperCase()!=="USDT"||
@@ -85,8 +100,15 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
     }
     const symbol=String(row.symbol||"").toUpperCase();
     if(requestedFilter&&!requestedFilter.has(symbol)){ignoredRecordCount++;continue;}
+    if(!/^[A-Z0-9]{2,20}USDT$/.test(symbol)){
+      ignoredRecordCount++;continue;
+    }
     const baseAsset=String(row.baseAsset||"").toUpperCase();
-    if(!/^[A-Z0-9]{2,20}USDT$/.test(symbol)||symbol!==baseAsset+"USDT"||!eligibleBase(baseAsset)){
+    if(symbol!==baseAsset+"USDT"){
+      markInvalid(symbol,"symbol_base_asset_mismatch");
+      continue;
+    }
+    if(!eligibleBase(baseAsset)){
       ignoredRecordCount++;continue;
     }
     const candle={
@@ -104,7 +126,8 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
        !Number.isSafeInteger(candle.tradeCount)||candle.tradeCount<0||
        candle.high<Math.max(candle.open,candle.close,candle.low)||
        candle.low>Math.min(candle.open,candle.close,candle.high)){
-      fail("tournament_candle_invalid_"+symbol);
+      markInvalid(symbol,"candle_fields_or_ohlc_invalid");
+      continue;
     }
     // Exchange listing/status transitions can produce an early-closed interval.
     // Exclude it and preserve the gap; never pad or treat it as a complete 4h bar.
@@ -117,11 +140,17 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
     const map=bySymbol.get(symbol),prior=map.get(candle.openTimeMs);
     if(prior){
       if(!["open","high","low","close","baseVolume","tradeCount"].every(key=>prior[key]===candle[key])){
-        fail("tournament_conflicting_duplicate_"+symbol);
+        markInvalid(symbol,"conflicting_duplicate_candle");
+        continue;
       }
       duplicateCount++;
     }else map.set(candle.openTimeMs,candle);
   }
+
+  // A corrupt candle invalidates only its own instrument. Remove that series
+  // entirely so no partial history from it can be mistaken for a clean series.
+  for(const symbol of invalidSymbols)bySymbol.delete(symbol);
+
   const hasExplicitUniverse=Array.isArray(symbols);
   const requested=hasExplicitUniverse
     ?[...new Set(symbols.map(value=>String(value).toUpperCase()))]
@@ -136,10 +165,16 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
       :b.count-a.count||a.symbol.localeCompare(b.symbol))
     .slice(0,STRATEGY_TOURNAMENT_POLICY.maximumSymbols);
   const selectedSymbols=ranked.map(row=>row.symbol);
+  const exclusionDiagnostics={
+    invalidRecordCount,
+    excludedInvalidSymbolCount:invalidSymbols.size,
+    excludedInvalidBySymbol
+  };
   if(selectedSymbols.length<STRATEGY_TOURNAMENT_POLICY.minimumSymbols){
     return {available:false,reason:"tournament_too_few_eligible_symbols",selectedSymbols,
       ignoredRecordCount,duplicateCount,excludedIncompleteCandleCount,excludedIncompleteBySymbol,
-      perSymbolBars:Object.fromEntries([...bySymbol].map(([symbol,map])=>[symbol,map.size]))};
+      ...exclusionDiagnostics,
+      perSymbolBars:Object.fromEntries([...bySymbol].map(([symbol,map])=>[symbol,map.size))};
   }
   const timeSets=selectedSymbols.map(symbol=>new Set(bySymbol.get(symbol).keys()));
   const common=[...timeSets[0]].filter(time=>timeSets.every(set=>set.has(time))).sort((a,b)=>a-b);
@@ -153,14 +188,16 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
   if(latest.length<STRATEGY_TOURNAMENT_POLICY.minimumAlignedBars){
     return {available:false,reason:"tournament_aligned_contiguous_history_below_minimum",
       selectedSymbols,alignedBars:common.length,latestContiguousBars:latest.length,
-      requiredBars:STRATEGY_TOURNAMENT_POLICY.minimumAlignedBars,ignoredRecordCount,duplicateCount};
+      requiredBars:STRATEGY_TOURNAMENT_POLICY.minimumAlignedBars,ignoredRecordCount,duplicateCount,
+      excludedIncompleteCandleCount,excludedIncompleteBySymbol,...exclusionDiagnostics};
   }
   const latestClosedAtMs=latest.at(-1)+INTERVAL_MS,latestAgeMs=nowMs-latestClosedAtMs;
   if(latestAgeMs<0||latestAgeMs>12*60*60*1000){
     return {available:false,reason:"tournament_latest_history_stale_or_future",selectedSymbols,
       alignedBars:common.length,latestContiguousBars:latest.length,
       latestClosedAt:new Date(latestClosedAtMs).toISOString(),latestAgeMs,
-      ignoredRecordCount,duplicateCount};
+      ignoredRecordCount,duplicateCount,excludedIncompleteCandleCount,excludedIncompleteBySymbol,
+      ...exclusionDiagnostics};
   }
   const candlesBySymbol={};
   for(const symbol of selectedSymbols){
@@ -173,6 +210,7 @@ export function normalizeStrategyTournamentHistory(rows,{nowMs=Date.now(),symbol
     alignedBars:common.length,latestContiguousBars:latest.length,
     latestClosedAt:new Date(latestClosedAtMs).toISOString(),latestAgeMs,
     ignoredRecordCount,duplicateCount,excludedIncompleteCandleCount,excludedIncompleteBySymbol,
+    ...exclusionDiagnostics,
     perSymbolBars:Object.fromEntries(selectedSymbols.map(symbol=>[symbol,bySymbol.get(symbol).size]))};
 }
 
