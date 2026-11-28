@@ -5,11 +5,19 @@ import {
   updateTabdealLocalPaperMarkouts, aggregateTabdealTradeCandles,
   buildTabdealRecentTradeCandles, TABDEAL_PAPER_WATCHLIST,
   pollTabdealSpotTrades, shouldRunTabdealDailyRetention,
-  isTabdealFiveMinuteEvaluationDue
+  shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
 const interval = 4 * 60 * 60 * 1000;
 const nowMs = Date.parse("2026-11-27T08:00:00.000Z");
+
+test("persistent Paper portfolio runs only on five-minute UTC boundaries", () => {
+  const boundary = Date.parse("2026-11-28T19:10:00.000Z");
+  assert.equal(shouldRunTabdealPaperBot({scheduledTime: boundary}), true);
+  assert.equal(shouldRunTabdealPaperBot({scheduledTime: boundary / 1000}), true);
+  assert.equal(shouldRunTabdealPaperBot({scheduledTime: boundary + 60_000}), false);
+  assert.equal(shouldRunTabdealPaperBot({}, boundary + 60_000), false);
+});
 
 function krakenCandles(count = 100, trend = "up") {
   const rows = [];

@@ -1,5 +1,7 @@
 # Forward-Paper portfolio bot — 2026-11-28
 
+- Quota guard: the Worker keeps its one-minute public-trade capture cadence, but the persistent portfolio evaluator is gated to five-minute UTC boundaries. This cuts its repeated D1 state/signal reads by approximately 80% without weakening the one-minute candle continuity collector. The quarter-hour shadow scan remains separately gated.
+
 - Added `src/tabdeal-paper-bot.js` as a persistent single-position, long-only virtual portfolio engine. It reuses the established risk calculator and paper order-book walker; it does not read account credentials or submit exchange orders.
 - The deployed `tabdeal-mvp-shadow` Worker now has a source change to run one serialized Paper portfolio tick after its per-symbol data/signal jobs. D1 persistence is defined in migration `0006_tabdeal_paper_bot.sql`; the status route is `GET /market-data/paper-bot`.
 - Registered virtual seed: 100 USDT; risk 0.25% per entry; max exposure 20%; daily-loss stop 2%; maximum drawdown stop 20%; fee assumption 40 bps per side; latency buffer 5 bps; max slippage 25 bps; max spread 30 bps; min two-sided depth 1,000 USDT within 0.25%; stop 2 ATR; target 3R.

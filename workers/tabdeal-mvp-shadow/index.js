@@ -894,6 +894,16 @@ export function shouldRunTabdealQuarterHourScan(event, nowMs = Date.now()) {
   return new Date(scheduledAtMs).getUTCMinutes() % 15 === 0;
 }
 
+// Keep one-minute trade capture intact, but evaluate the persistent portfolio
+// only every five minutes to avoid redundant D1 reads on unchanged signals.
+export function shouldRunTabdealPaperBot(event, nowMs = Date.now()) {
+  const rawScheduledTime = Number(event?.scheduledTime);
+  const scheduledAtMs = Number.isSafeInteger(rawScheduledTime) && rawScheduledTime > 0
+    ? (rawScheduledTime < 1_000_000_000_000 ? rawScheduledTime * 1000 : rawScheduledTime)
+    : nowMs;
+  return new Date(scheduledAtMs).getUTCMinutes() % 5 === 0;
+}
+
 
 const LOCAL_PAPER_MARKOUTS = Object.freeze([
   {minutes: 5, suffix: "5m"},
@@ -1593,11 +1603,13 @@ export default {
         console.error("tabdeal_paper_retention_failed", String(error?.message || error));
       }
     }
-    try {
-      const paperBot = await runTabdealPaperBot(env);
-      console.info("TABDEAL_FORWARD_PAPER_BOT " + JSON.stringify(paperBot));
-    } catch (error) {
-      console.error("tabdeal_forward_paper_bot_failed", String(error?.message || error));
+    if (shouldRunTabdealPaperBot(event)) {
+      try {
+        const paperBot = await runTabdealPaperBot(env);
+        console.info("TABDEAL_FORWARD_PAPER_BOT " + JSON.stringify(paperBot));
+      } catch (error) {
+        console.error("tabdeal_forward_paper_bot_failed", String(error?.message || error));
+      }
     }
     if (shouldRunTabdealQuarterHourScan(event)) {
       await runScan(env).catch(error => {
