@@ -35,7 +35,7 @@ function market(symbol,{ready=true}={}){
 function book(symbol,time,{spread=10,bidDepth=10_000,askDepth=10_000,status="ok"}={}){
   return {
     recordType:"tabdeal_book",symbol,quoteUnit:"USDT",status,capturedAtMs:time,
-    bestBid:100,bestAsk:100.1,spreadBps:spread,
+    bestBid:100,bestAsk:100*(1+spread/10_000),spreadBps:spread,
     bidDepthTop5Quote:bidDepth,askDepthTop5Quote:askDepth
   };
 }
