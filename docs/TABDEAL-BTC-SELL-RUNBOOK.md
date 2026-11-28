@@ -45,6 +45,6 @@ A successful workflow run does not necessarily mean the order is fully filled. R
 
 The workflow also accepts a short-lived, single-use authorization marker committed at `ops/tabdeal-btc-live-sell.authorize`. Its format is:
 
-`SELL_ALL_FREE_BTC|<numeric_execution_id>|<exact_confirmed_quantity>|<expiry_unix_seconds>`
+`SELL_ALL_FREE_BTC|<numeric_execution_id>|<expiry_unix_seconds>`
 
-The runner validates the expiry (maximum 15 minutes), consumes/deletes the marker using its scoped Actions token **before** calling the exchange executor, and uses the execution ID as the stable idempotency key. A duplicated/replayed event cannot submit a second SELL under that execution ID. This is only an execution hand-off mechanism; the exchange adapter still re-reads the live account/book and requires the exact quantity to match.
+The runner validates the expiry (maximum 15 minutes), consumes/deletes the marker using its scoped Actions token **before** calling the exchange executor, and uses the execution ID as the stable idempotency key. The marker contains no portfolio quantity. Instead, the live executor reads the current free BTC balance, rounds down to the exchange LOT_SIZE, and sells that newly calculated amount only if all current account, open-order, book, spread and filter gates pass. A duplicated/replayed event cannot submit a second SELL under that execution ID.
