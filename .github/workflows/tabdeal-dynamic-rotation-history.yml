@@ -55,7 +55,7 @@ jobs:
           name: tabdeal-dynamic-rotation-history-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/tabdeal-dynamic-rotation-history/latest.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
       - name: Commit append-only dynamic market history and universe index
         if: success()
         shell: bash

@@ -1,4 +1,5 @@
 # Forward-Paper portfolio bot — 2026-11-28
+- GitHub Actions quota guard: the strategy-family tournament is triggered by successful dynamic-history completion, so its separate four-hour cron was removed to prevent duplicate runs. Sanitized research artifacts now retain for 7 days; append-only signal-history remains the durable record.
 
 - Quota guard: the Worker keeps its one-minute public-trade capture cadence, but the persistent portfolio evaluator is gated to five-minute UTC boundaries. This cuts its repeated D1 state/signal reads by approximately 80% without weakening the one-minute candle continuity collector. The quarter-hour shadow scan remains separately gated.
 

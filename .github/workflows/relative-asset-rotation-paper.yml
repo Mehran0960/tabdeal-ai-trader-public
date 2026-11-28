@@ -57,7 +57,7 @@ jobs:
           name: relative-asset-rotation-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/relative-asset-rotation/latest.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
       - name: Persist Paper state and virtual trade ledger only
         if: success()
         shell: bash
