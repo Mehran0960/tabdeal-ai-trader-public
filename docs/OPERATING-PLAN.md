@@ -11,7 +11,7 @@
 
 ## Market-universe architecture correction — 2026-11-28
 
-- Tabdeal Spot metadata is the sole authority for the local USDT Spot observation universe. The collector no longer requires a Binance listing, Binance 24h turnover, or Binance trade count for a Tabdeal market to be included.
+- Tabdeal active Spot metadata is the sole authority for the local USDT Spot observation universe. Markets with incomplete order filters remain visible for observation but are flagged not order-ready. The collector no longer requires a Binance listing, Binance 24h turnover, or Binance trade count for a Tabdeal market to be included.
 - Binance is optional historical-candle enrichment only, capped separately at 400 symbols. If Binance is unavailable, the collector still records the Tabdeal market universe and local books; those symbols simply have no external 4h history and cannot enter history-dependent tournament tests.
 - The local observation cap is 1,200 markets and reports incomplete coverage if exceeded. Market ordering is deterministic by symbol, not by external exchange volume. Local book liquidity remains the only venue-specific liquidity evidence.
 - IRT and other non-USDT quote markets remain separate; IRT is observation-only until its denomination and settlement semantics are verified.
