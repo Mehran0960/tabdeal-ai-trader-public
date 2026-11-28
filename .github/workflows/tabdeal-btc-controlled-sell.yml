@@ -1,0 +1,66 @@
+name: Tabdeal controlled BTCUSDT Spot SELL
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_live_sell:
+        description: "Confirm one real BTCUSDT Spot SELL of the entire currently free BTC balance"
+        required: true
+        type: boolean
+        default: false
+      confirmed_quantity:
+        description: "Exact sellQuantity from a fresh read-only preflight (BTC). Leave blank for read-only preview."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tabdeal-controlled-btc-sell
+  cancel-in-progress: false
+
+jobs:
+  controlled-sell:
+    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify sell adapter and fail-closed execution tests
+        run: |
+          node --check src/tabdeal-sell-all.js
+          node --check scripts/tabdeal-sell-all-btc.mjs
+          node --test tests/tabdeal-sell-all.test.mjs
+
+      - name: Validate explicit owner confirmation
+        shell: bash
+        env:
+          CONFIRM_LIVE_SELL: ${{ inputs.confirm_live_sell }}
+          CONFIRMED_QUANTITY: ${{ inputs.confirmed_quantity }}
+        run: |
+          if [[ "$CONFIRM_LIVE_SELL" == "true" ]]; then
+            if [[ ! "$CONFIRMED_QUANTITY" =~ ^(0|[1-9][0-9]*)(\.[0-9]+)?$ ]]; then
+              echo "::error::Live SELL requires the exact BTC quantity from a fresh read-only preflight."
+              exit 1
+            fi
+            echo "::notice::Explicit live SELL confirmation received. The script will re-read the account and require an exact quantity match before its only order POST."
+          else
+            echo "Live SELL not confirmed. This run will perform read-only preflight only."
+          fi
+
+      - name: Run read-only preflight or explicitly confirmed full-balance SELL
+        env:
+          TABDEAL_API_KEY: ${{ secrets.TABDEAL_API_KEY }}
+          TABDEAL_API_SECRET: ${{ secrets.TABDEAL_API_SECRET }}
+          TABDEAL_SELL_MODE: ${{ inputs.confirm_live_sell && 'live_sell' || 'dry_run' }}
+          TABDEAL_SELL_ORDER_TYPE: LIMIT
+          TABDEAL_SELL_CONFIRM: ${{ inputs.confirm_live_sell && 'true' || 'false' }}
+          TABDEAL_SELL_CONFIRM_QUANTITY: ${{ inputs.confirmed_quantity }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/tabdeal-sell-all-btc.mjs
