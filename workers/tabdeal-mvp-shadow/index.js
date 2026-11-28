@@ -259,23 +259,40 @@ export function evaluateTabdealMvpShadow({
     required: false,
     role: "independent_trend_context_only"
   };
+  let market = null, book = null;
   try {
-    const market = normalizeTabdealMarket(tabdealExchangeInfo);
-    const book = normalizeTabdealBook(tabdealDepth, nowMs, bookRequestDurationMs);
+    market = normalizeTabdealMarket(tabdealExchangeInfo);
+    report.sourceHealth.tabdealMarketMetadata = {status: "usable", required: true};
+  } catch (error) {
+    report.sourceHealth.tabdealMarketMetadata = {
+      status: tabdealExchangeInfo === null ? "unavailable" : "invalid",
+      required: true,
+      errorCode: errorCode(error, "tabdeal_market_invalid")
+    };
+  }
+  try {
+    book = normalizeTabdealBook(tabdealDepth, nowMs, bookRequestDurationMs);
+    report.sourceHealth.tabdealOrderBook = {
+      status: book.spreadPass && book.depthPass ? "usable_snapshot" : "liquidity_gate_failed",
+      required: true
+    };
+  } catch (error) {
+    report.sourceHealth.tabdealOrderBook = {
+      status: tabdealDepth === null ? "unavailable" : "invalid",
+      required: true,
+      errorCode: errorCode(error, "tabdeal_book_invalid")
+    };
+  }
+  if (market && book) {
     report.localMarket = {
       status: book.spreadPass && book.depthPass ? "usable_snapshot" : "liquidity_gate_failed",
       ...book,
       rules: market.rules
     };
-    report.sourceHealth.tabdealMarketMetadata = {status: "usable", required: true};
-    report.sourceHealth.tabdealOrderBook = {status: report.localMarket.status, required: true};
-  } catch (error) {
-    report.localMarket = {status: "invalid_or_unavailable", errorCode: errorCode(error, "tabdeal_market_invalid")};
-    report.sourceHealth.tabdealMarketMetadata = {
-      status: tabdealExchangeInfo === null ? "unavailable" : "invalid", required: true
-    };
-    report.sourceHealth.tabdealOrderBook = {
-      status: tabdealDepth === null ? "unavailable" : "invalid", required: true
+  } else {
+    report.localMarket = {
+      status: "invalid_or_unavailable",
+      errorCode: !market ? report.sourceHealth.tabdealMarketMetadata.errorCode : report.sourceHealth.tabdealOrderBook.errorCode
     };
   }
   // Kraken is optional context; it cannot disable local Tabdeal monitoring.
