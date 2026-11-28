@@ -390,6 +390,7 @@ export function evaluateTabdealRelativeWatch({
   }
   const groupResults=[];
   const candidates=[];
+  const observationOnlyCandidates=[];
   const warmingGroups=[];
   for(const [quoteUnit,rows] of grouped){
     if(rows.length<5){
@@ -427,7 +428,10 @@ export function evaluateTabdealRelativeWatch({
       quoteUnit,availableAssets:rows.length,liquidAssets:liquidRows.length,
       crossSectionMedianReturnBps:crossMedian,
       strongestIllustrativeSource:strongest.asset,
-      status:target?"provisional_relative_value_watch_candidate":"no_provisional_relative_value_candidate",
+      status:target
+        ?(strongest.quoteUnitVerified&&target.quoteUnitVerified
+          ?"provisional_relative_value_watch_candidate":"observation_only_unverified_quote_unit")
+        :"no_provisional_relative_value_candidate",
       candidate:null
     };
     if(target){
@@ -437,6 +441,9 @@ export function evaluateTabdealRelativeWatch({
         sourceAsset:strongest.asset,sourceSymbol:strongest.symbol,
         targetAsset:target.asset,targetSymbol:target.symbol,
         quoteUnit,quoteUnitVerified:strongest.quoteUnitVerified&&target.quoteUnitVerified,
+        classification:strongest.quoteUnitVerified&&target.quoteUnitVerified
+          ?"verified_quote_watch_candidate":"observation_only_unverified_quote_unit",
+        tradeAuthorized:false,
         relativeUnderperformanceBps:target.relativeUnderperformanceBps,
         relativeZScore:target.relativeZScore,
         oneMinuteReturnBps:target.oneMinuteReturnBps,
@@ -454,7 +461,8 @@ export function evaluateTabdealRelativeWatch({
         }
       };
       groupSummary.candidate=candidate;
-      candidates.push(candidate);
+      if(candidate.quoteUnitVerified)candidates.push(candidate);
+      else observationOnlyCandidates.push(candidate);
     }
     groupResults.push(groupSummary);
   }
@@ -463,6 +471,7 @@ export function evaluateTabdealRelativeWatch({
   const anyWarm=groupResults.length>0;
   return {
     status:primary?"provisional_relative_value_watch_candidate":
+      observationOnlyCandidates.length?"observation_only_candidates":
       anyWarm?"no_provisional_relative_value_candidate":"warming_up",
     availableAssets:latestRows.length,
     requiredAssetsPerQuoteGroup:5,
@@ -470,6 +479,7 @@ export function evaluateTabdealRelativeWatch({
     strongestIllustrativeSource:primary?.sourceAsset??null,
     candidate:primary,
     candidates,
+    observationOnlyCandidates,
     quoteGroups:groupResults.concat(warmingGroups),
     assets:latestRows.sort((a,b)=>
       a.comparisonQuoteAsset.localeCompare(b.comparisonQuoteAsset)||
