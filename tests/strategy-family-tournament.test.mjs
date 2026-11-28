@@ -50,6 +50,18 @@ test("does not forward-fill a gap in the latest common contiguous segment",()=>{
   assert.equal(history.available,false);
   assert.equal(history.reason,"tournament_aligned_contiguous_history_below_minimum");
 });
+test("malformed history outside the selected tournament symbols cannot block their evaluation",()=>{
+  const rows=makeRows({count:900});
+  const excluded={...rows.find(row=>row.symbol==="DOGEUSDT"),open:-1,high:-2,low:-3,close:-4};
+  const selected=SYMBOLS.filter(symbol=>symbol!=="DOGEUSDT");
+  const history=normalizeStrategyTournamentHistory([...rows,excluded],{
+    nowMs:TEST_NOW,symbols:selected
+  });
+  assert.equal(history.available,true);
+  assert.deepEqual(history.symbols,selected);
+  assert.equal(history.ignoredRecordCount>0,true);
+});
+
 test("rejects conflicting duplicate candles",()=>{
   const rows=makeRows(),duplicate={...rows[0],close:rows[0].close*1.01,high:rows[0].high*1.02};
   assert.throws(()=>normalizeStrategyTournamentHistory([...rows,duplicate],{nowMs:TEST_NOW}),
