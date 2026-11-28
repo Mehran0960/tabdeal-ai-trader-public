@@ -59,7 +59,6 @@ jobs:
             [[ -z "${extra:-}" ]] || { echo "::error::Authorization marker format invalid."; exit 1; }
             [[ "$action" == "SELL_ALL_FREE_BTC" ]] || { echo "::error::Authorization action invalid."; exit 1; }
             [[ "$execution_id" =~ ^[0-9]{10,20}$ ]] || { echo "::error::Execution ID invalid."; exit 1; }
-            [[ "$quantity" =~ ^(0|[1-9][0-9]*)(\.[0-9]+)?$ ]] || { echo "::error::Confirmed BTC quantity invalid."; exit 1; }
             [[ "$expires" =~ ^[0-9]{10}$ ]] || { echo "::error::Authorization expiry invalid."; exit 1; }
             now="$(date -u +%s)"
             (( expires > now && expires <= now + 900 )) || { echo "::error::One-time sell authorization expired or expiry is too far ahead."; exit 1; }
