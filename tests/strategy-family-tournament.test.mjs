@@ -175,3 +175,29 @@ test("rejects candles whose close time extends beyond the expected interval",()=
   assert.throws(()=>normalizeStrategyTournamentHistory(rows,{nowMs:TEST_NOW}),
     /tournament_candle_invalid_/);
 });
+
+test("blocks Paper review when historical testing used a retrospective current-liquidity shortlist",()=>{
+  const report=runStrategyFamilyTournament({
+    rows:makeRows({count:900}),nowMs:TEST_NOW,
+    dynamicUniverse:{
+      source:"dynamic_tabdeal_binance_spot_usdt",
+      status:"complete",coverageComplete:true,
+      eligibleBeforeCap:235,selectedMarketCount:235,omittedBySafetyCap:0,
+      universeSelection:{
+        method:"tabdeal_recent_local_orderbook_liquidity",
+        tournamentReady:true,
+        retrospectiveSelectionBias:true,
+        paperReviewReady:false,
+        selectedSymbols:["BTCUSDT","ETHUSDT","SOLUSDT"]
+      }
+    }
+  });
+  assert.equal(report.available,true);
+  assert.equal(report.universeCoverage.coverageComplete,true);
+  assert.equal(report.universeCoverage.tournamentUniverseReady,true);
+  assert.equal(report.universeCoverage.retrospectiveSelectionBias,true);
+  assert.equal(report.paperReviewBlockReason,"retrospective_local_liquidity_selection_bias");
+  assert.deepEqual(report.prospectivePaperCandidates,[]);
+  assert.equal(report.paperTradingEnabled,false);
+  assert.equal(report.safety.exchangeOrdersPlaced,0);
+});
