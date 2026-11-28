@@ -73,7 +73,7 @@ jobs:
             echo "Paper state unchanged."
           else
             git commit -m "paper: update relative asset rotation ledger"
-                      for attempt in 1 2 3 4; do
+            for attempt in 1 2 3 4; do
               if git push origin signal-history; then
                 exit 0
               fi
