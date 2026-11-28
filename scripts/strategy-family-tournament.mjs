@@ -82,6 +82,10 @@ if(universeSelection){
     selectedCount:universeSelection.selectedCount,
     selectedSymbols:universeSelection.selectedSymbols,
     tournamentReady:universeSelection.tournamentReady,
+    localLiquiditySelectionReady:universeSelection.localLiquiditySelectionReady===true,
+    localLiquidityCandidateCount:Number(universeSelection.localLiquidityCandidateCount)||0,
+    fallbackUsed:universeSelection.fallbackUsed===true,
+    localBooksReady:universeSelection.localBooksReady===true,
     retrospectiveSelectionBias:universeSelection.retrospectiveSelectionBias
   };
   if(!universeSelection.tournamentReady){
@@ -106,9 +110,11 @@ const lines=[
   "- Synchronized 4h bars: "+(report.history?.latestContiguousBars??0),
   "- OOS bars: "+(report.history?.oosBars??0),
   "- Market manifest: "+(dynamicUniverse?"dynamic Tabdeal/Binance USDT Spot":"legacy history fallback"),
-  "- Tabdeal liquidity shortlist: "+(universeSelection?.status||"not applied"),
-  "- Selected local liquid markets: "+(universeSelection?.selectedSymbols||[]).join(", "),
-  "- Local-book samples required: "+(universeSelection?.policy?.minimumBookSnapshots??"n/a"),
+  "- Tournament universe mode: "+(universeSelection?.status||"not applied"),
+  "- Local liquidity ranking ready: "+(universeSelection?.localLiquiditySelectionReady??false),
+  "- History-only fallback used: "+(universeSelection?.fallbackUsed??false),
+  "- Selected research markets: "+(universeSelection?.selectedSymbols||[]).join(", "),
+  "- Local-book samples required for liquidity ranking: "+(universeSelection?.policy?.minimumBookSnapshots??"n/a"),
   "- Universe coverage complete: "+(report.universeCoverage?.coverageComplete??"not supplied"),
   "- Candidate markets in manifest: "+(report.universeCoverage?.selectedMarketCount??"n/a"),
   "- Paper review block: "+(report.paperReviewBlockReason||"none"),
