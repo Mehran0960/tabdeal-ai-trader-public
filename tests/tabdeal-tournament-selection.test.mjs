@@ -7,7 +7,7 @@ import {
 
 const INTERVAL=14_400_000;
 const NOW=Date.parse("2026-11-29T00:00:00.000Z");
-const START=Date.parse("2025-12-01T00:00:00.000Z");
+const START=Date.parse("2025-06-01T00:00:00.000Z");
 
 function candleRows(symbols,count=2_001){
   const rows=[];
