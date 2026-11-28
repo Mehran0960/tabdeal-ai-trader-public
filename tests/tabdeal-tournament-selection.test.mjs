@@ -131,8 +131,8 @@ test("requires minimum closed historical bars and refuses an insufficient univer
   assert.equal(result.method,"history_coverage_fallback_no_local_liquidity");
   assert.equal(result.tournamentReady,false);
   assert.equal(result.fallbackUsed,true);
-  assert.equal(result.selectedCount,2);
-  assert.deepEqual(result.selectedSymbols,["AAAUSDT","BBBUSDT"]);
+  assert.equal(result.selectedCount,0);
+  assert.deepEqual(result.selectedSymbols,[]);
   assert.equal(result.excluded.historyBelowMinimum,2);
 });
 
