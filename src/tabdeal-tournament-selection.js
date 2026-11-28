@@ -24,12 +24,15 @@ function normalizeBook(row,nowMs){
      String(row.quoteUnit||"").toUpperCase()!=="USDT"||row.status!=="ok")return null;
   const capturedAtMs=Number(row.capturedAtMs);
   const bestBid=Number(row.bestBid),bestAsk=Number(row.bestAsk);
-  const spreadBps=Number(row.spreadBps);
+  const reportedSpreadBps=Number(row.spreadBps);
+  const spreadBps=positive(bestBid)&&positive(bestAsk)&&bestAsk>bestBid
+    ?(bestAsk-bestBid)/((bestAsk+bestBid)/2)*10_000:null;
   const bidDepth=Number(row.bidDepthTop5Quote),askDepth=Number(row.askDepthTop5Quote);
   if(!Number.isSafeInteger(capturedAtMs)||capturedAtMs<=0||capturedAtMs>nowMs||
      nowMs-capturedAtMs>TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumBookAgeMs||
      !positive(bestBid)||!positive(bestAsk)||bestAsk<=bestBid||
-     !finite(spreadBps)||spreadBps<0||
+     !finite(reportedSpreadBps)||reportedSpreadBps<0||
+     !finite(spreadBps)||Math.abs(reportedSpreadBps-spreadBps)>Math.max(1,spreadBps*0.02)||
      !finite(bidDepth)||bidDepth<0||!finite(askDepth)||askDepth<0)return null;
   return {
     symbol:String(row.symbol||"").toUpperCase(),
