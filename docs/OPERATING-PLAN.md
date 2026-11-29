@@ -219,3 +219,11 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - Existing project risk defaults remain 0.25% planned loss per entry, 20% maximum gross exposure, 2% daily-loss stop and 20% portfolio drawdown stop.
 - Standing permission removes the per-order approval wait only after the autonomous engine is activated. It does not bypass strategy, data, execution, liquidity, balance, idempotency, reconciliation, kill-switch or loss-limit gates.
 - The latest 2026-11-29 five-family OOS screen had zero passing families and the forward-Paper ledger had no fills. Automatic live execution therefore remains disabled until the full activation checklist in the standing mandate passes.
+
+
+## Full-coverage opportunity radar — 2026-11-29
+
+- The full Spot watcher covers the current supported active-market universe and now preserves **all** fresh, market-rule-ready asset observations in its report rather than truncating the asset table to 20 rows.
+- Within each quote-unit group, it now emits every asset that passes the pre-registered provisional relative-value/reversal/liquidity criteria, not only the single most underperforming target. The legacy `candidate` property remains the highest-ranked candidate for backwards compatibility; `candidates` and each `quoteGroups[].candidates` carry the full qualifying set.
+- This is a market-discovery/observation improvement only. All candidates retain `tradeAuthorized:false`; the depth stream still lacks verified snapshot/delta sequence semantics, and the historical five-family tournament had no strategy passing all OOS/FDR/risk gates. It does not activate or authorize orders.
+- The new tests assert that multiple qualifying targets are retained and that valid assets beyond row 20 remain visible. The monitor continues to label recent relative-price gaps as historical observations, not forecasts of future profit.
