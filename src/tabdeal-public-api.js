@@ -1,3 +1,5 @@
+import {getTabdealQuoteUnit,getTabdealQuoteUnitFromSymbol} from "./tabdeal-quote-units.js";
+
 const DEFAULT_TABDEAL_API_BASE = "https://api1.tabdeal.org/r/api/v1";
 
 function isRecord(value) {
@@ -95,6 +97,7 @@ export function assessTabdealPublicMarkets(payload) {
       listed: true,
       baseAsset: market.baseAsset.toUpperCase(),
       quoteAsset: market.quoteAsset.toUpperCase(),
+      quoteUnit: getTabdealQuoteUnit(market.quoteAsset),
       isSpotTradingAllowed: market.isSpotTradingAllowed,
       isMarginTradingAllowed: market.isMarginTradingAllowed === true,
       baseAssetPrecision: market.baseAssetPrecision ?? null,
@@ -119,7 +122,7 @@ export function assessTabdealPublicMarkets(payload) {
     irt: summarize("IRT"),
     usdt: summarize("USDT"),
     sampleMarkets: samples,
-    irtUnit: "UNVERIFIED",
+    irtUnit: getTabdealQuoteUnit("IRT"),
     feeSchedule: "NOT_VERIFIED",
     accountKyc: "NOT_CHECKED",
     accountTradeEligibility: "NOT_CHECKED",
@@ -163,7 +166,7 @@ export function assessTabdealDepth(payload, symbol) {
     spreadBps,
     topFiveBidQuoteDepth: bidQuoteDepth,
     topFiveAskQuoteDepth: askQuoteDepth,
-    quoteUnit: "UNVERIFIED"
+    quoteUnit: getTabdealQuoteUnitFromSymbol(symbol)
   };
 }
 

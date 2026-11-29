@@ -57,8 +57,11 @@ test("collects public Tabdeal orderbook and recent-trade summaries without crede
   assert.equal(report.provider,"TABDEAL");
   assert.equal(report.snapshots.length,2);
   assert.deepEqual(report.snapshots.map(x=>x.symbol),["BTCIRT","BTCUSDT"]);
-  assert.equal(report.snapshots[0].quoteUnitCode,"IRT_UNVERIFIED");
+  assert.equal(report.snapshots[0].quoteUnitCode,"TOMAN");
+  assert.equal(report.snapshots[0].orderbook.quoteUnitCode,"TOMAN");
+  assert.equal(report.snapshots[0].trades.quoteVolumeUnit,"TOMAN");
   assert.equal(report.snapshots[1].quoteUnitCode,"USDT");
+  assert.equal(report.snapshots[1].trades.quoteVolumeUnit,"USDT");
   assert.equal(report.snapshots[0].orderbook.status,"ok");
   assert.equal(report.snapshots[0].orderbook.bestBid,"100");
   assert.equal(report.snapshots[0].orderbook.bestAsk,"101");
@@ -66,6 +69,7 @@ test("collects public Tabdeal orderbook and recent-trade summaries without crede
   assert.equal(report.snapshots[0].trades.tradeCount,2);
   // Deliberately mismatched quoteQty fixtures prove we derive quote notional from price × qty.
   assert.equal(report.snapshots[0].trades.quoteVolume,"30.2");
+  assert.equal(report.snapshots[0].trades.quoteVolumeUnit,"TOMAN");
   assert.equal(report.snapshots[0].trades.takerBuyQuoteVolume,"10");
   assert.equal(report.snapshots[0].trades.takerSellQuoteVolume,"20.2");
   assert.equal(report.snapshots[0].trades.netTakerBuyQuoteVolume,"-10.2");
