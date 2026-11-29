@@ -1,3 +1,5 @@
+import {getTabdealQuoteUnit} from "./tabdeal-quote-units.js";
+
 const DEFAULT_API_BASE = "https://api1.tabdeal.org/r/api/v1";
 
 export const TABDEAL_PUBLIC_RESEARCH_SYMBOLS = Object.freeze([
@@ -160,7 +162,7 @@ function summarizeOrderbook(payload) {
   };
 }
 
-function summarizeTrades(rows, capturedAtMs, requestedTradeLimit = TABDEAL_PUBLIC_TRADE_LIMIT) {
+function summarizeTrades(rows, capturedAtMs, requestedTradeLimit = TABDEAL_PUBLIC_TRADE_LIMIT, quoteUnitCode = "UNVERIFIED") {
   if (!Array.isArray(rows)) return {status: "invalid_payload"};
   if (rows.length > requestedTradeLimit) return {status: "response_exceeded_documented_limit"};
 
@@ -187,7 +189,8 @@ function summarizeTrades(rows, capturedAtMs, requestedTradeLimit = TABDEAL_PUBLI
       tradeCount: 0,
       requestedTradeLimit,
       pageCapped: false,
-      coverageStatus: "no_trades_in_returned_window"
+      coverageStatus: "no_trades_in_returned_window",
+      quoteVolumeUnit: quoteUnitCode
     };
   }
 
@@ -228,6 +231,7 @@ function summarizeTrades(rows, capturedAtMs, requestedTradeLimit = TABDEAL_PUBLI
     takerSellQuoteVolume,
     netTakerBuyQuoteVolume: subtractDecimals(takerBuyQuoteVolume, takerSellQuoteVolume),
     pageCapped,
+    quoteVolumeUnit: quoteUnitCode,
     coverageStatus: pageCapped
       ? "possible_truncation_at_" + requestedTradeLimit + "_limit"
       : "recent_unpaginated_snapshot_not_proven_complete"
@@ -311,7 +315,10 @@ export async function runTabdealPublicMarketScout({
     depthUrl.searchParams.set("symbol", symbol);
     depthUrl.searchParams.set("limit", "20");
     try {
-      orderbook = summarizeOrderbook(await getJson(depthUrl, fetchImpl, timeoutMs));
+      orderbook = {
+        ...summarizeOrderbook(await getJson(depthUrl, fetchImpl, timeoutMs)),
+        quoteUnitCode: getTabdealQuoteUnit(quoteAsset)
+      };
     } catch (error) {
       orderbook = {status: "fetch_error", errorCode: String(error?.message || error).slice(0, 80)};
     }
@@ -322,7 +329,7 @@ export async function runTabdealPublicMarketScout({
     tradesUrl.searchParams.set("limit", String(tradeLimit));
     try {
       const tradePayload = await getJson(tradesUrl, fetchImpl, timeoutMs);
-      trades = summarizeTrades(tradePayload, clock(), tradeLimit);
+      trades = summarizeTrades(tradePayload, clock(), tradeLimit, getTabdealQuoteUnit(quoteAsset));
     } catch (error) {
       trades = {status: "fetch_error", errorCode: String(error?.message || error).slice(0, 80)};
     }
@@ -335,7 +342,7 @@ export async function runTabdealPublicMarketScout({
       symbol,
       baseAsset: expectedBase,
       quoteAsset,
-      quoteUnitCode: quoteAsset === "IRT" ? "IRT_UNVERIFIED" : quoteAsset,
+      quoteUnitCode: getTabdealQuoteUnit(quoteAsset),
       marketStatus: market.status,
       isSpotTradingAllowed: market.isSpotTradingAllowed === true,
       permissions: market.permissions.filter(value => typeof value === "string").slice(0, 10),
@@ -396,7 +403,7 @@ export async function runTabdealPublicMarketScout({
       quoteVolume: "derived from exact execution price × base quantity; raw quoteQty is ignored because sampled values were inconsistent",
       cappedTrades: "a 1000-record response is marked as possible truncation and is not complete trade history",
       uncappedTrades: "an uncapped recent response is a snapshot only; pagination completeness is not assumed",
-      priceUnits: "IRT remains IRT_UNVERIFIED; USDT remains USDT; no conversion or cross-quote joins",
+      priceUnits: "Tabdeal IRT is TOMAN; USDT and BTC retain their own quote units; no x10 conversion or cross-quote joins are performed",
       candleGeneration: "disabled; no OHLC candles are fabricated from a recent-trades page",
       freshness: "newest trade age is measured against the client-side capture time; <=60s is only a monitoring diagnostic, not a trading-signal or execution-eligibility rule; depth update ID is not an exchange timestamp"
     },
