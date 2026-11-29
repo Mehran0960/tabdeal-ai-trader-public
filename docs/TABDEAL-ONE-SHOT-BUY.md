@@ -6,11 +6,11 @@ This is a legacy, single-order BTCUSDT Spot BUY utility. It is not the autonomou
 
 - Venue/account: Tabdeal Spot only.
 - Pair/side: `BTCUSDT` BUY only.
-- The current implementation has a hard-coded **1.50000000 USDT quote-notional ceiling** and a separate commission reserve. This is a legacy technical restriction, not the project-wide trading mandate or the intended sizing policy for the future portfolio engine.
-- The user has clarified that 1.50 USDT is only an approximate reference and must not constrain future orders. The autonomous engine must derive each requested amount dynamically from current free balances, holdings, open orders, stop distance, exposure and loss budgets, fees, spread, depth, slippage and exchange filters.
-- Until this legacy adapter is refactored and re-tested, do not claim that it can submit orders above 1.50 USDT. The amount cap remains a known implementation gap.
+- The script accepts an optional `TABDEAL_ONE_SHOT_QUOTE_AMOUNT` environment variable. If it is not supplied, the default is `1.50000000 USDT`.
+- **The current GitHub Actions workflow does not expose a quote-budget input**, so its normal workflow-dispatch path still uses the 1.50 USDT default. The script's environment override is not yet wired to a workflow input.
+- 1.50 USDT is not the project-wide sizing policy or a target to spend on every signal. The future portfolio engine must derive each order dynamically from free balances, holdings, open orders, stop distance, exposure and loss budgets, fees, spread, depth, slippage and exchange filters.
 - The current runner checks free USDT, account Maker/Taker commissions, order-book depth/spread, exchange minimum notional, LOT_SIZE, PRICE_FILTER and all-in debit. LIMIT quantity is rounded down; it is never rounded up to force an order through.
-- Any real exchange restriction, insufficient free balance/fee reserve, minimum notional, lot/tick constraint, stale/illiquid/crossed book or conflicting open order may block an order.
+- Any real exchange restriction, insufficient free balance/fee reserve, minimum notional, lot/tick constraint, invalid quote budget, stale/illiquid/crossed book or conflicting open order may block an order.
 
 ## Safety and recovery
 
