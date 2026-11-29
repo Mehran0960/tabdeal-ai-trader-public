@@ -4,6 +4,8 @@
 
 This is a manually initiated, one-order liquidation path for BTC already available in the Tabdeal Spot account. It is separate from strategy automation and does not enable automatic trading.
 
+The project-wide standing authorization for autonomous BUY and SELL decisions is recorded in [STANDING-LIVE-TRADING-MANDATE.md](STANDING-LIVE-TRADING-MANDATE.md). The manual confirmation steps below are retained only because this is a legacy one-shot full-balance liquidation utility; they are not a requirement for each order placed by the future autonomous engine. The standing mandate does not activate that engine while strategy and execution gates remain unmet.
+
 ## Preview first — no order is submitted
 
 1. Open the repository's **Actions** tab.
