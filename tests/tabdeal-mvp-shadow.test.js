@@ -484,7 +484,8 @@ test("stale latest-trade polls still fill bounded quiet minutes after a successf
       let params=[];
       const q={
         sql,
-        bind(...values){params=values;return q;},
+        params,
+        bind(...values){params=values;q.params=values;return q;},
         async first(){
           if(sql.includes("SELECT * FROM tabdeal_spot_trade_state")) return state;
           if(sql.includes("SELECT minute_open_ms,close_price,continuity_epoch,coverage_status,is_closed") &&
