@@ -5,7 +5,8 @@ import {
   updateTabdealLocalPaperMarkouts, aggregateTabdealTradeCandles,
   buildTabdealRecentTradeCandles, TABDEAL_PAPER_WATCHLIST,
   pollTabdealSpotTrades, shouldRunTabdealDailyRetention,
-  shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue
+  shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue,
+  TABDEAL_TRADE_STREAM_RETENTION_DAYS
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
 const interval = 4 * 60 * 60 * 1000;
@@ -529,6 +530,10 @@ test("local Paper capture skips non-five-minute closes before loading 240 candle
   assert.equal(result.reason, "awaiting_five_minute_close");
   assert.equal(result.exchangeOrdersCreated, 0);
   assert.equal(queries.some(sql => sql.includes("ORDER BY minute_open_ms DESC LIMIT 240")), false);
+});
+
+test("minute-candle retention is capped at 30 days for the D1 free storage budget", () => {
+  assert.equal(TABDEAL_TRADE_STREAM_RETENTION_DAYS, 30);
 });
 
 test("daily paper retention runs once at 00:00 UTC and not on ordinary minute ticks",()=>{

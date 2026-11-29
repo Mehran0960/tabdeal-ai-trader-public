@@ -540,7 +540,7 @@ export async function readTabdealOperationalWatchlist(env, options = {}) {
 const TRADE_STREAM_LIMIT = 1000;
 const TRADE_STREAM_MAX_AGE_MS = 180_000;
 const TRADE_STREAM_LEASE_MS = 45_000;
-const TRADE_STREAM_RETENTION_DAYS = 90;
+export const TABDEAL_TABDEAL_TRADE_STREAM_RETENTION_DAYS = 30;
 const TRADE_CANDLE_MS = 60_000;
 
 function tradeId(value) {
@@ -1055,7 +1055,7 @@ export async function pollTabdealSpotTrades(env, {
     if (new Date(capturedAtMs).getUTCHours() === 3 && new Date(capturedAtMs).getUTCMinutes() === 0) {
       await env.DB.prepare(
         "DELETE FROM tabdeal_spot_candles_1m WHERE symbol=? AND minute_open_ms < ?"
-      ).bind(symbol, capturedAtMs - TRADE_STREAM_RETENTION_DAYS * 86_400_000).run();
+      ).bind(symbol, capturedAtMs - TABDEAL_TRADE_STREAM_RETENTION_DAYS * 86_400_000).run();
     }
     return {
       status: values.last_poll_status, newTradeCount: newTrades.length,
