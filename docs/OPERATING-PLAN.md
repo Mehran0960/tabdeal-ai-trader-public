@@ -267,3 +267,13 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - The Worker integration is implemented on branch `codex/dynamic-watchlist-worker-integration-2026-11-29`, pending CI review, D1 migration `0008_tabdeal_dynamic_watchlist_state.sql` and deployment. The Worker validates the schema, expiry, local market/book/activity thresholds and explicit no-trade-authority flags before caching the public shortlist in D1; it refreshes at most once per 15 minutes, selects at most two additional Canary symbols, prioritizes any open Paper position, and falls back to the six core symbols on invalid, expired or unavailable data.
 - After deployment, the scheduled capture combines the six core symbols with up to two additional Canary symbols, evaluates forward Paper signals and keeps an open Paper position in the polling set even if a later shortlist removes it. This implementation expands only local data capture and Paper; it does not add an order-submission route or change the live-trading activation flag. Worker CPU/subrequest and D1 usage must still be measured against the actual Cloudflare plan before production rollout.
 - This is market coverage improvement, not a strategy signal or proof of profitability. No live orders, private account reads or fund movements are added.
+
+
+## Production dynamic-watchlist canary deployed — 2026-11-29
+
+- PR [#137](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/137) merged after successful CI. D1 migration 0008 is applied and verified.
+- Cloudflare Worker `tabdeal-mvp-shadow` deployed version `42fe7824-982a-4054-8468-770bda49b4b4` at 100%; existing one-minute Cron, D1 DB binding and three Secret bindings were preserved.
+- Runtime canary is capped at six core + at most two dynamic symbols; the validated snapshot currently adds only SUIUSDT. Initial SUI poll: `baseline_started`; no signal, Paper fill, live order or funds movement.
+- Reduced D1 row reads by making 240-minute backfill recovery-only (new continuity epoch or poll gap >90s) and evaluating Paper only every five-minute boundary with duplicate-candle suppression.
+- D1 Free daily row-read exhaustion was observed in production on 2026-11-28. New code directly addresses redundant reads, but full-day consumption must be measured after rollout before declaring the resource issue resolved.
+- Live execution remains disabled because no strategy has passed historical/out-of-sample and prospective Paper promotion gates. Standing BUY/SELL mandate does not override those gates.
