@@ -152,6 +152,34 @@ test("does not claim IRT settlement if the account balance array is absent",asyn
   assert.equal(report.accountRead.irtLockedPositive,null);
 });
 
+test("treats zero IRT, USDT and BTC amounts as non-fundable",async()=>{
+  let calls=0;
+  const report=await runTabdealTradeReadAudit({
+    apiKey:"key",apiSecret:"secret",
+    fetchImpl:async()=>{
+      calls++;
+      if(calls===1)return {
+        ok:true,status:200,
+        text:async()=>JSON.stringify({
+          accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40,
+          balances:[
+            {asset:"IRT",free:"0.000",locked:"0"},
+            {asset:"USDT",free:"0.0",locked:"0"},
+            {asset:"BTC",free:"0",locked:"0"}
+          ]
+        })
+      };
+      if(calls===2)return {ok:true,status:200,text:async()=>JSON.stringify([])};
+      return {ok:false,status:404,text:async()=>JSON.stringify({code:1204,msg:"Order not found"})};
+    }
+  });
+  assert.equal(report.accountRead.balancesSchemaValid,true);
+  assert.equal(report.accountRead.irtAssetListed,true);
+  assert.equal(report.accountRead.irtFreePositive,false);
+  assert.equal(report.accountRead.usdtFreePositive,false);
+  assert.equal(report.accountRead.btcFreePositive,false);
+});
+
 test("only classifies the documented Tabdeal code 1204 as order-not-found",async()=>{
   let calls=0;
   const report=await runTabdealTradeReadAudit({
