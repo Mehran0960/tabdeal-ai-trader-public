@@ -491,6 +491,8 @@ test("no-new-trades polling updates only the selected symbol state",async()=>{
   const stateWrite=writes.find(row=>row.sql.includes("SET last_successful_poll_at_ms"));
   assert.ok(stateWrite);
   assert.equal(stateWrite.params.at(-2),"ETHUSDT");
+  assert.equal(writes.some(row=>row.sql.includes("lease_token=NULL")),false,
+    "the lease is allowed to expire naturally before the next one-minute poll");
 });
 
 
