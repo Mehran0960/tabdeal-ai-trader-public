@@ -14,6 +14,8 @@ This is a discovery feed that bridges the full Tabdeal USDT Spot market universe
 
 ## Runtime boundary
 
-The list is for selecting additional markets to observe and evaluate in forward Paper. It is not a trade signal, does not establish a profitable strategy, and cannot authorize an order. The deployed Worker still uses the six-symbol static candle/Paper allowlist; consuming this list will require a separately tested and deployed dynamic-capture integration.
+The list is for selecting additional markets to observe and evaluate in forward Paper. It is not a trade signal, does not establish a profitable strategy, and cannot authorize an order. The Worker source has a Paper-only canary consumer that accepts at most two additional symbols, enforces the feed expiry and per-symbol filters, caches the feed for five minutes, and falls back to the six core symbols when the source fails or is stale for more than 15 minutes. Symbol capture is processed in batches of no more than six to respect connection/subrequest limits.
+
+**The canary has not yet been deployed to Cloudflare.** Production continues to use the six-symbol static list until a deployment preserves existing D1/secrets bindings and the live Worker is verified against the Free-plan CPU/request budgets.
 
 Current Tabdeal order-book sequence semantics are not verified; book snapshots are market-selection evidence, not execution-grade order-book state. A worker must still re-fetch fresh local book data at entry/exit. Live execution remains disabled until its strategy, data, risk and operational gates pass.
