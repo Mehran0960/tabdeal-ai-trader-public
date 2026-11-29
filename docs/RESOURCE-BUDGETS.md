@@ -144,3 +144,11 @@ At 2026-11-29 10:28 UTC:
 - Targeted recent-trade reconstruction for BTCUSDT and ETHUSDT completed through the normal Worker recovery path: both `recent_backfill_epoch` markers returned to epoch 0 and each has 240/240 closed one-minute bars with no epoch mismatch. No guessed trade bars were inserted.
 - Official D1 insights at 11:02 UTC: Tabdeal 2,302,742 rows read / 5M (46.1%) and 39,918 written / 100k (39.9%); Goushibaaz D1 262 read / 834 written. Observability 4,414 / 200k (2.2%). D1 file size 9,547,776 bytes.
 - No resource reduction or schedule change was required for Goushibaaz or OfferChin.
+
+
+## Worker v29 — D1 recovery read reduction — 2026-11-29 11:10 UTC
+
+- Worker v29 (`c72d219b-4000-4b74-af35-2ee9b1314ddd`) is active at 100% traffic, deployment `c0bbbaa4-f560-4760-8654-2c2094d90d79`; CI run `46255767398` passed.
+- Routine recovery after a poll gap up to 60 minutes now tries a 60-minute recent-trade reconstruction first; if that window is incomplete it automatically falls back to 240 minutes. New continuity epochs, invalid/negative clock gaps, and gaps over one hour remain 240-minute-first. This targets the former 240-row existing-candle scan repeated for short recoveries.
+- D1 binding, three secret bindings, 100% log sampling, invocation logs, disabled traces, and the per-minute Cron were rechecked after deployment. No lower-priority project schedule or resource was changed.
+- Latest recorded D1 budget snapshot (11:06 UTC): Tabdeal approximately 46.2% rows-read and 41.0% rows-written; Observability 2.2%. Goushibaaz D1 remained negligible.
