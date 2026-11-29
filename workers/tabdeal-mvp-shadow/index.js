@@ -1219,9 +1219,10 @@ export async function pollTabdealSpotTrades(env, {
     ).bind(now(), code, now(), symbol, lockToken).run();
     return {status: "fetch_error", errorCode: code, ordersPlaced: 0};
   } finally {
-    await env.DB.prepare(
-      "UPDATE tabdeal_spot_trade_state SET lease_token=NULL, lease_until_ms=0 WHERE symbol=? AND lease_token=?"
-    ).bind(symbol, lockToken).run();
+    // Do not write a second D1 row update just to clear the lease. The 45s
+    // lease expires before the next one-minute Cron tick; the next poll safely
+    // replaces the token only after expiry. This also keeps failed polls locked
+    // against duplicate delivery until the same bounded expiry.
   }
 }
 
