@@ -229,6 +229,54 @@ test("watch candidate compares live USDT-equivalent prices, applies reversal and
   assert.ok(result.statusLimitations.length>=3);
 });
 
+test("retains two hours of full-market bars and discovers independent momentum, trend, breakout and volatility families",()=>{
+  const symbols=[
+    ["BTCUSDT","BTC",50_000],["ETHUSDT","ETH",2_500],["SOLUSDT","SOL",100],
+    ["XRPUSDT","XRP",0.5],["DOGEUSDT","DOGE",0.1],["LTCUSDT","LTC",80]
+  ];
+  const markets=symbols.map(([symbol,base])=>market(symbol,base));
+  const state=createTabdealLiveWatchState(null,{nowMs:NOW});
+  for(const [symbol,base,start] of symbols){
+    for(let i=0;i<120;i++){
+      const oscillation=1+Math.sin(i*0.37)*0.0001;
+      let close=start*oscillation*(1+i*0.000002);
+      if(base==="ETH"&&i>59)close*=1+0.002*(i-59);
+      if(base==="SOL"&&i>114)close*=1+0.01*(i-114);
+      const eventTimeMs=NOW-120*INTERVAL+i*INTERVAL+30_000;
+      updateTabdealLiveMinuteBar(state,{
+        symbol,eventTimeMs,receivedAtMs:eventTimeMs+100,
+        midPrice:close,bestBid:close*0.9995,bestAsk:close*1.0005,
+        spreadBps:10,bidDepthTop5Quote:50_000,askDepthTop5Quote:50_000,
+        imbalance:0,bidLevelCount:5,askLevelCount:5,eventLagMs:100,
+        bookSemantics:"snapshot_vs_delta_not_confirmed_by_exchange"
+      });
+    }
+    const last=state.barsBySymbol[symbol].at(-1);
+    state.latestBooks[symbol]={
+      receivedAtMs:NOW-500,eventTimeMs:NOW-1000,
+      bestBid:last.close*0.9995,bestAsk:last.close*1.0005,
+      midPrice:last.close,spreadBps:10,
+      bidDepthTop5Quote:50_000,askDepthTop5Quote:50_000,
+      imbalance:0,bidLevelCount:5,askLevelCount:5,eventLagMs:500,
+      bookSemantics:"snapshot_vs_delta_not_confirmed_by_exchange"
+    };
+  }
+  assert.equal(state.barsBySymbol.ETHUSDT.length,120);
+  const result=evaluateTabdealRelativeWatch({state,markets,nowMs:NOW});
+  assert.ok(result.discoveryCandidates.length>0);
+  assert.ok(result.discoveryCandidates.some(row=>
+    row.family==="cross_sectional_momentum"&&row.symbol==="ETHUSDT"));
+  assert.ok(result.discoveryCandidates.some(row=>
+    row.family==="multi_horizon_trend_continuation"&&row.symbol==="ETHUSDT"));
+  assert.ok(result.discoveryCandidates.some(row=>
+    row.family==="15m_midprice_breakout"&&row.symbol==="ETHUSDT"));
+  assert.ok(result.discoveryCandidates.some(row=>
+    row.family==="volatility_expansion_momentum"&&row.symbol==="SOLUSDT"));
+  assert.ok(result.discoveryCandidates.every(row=>
+    row.tradeAuthorized===false&&row.requiresActualTradeTapeConfirmation===true));
+  assert.equal(result.tradeAuthorized,false);
+});
+
 test("does not produce watch candidates while data is warming up or books are stale",()=>{
   const markets=[market("BTCUSDT","BTC"),market("ETHUSDT","ETH"),market("SOLUSDT","SOL"),
     market("XRPUSDT","XRP"),market("DOGEUSDT","DOGE")];
