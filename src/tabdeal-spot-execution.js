@@ -23,6 +23,16 @@ function safeSymbol(value, allowedSymbols) {
   }
   return symbol;
 }
+
+// Tabdeal market-data/exchangeInfo uses compact symbols (e.g. BTCIRT), while
+// its documented private order endpoints use tabdealSymbol with an underscore
+// for IRT pairs (e.g. BTC_IRT). Keep internal symbols canonical and translate
+// only at the API boundary.
+function venueSymbolParams(symbol) {
+  return symbol.endsWith("IRT")
+    ? {tabdealSymbol: symbol.slice(0, -3) + "_IRT"}
+    : {symbol};
+}
 function toQuery(params) {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -93,7 +103,7 @@ export async function buildTabdealLimitOrderRequest({
     method: "POST",
     path: "/order",
     params: {
-      symbol: pair,
+      ...venueSymbolParams(pair),
       side: direction,
       type: "LIMIT",
       quantity: qty,
@@ -121,7 +131,7 @@ export async function buildTabdealGetOrderRequest({
     method: "GET",
     path: "/order",
     params: {
-      symbol: pair,
+      ...venueSymbolParams(pair),
       ...(orderId !== undefined && orderId !== null && orderId !== "" ? {orderId: String(orderId)} : {}),
       ...(clientOrderId ? {origClientOrderId: String(clientOrderId)} : {})
     },
@@ -145,7 +155,7 @@ export async function buildTabdealCancelOrderRequest({
     method: "DELETE",
     path: "/order",
     params: {
-      symbol: pair,
+      ...venueSymbolParams(pair),
       ...(orderId !== undefined && orderId !== null && orderId !== "" ? {orderId: String(orderId)} : {}),
       ...(clientOrderId ? {origClientOrderId: String(clientOrderId)} : {})
     },
@@ -181,7 +191,7 @@ export async function buildTabdealOcoSellOrderRequest({
     method: "POST",
     path: "/order/oco",
     params: {
-      symbol: pair,
+      ...venueSymbolParams(pair),
       side: "SELL",
       quantity: qty,
       price: limitPrice,
@@ -231,7 +241,7 @@ export async function buildTabdealCancelOcoOrderRequest({
     method: "DELETE",
     path: "/orderList",
     params: {
-      symbol: pair,
+      ...venueSymbolParams(pair),
       ...(hasId ? {orderListId: String(orderListId)} : {listClientOrderId: String(listClientOrderId)})
     },
     apiKey, apiSecret, timestamp, receiveWindowMs
