@@ -3,138 +3,111 @@
 Assessment date: 2026-11-29  
 Repository: `Mehran0960/tabdeal-ai-trader-public`
 
-## Verified with the configured API key
+## Owner mandate and current operating decision
 
-Read-only checks were run on the public repository. The account, open-order, and synthetic order-lookup endpoints were confirmed:
+The account owner has granted a standing mandate for autonomous **BUY and SELL** execution on Tabdeal Spot in both USDT-quoted and IRT-quoted pairs. The mandate is recorded in `config/live-trading-mandate.json` and `docs/STANDING-LIVE-TRADING-MANDATE.md`.
 
-- Signed `GET /account`: HTTP 200; account type `SPOT`; `canTrade=true`. The response can contain balance fields; the audit extracts only `accountType` and `canTrade`. Balance values were not extracted into the report, persisted, or logged.
-- Signed `GET /openOrders?symbol=PAXGUSDT`: HTTP 200; zero open orders at the time of the check. The audit records only the count; no order details are retained or logged.
-- Signed `GET /order` using the synthetic `origClientOrderId` `audit-probe-no-order-20261127`: HTTP 404 with API error code `1204`. Tabdeal's official API error catalog defines 1204 as **order not found**, so this is the expected response for the synthetic ID and confirms that the authenticated order-read endpoint is functioning.
-- All three calls use the `TRADE` authentication class and HMAC-SHA256 signing. The executor now treats a regular-order lookup as empty only for HTTP 404 plus code 1204; OCO lookup requires code 1205. Any other 404 halts before a new POST.
-- No `POST`, `DELETE`, cancellation, withdrawal, transfer, or order creation was performed. Balance values and order details were not extracted into the report, stored, or logged.
+- No separate owner confirmation is required for each order after the automated live engine is activated.
+- The mandate covers existing free Spot balances only and dynamic risk-based sizing. The historical 1.50 USDT reference is not a project-wide order cap.
+- Margin, futures, perpetuals, leverage, short-selling, borrowing, loans, deposits, withdrawals, transfers and external-venue execution remain excluded.
+- Current mandate limits: maximum planned loss per entry 0.25% of equity, maximum gross exposure 20% of equity, daily-loss stop 2%, and portfolio drawdown stop 20%.
+- This standing permission does **not** activate live trading or waive any strategy, account, market-quality, sizing, reconciliation or kill-switch gate.
 
-The official Tabdeal Python SDK marks `account()`, `get_open_orders()`, and `get_order()` as `SecurityTypes.TRADE`. It also marks `new_order()` as `SecurityTypes.TRADE`; the Spot SDK submits `POST /order`. This confirms the documented request class, not that this specific key's POST permission has been accepted.
+**Current decision: Paper/Shadow only.** The configuration intentionally retains `automaticLiveTradingEnabled=false`; the execution client defaults to `liveTradingEnabled=false` and `killSwitch=true`. No valid live Spot order has been submitted. No real funds have been moved. The current strategy and IRT execution qualification gates are not complete, so forcing a trade would be unjustified.
 
-## IRT order-symbol normalization
+## Verified account and API facts
 
-- Public market data and `exchangeInfo` use compact IRT symbols such as `BTCIRT`.
-- Tabdeal's official Python SDK examples represent the IRT Spot order pair as `BTC_IRT`; the official Postman collection's create, lookup and cancel examples pass it in the `tabdealSymbol` field rather than the compact `symbol` field.
-- The execution adapter now keeps compact internal symbols for allowlisting and risk accounting, and translates IRT pairs at the signed API boundary for create, lookup, cancel and OCO create/cancel requests. USDT symbols retain the existing `symbol` field.
-- This is a request-format implementation covered by deterministic signature and parameter tests; it is not evidence that the owner's key can submit a valid live order. The default live allowlist, closed live flag and kill switch remain unchanged.
+The most recent documented signed read-only account audit confirmed:
 
-## Existing execution controls
+- `GET /account`: HTTP 200; account type `SPOT`; `canTrade=true`.
+- Account Maker and Taker commissions: 40 bps per side (0.40% each).
+- `GET /openOrders?symbol=PAXGUSDT`: HTTP 200; zero open orders at the time of that audit.
+- `GET /order` with a synthetic client order ID: HTTP 404 with documented Tabdeal error code `1204` (order not found), confirming the authenticated order-lookup route.
+- No order creation, cancellation, withdrawal or transfer was performed by those checks. Balance amounts were not extracted into public reports, persisted or logged.
 
-The current execution client is deliberately fail-closed by default:
+The new daily read-only audit checks whether the exact `IRT` asset code is present in the account's `balances[]` and whether its free amount is positive or zero. It reports status only, never the numerical balance. The current operational snapshot does not contain a verified positive-free-IRT result; therefore IRT funding must be treated as **unverified** until the audit result explicitly confirms it.
+
+The official SDK documents `new_order()` as a `TRADE`-authenticated operation, but successful signed GET requests and `canTrade=true` do not prove that this specific API key can submit a valid `POST /order`. The isolated negative-payload POST probe is diagnostic only; a validation error is not proof that a valid order would be accepted. No valid order test has been performed.
+
+## IRT denomination and order-symbol boundary
+
+- Tabdeal Spot `exchangeInfo` identifies IRT-quoted markets with `quoteAsset=IRT`. The project's verified native denomination is **Iranian Toman**.
+- Do not apply a Rial ×10 conversion to Tabdeal IRT prices, quantities, quote notionals, order-book depth, balances or PnL. The ×10 conversion in `src/price-units.js` is for external Toman-denominated UDF candle sources normalized into canonical Rials; it must not be used on native Tabdeal IRT data.
+- Public market-data symbols use compact names such as `BTCIRT`. The documented private Spot order interface uses `tabdealSymbol=BTC_IRT`; the signed adapter translates at the API boundary.
+- Tested IRT market metadata reports `quoteOrderQtyMarketAllowed=false`. A supported IRT MARKET request must use a correctly rounded **base-asset quantity**, not a quote-order-quantity amount.
+- The `USDTIRT` book is only a fresh conversion bridge for translating a USDT-equivalent liquidity threshold into native IRT depth. It does not convert an IRT trade, balance or PnL into USDT.
+- IRT signal and Paper observations remain in the separate `tabdeal_irt_local_paper_signals` table and must never be written into a USDT-labelled cash or PnL ledger.
+
+The IRT unit and pair-format ambiguity is resolved for market data and documented request construction. It does not prove that the private account has free IRT or that this API key can submit a valid IRT order.
+
+## Execution adapter defaults and controls
+
+The execution adapter remains fail-closed by default:
 
 - `liveTradingEnabled=false`
 - `killSwitch=true`
-- `explicitOwnerApproval=false`
+- `ownerAuthorization=null` unless the standing mandate is explicitly supplied by the trusted caller
 - `automaticPostRetry=false`
-- Default live symbol allowlist: `BTCUSDT` only
-- New orders require an explicit risk plan, positive notional cap, portfolio-risk flag, and the live/approval gates.
-- Before submission, the client looks up the exact client order ID to prevent duplicates.
-- On an ambiguous POST result, it reconciles by client order ID and never repeats the POST automatically.
-- The risk planner rejects missing fee/slippage assumptions, invalid stop placement, daily-loss breaches, and drawdown breaches. It defaults to 0.25% risk per trade and a 10% drawdown stop; configured maxima are 1% risk per trade and 20% drawdown.
-- These controls are not yet a complete live authorization boundary: the executor currently accepts a caller-supplied `riskPlan` and a caller-supplied `portfolioRiskChecksPassed` flag. These must be replaced or bound to trusted server-side portfolio state before any live integration.
-- The order reconciliation lookup is fail-closed: only documented Tabdeal error codes 1204 (order not found) and 1205 (OCO order not found) are treated as safe empty results; unrelated HTTP 404 responses halt before POST.
+- Default adapter symbol allowlist: `BTCUSDT` (the IRT mandate does not automatically expand this runtime allowlist)
+- Order lookup uses exact client order IDs before submission. An ambiguous POST is reconciled by the same ID; it is never blindly retried.
+- The current adapter has deterministic IRT symbol normalization and request-parameter tests.
+- The current executor still accepts caller-supplied risk-plan and portfolio-risk inputs. Those are not sufficient as the only live authorization boundary; the values must be derived from trusted server-side portfolio state.
 
 ## Remaining blockers before any live order
 
-1. **POST permission is not verified.** `canTrade=true` and successful signed GETs do not prove `POST /order` will accept a valid Spot order. A separate one-shot negative-payload probe checks for an explicit authentication/permission rejection using an unlisted synthetic symbol, invalid side/type, and zero quantity. A validation error only shows that the signed POST endpoint responded; it does not prove a valid order would be accepted.
-2. **Exchange filters are not yet an enforced executor precondition.** Before live wiring, the executor must fetch fresh `exchangeInfo` and validate status, Spot permission, `LOT_SIZE`, `PRICE_FILTER`, minimum notional, quantity step, and price tick using exact decimal arithmetic.
-3. **Execution-time market quality must be bound to the order intent.** A live path must require fresh order-book data, spread and two-sided depth gates, conservative fees/slippage, latency protection, and a maximum quote notional.
-4. **The risk plan must come from trusted server-side portfolio state.** The live executor must not trust client-supplied booleans or a caller-created `approved=true` object as the only risk authorization.
-5. **A durable order/position ledger and startup reconciliation are required.** Open orders, partial fills, balances, reserved quote funds, OCO exits, cancellation outcomes, and uncertain submissions must be reconciled before a new entry can be considered.
-6. **No strategy has passed the live qualification gates.** Paper/Shadow signal quality, fees, slippage and drawdown still need forward validation before live enablement.
+1. **Strategy qualification:** no strategy family has passed the latest five-family untouched out-of-sample promotion gates. The forward record is too small to establish positive after-cost expectancy or controlled drawdown.
+2. **Prospective Paper sample:** the USDT Paper portfolio has completed only one observed round trip. It was stopped out, with net realized Paper PnL of approximately -0.224985 USDT from a 100 USDT virtual starting balance. This is a useful end-to-end stop-management test, not evidence of profitability.
+3. **IRT position lifecycle:** the deployed IRT canary records signal candidates and forward markouts only. It is not yet a full IRT-denominated virtual cash/position ledger with tested stop/target, partial-exit, fee and restart/reconciliation behavior.
+4. **IRT balance status:** the latest verified positive free-IRT result is not present in this operational snapshot. The read-only daily check must explicitly report the `IRT` asset row as present and free balance as positive.
+5. **POST permission:** a valid signed Spot order submission has not been verified for this API key. The negative-payload probe cannot prove valid-order permission.
+6. **Exchange filters and sizing:** the final live order path must fetch fresh per-symbol metadata and enforce Spot status, `LOT_SIZE`, `PRICE_FILTER`, `MIN_NOTIONAL/NOTIONAL`, quantity step, price tick and available balance using exact decimal arithmetic.
+7. **Execution-grade book:** the live order intent must bind to a fresh local two-sided book, with executable depth, spread, fee, slippage and latency checks. The public depth WebSocket's snapshot/delta and sequence semantics remain unverified; its data is discovery evidence, not execution-grade state.
+8. **Trusted portfolio risk and recovery:** risk sizing must be calculated from trusted balances, holdings, open orders, reserved assets, current positions and stop distance. A durable order/position ledger, startup reconciliation, partial-fill recovery, cancellation recovery, uncertain-POST recovery and tested kill switch are required.
+9. **Pair allowlists:** IRT symbols must be individually qualified and explicitly added to the execution allowlist only after all pair-specific gates pass. A standing mandate is not a blanket instruction to trade every listed market.
 
-## Current operating decision
+## Current production/Paper snapshot — 2026-11-29
 
-Paper/Shadow only. The production Worker remains separate from the authenticated API audit. Live trading remains disabled; the kill switch remains active. A future live pilot requires a separate explicit owner approval after all blockers above are closed. This document does not authorize an order.
+### Cloudflare runtime
 
+- Worker: `tabdeal-mvp-shadow`.
+- Cron: `* * * * *` (one-minute cadence).
+- The existing D1 `DB` binding is attached; the independent IRT Paper table exists in the deployed database.
+- The latest inspected deployment was annotated: “Activate CI-tested BTCIRT and ETHIRT Toman Paper canaries; no live orders”.
+- The Worker continues to collect public market data and make Paper evaluations; the IRT canary does not create, amend or cancel exchange orders.
 
-## Forward Paper capture snapshot
+### IRT forward-Paper observations
 
-Observed on 2026-11-27 around 11:59 UTC, from the production D1 database:
+The latest read-only D1 snapshot showed:
 
-| Symbol | Trades in latest 60m | No-trade minutes | Latest Paper decision |
-|---|---:|---:|---|
-| BTCUSDT | 35 | 38 / 60 | WAIT — trend alignment not confirmed |
-| ETHUSDT | 5 | 56 / 60 | WAIT — insufficient activity/coverage |
-| PAXGUSDT | 9 | 54 / 60 | WAIT — insufficient activity/coverage; latest trade was stale |
-| SOLUSDT | 11 | 51 / 60 | WAIT — insufficient activity/coverage |
-| XRPUSDT | 24 | 46 / 60 | WAIT — no-trade ratio above the registered gate |
+| Symbol / strategy | Evaluations | BUY candidates | Paper entries | Completed 60m markouts |
+|---|---:|---:|---:|---:|
+| BTCIRT / v2 recovery | 6 | 3 | 0 | 0 |
+| ETHIRT / v2 recovery | 10 | 3 | 0 | 0 |
+| ETHIRT / older v1 | 1 | 0 | 0 | 0 |
 
-At that snapshot, all five symbols had zero Paper-eligible entries, zero completed markouts, and zero exchange orders. BTC data passed the local data-quality gate but did not produce a buy candidate. The other four symbols failed the registered activity/coverage gate.
+The BTCIRT v2 signal is already broader than a strict EMA-stack-only entry: it accepts either trend continuation or a recovery/momentum condition. Several raw candidates were retained, but none became Paper-eligible. Two candidates were rejected by the IRT book spread gate (observed spreads approximately 44.5 and 53.4 bps, above the 30 bps canary cap); one earlier candidate also failed exchange-minimum sizing. The latest candidate had 240/240 usable one-minute bars, so this was not simply an absence of signal or a candle-data gap.
 
-The collector has a one-minute Cloudflare Cron schedule and maintains up to 90 days of local candles. A GET-only public scout also confirmed DOGEUSDT as an active Spot market in one snapshot (22.16 bps spread, approximately 226.7k USDT top-five bid depth and 133.9k USDT top-five ask depth; newest trade about 3.2 seconds old). DOGEUSDT is added to the Paper observation watchlist only; it is not added to the live execution allowlist. The market scout returned 1,000 trades for all ten tested pairs, so each page was capped and is not a complete volume sample. The scout's quote-volume calculation has been corrected to use price × base quantity rather than raw quoteQty.
+There are no completed IRT markouts yet. Therefore neither the raw candidates nor the current IRT canary demonstrate positive net expectancy.
 
-The current candle history is only about 6–8 hours old, so it is too early to claim strategy profitability or stable out-of-sample performance. Accumulating more observations does not relax any entry gate.
+### USDT forward-Paper execution
 
-## Operational snapshot — 2026-11-27 12:20 UTC
+The virtual USDT portfolio has completed one BTCUSDT round trip:
 
-### Cloudflare Paper collector
+- BUY: 2026-11-29 11:45:09 UTC; 0.000338 BTC; approximately 19.9910 USDT quote notional.
+- SELL: 2026-11-29 11:55:08 UTC; exit reason `stop_loss`; approximately 19.9257 USDT quote notional.
+- Net realized Paper PnL: `-0.2249850756 USDT`; virtual cash after close: approximately `99.77501492 USDT`.
+- The portfolio was flat after the stop. This confirms one tested virtual BUY→SELL/stop cycle. It is a single losing observation, not a statistically meaningful strategy sample.
 
-- Worker: `tabdeal-mvp-shadow`
-- Active version: `151b3fd9-54ee-4952-a3ae-14dc55893e59`
-- Active deployment: `1fdbdcde-8926-4281-a03b-6975b213ca2b` (100% traffic)
-- Cron: `* * * * *` (one-minute cadence)
-- D1 binding: the existing `DB` binding remains attached.
-- Paper observation watchlist: BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT, PAXGUSDT, DOGEUSDT.
-- Live order placement remains disabled; the Worker uses public market endpoints and no exchange API secret is bound to it.
+## Full-market discovery and simpler-filter policy
 
-### Forward Paper results from D1
+The full-market Spot watcher includes separate IRT and USDT quote groups. The latest documented coverage probe received updates for all 1,017 active Spot symbols (507 IRT and 510 USDT). Candidate allocation is shared fairly across quote groups, so the larger USDT group cannot crowd all IRT watch candidates out. This is broad **discovery**, not an execution allowlist: the watcher still requires actual trade-tape confirmation and its book stream synchronization semantics are not yet verified.
 
-At this snapshot, 407 evaluations had been recorded across the six symbols:
+The sensible simplification is to reduce unnecessary **alpha-filter stacking**, not to remove market-integrity and execution protections:
 
-| Symbol | Evaluations | Buy candidates | Paper entries | 5m markouts | 15m markouts | 60m markouts |
-|---|---:|---:|---:|---:|---:|---:|
-| BTCUSDT | 186 | 0 | 0 | 0 | 0 | 0 |
-| DOGEUSDT | 5 | 0 | 0 | 0 | 0 | 0 |
-| ETHUSDT | 27 | 0 | 0 | 0 | 0 | 0 |
-| PAXGUSDT | 58 | 0 | 0 | 0 | 0 | 0 |
-| SOLUSDT | 82 | 0 | 0 | 0 | 0 | 0 |
-| XRPUSDT | 49 | 0 | 0 | 0 | 0 | 0 |
+- Keep the IRT v2 OR logic (trend continuation **or** recovery/momentum) rather than requiring every indicator to align simultaneously.
+- Keep signal candidates visible even when the book makes them non-executable; record the exact blocker instead of dropping the opportunity.
+- Keep data freshness, candle continuity, exchange filters, balance, two-sided depth, fees, slippage, stop placement and risk limits mandatory.
+- Do not raise the IRT 30 bps Paper spread cap merely to create more entries. At the currently observed 40 bps fee per side, round-trip fees alone are 80 bps before spread and slippage. A 45–53 bps spread can consume a large part of a short-horizon move before any trade begins.
+- Treat a stop loss as a normal outcome. Judge a strategy by net expectancy, drawdown and consistency over a meaningful prospective sample—not by whether it avoids every losing trade.
 
-DOGEUSDT had a 240-bar rolling candle window with 49 trades and 208 no-trade minutes. Its latest Paper evaluation remained `WAIT`: 8 trades in 60 minutes, 52 no-trade minutes (86.7%), and a 240-minute no-trade ratio of 86.7%. The configured local activity/coverage gate therefore rejected it. Its live execution allowlist was not changed.
-
-BTCUSDT also remained `WAIT`: the recent 15-minute trade count was below its gate, with bearish five-minute trend alignment and ATR percentage below the registered band. The other symbols remain subject to the same pre-registered data-quality, freshness and book-quality gates.
-
-**Interpretation:** the data collector and Paper evaluation loop are operational, but there are no qualified entries, no completed markouts, and no measured strategy return yet. This snapshot is not evidence of profitability and must not be presented as a successful trading result.
-
-### Recurring public-market scout
-
-The canonical read-only market scan is scheduled every six hours (`13 */6 * * *`) and retains its snapshot artifacts for seven days. Its latest run processed 10 preselected Spot pairs with 10 valid orderbooks and 10 parsed trade snapshots. All 10 recent-trade pages were capped at 1,000 rows and all newest-trade timestamps were older than 60 seconds; these snapshots are useful for screening, not complete trade history or current execution authorization.
-
-### User action currently required
-
-No new credential or repository change is needed for Paper operation. Do not paste API credentials into chat or enable withdrawal permissions. Before any live pilot, the remaining user-side step is to obtain confirmation from Tabdeal support that this specific key is permitted to submit Spot `POST /order` requests and to authorize a separate, tightly capped live pilot after the strategy and executor gates pass.
-
-
-
-## Updated read-only Paper data snapshot — 2026-11-27 12:34 UTC
-
-A D1 read-only query found 433 evaluations across the six-symbol Paper watchlist. There were zero BUY candidates, zero Paper entries, and zero completed 5m/15m/60m markouts. The dominant decision reasons were 359 activity/coverage blocks and 74 unconfirmed-trend blocks.
-
-| Symbol | 1m bars | Trades in stored bars | No-trade bars | Evaluations | Paper entries |
-|---|---:|---:|---:|---:|---:|
-| BTCUSDT | 495 | 318 | 302 | 198 | 0 |
-| DOGEUSDT | 259 | 51 | 226 | 10 | 0 |
-| ETHUSDT | 393 | 76 | 337 | 27 | 0 |
-| PAXGUSDT | 374 | 76 | 317 | 58 | 0 |
-| SOLUSDT | 396 | 83 | 335 | 91 | 0 |
-| XRPUSDT | 396 | 148 | 296 | 49 | 0 |
-
-The poll state for all six symbols was current to approximately 12:34 UTC, with zero continuity-epoch changes and zero recorded gap events. Therefore the immediate bottleneck was not a stopped Worker or a polling outage: the sampled REST trade flow was sparse for most watched markets, and the no-trade ratio remained above the unchanged quality gates. The Paper watchlist and all entry thresholds remain unchanged.
-
-A two-minute public-only WebSocket capability probe is now scheduled every six hours for BTCUSDT's experimental trade topics. It is diagnostic only; its output is not merged into the Paper candles. If it observes live trade events, the next engineering step is to verify event ordering, deduplication, gap recovery, and deployment feasibility before using the stream as a second collection source. If it does not, that short result alone is not proof that the topics are unsupported.
-
-A separate guarded POST negative-payload probe is isolated from the Paper Worker. It first confirms that its deliberately invalid symbol is absent from public exchange metadata, then sends at most one HMAC-signed request with an invalid side, invalid order type, zero quantity, and zero price. It has no retries and never uses a real market symbol or valid order intent. Any client-side validation response is **not** proof that a valid order can be placed. No live trading is enabled by this probe.
-
-
-## IRT clarification and read-only account check — 2026-11-29
-
-- The venue's Spot market metadata uses quoteAsset=IRT; the project's native IRT convention is Toman. No ×10 conversion is applied to Tabdeal IRT prices, order notionals, order-book depth, or PnL. The USDTIRT book is used only to translate USDT-equivalent depth thresholds into IRT.
-- The public compact pair BTCIRT is translated to the official private-order field tabdealSymbol=BTC_IRT. The official Tabdeal SDK and Postman examples show this underscore form. IRT MARKET orders use a base-asset quantity; the tested market metadata says quoteOrderQtyMarketAllowed=false.
-- The production Worker already has a separate IRT Paper table and currently captures BTCIRT/ETHIRT independently from USDT. A new read-only audit checks the exact account balance asset code IRT and whether its free balance is positive, zero, absent or unreadable. It never outputs or stores the numeric amount.
-- This account asset check is not yet run on the new revision. Until it reports assetCodeStatus=present and freeBalanceStatus=positive, IRT live funding is not considered verified.
-- A positive balance would still not clear the remaining live blockers: valid-order POST permission, trusted server-side risk calculation, durable position/order ledger, partial-fill and uncertain-POST recovery, and a strategy with positive prospective after-cost expectancy.
+The right architecture is therefore **broad signal discovery → cost-aware Paper qualification → fully reconciled, risk-sized live execution**. A candidate may be recorded without being allowed to trade. No live order should be forced just to demonstrate activity.
