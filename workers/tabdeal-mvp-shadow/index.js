@@ -1400,16 +1400,18 @@ export async function updateTabdealIrtLocalPaperMarkouts(env, candles, nowMs, sy
       });
       if(!closeRow)continue;
       const actualElapsedMs=closeRow.minuteOpenMs+60_000-entryObservedAtMs;
+      const quoteNotionalIrt=Number(row.reference_notional_irt);
+      if(!positive(quoteNotionalIrt))continue;
       const base=calculateLocalPaperMarkout({
-        entryPrice,exitClose:closeRow.close,entrySpreadBps:spread,
+        entryPrice,exitClose:closeRow.close,entrySpreadBps:spread,notionalQuote:quoteNotionalIrt,
         feeBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS[0]
       });
       const fee20=calculateLocalPaperMarkout({
-        entryPrice,exitClose:closeRow.close,entrySpreadBps:spread,
+        entryPrice,exitClose:closeRow.close,entrySpreadBps:spread,notionalQuote:quoteNotionalIrt,
         feeBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS[1]
       });
       const fee40=calculateLocalPaperMarkout({
-        entryPrice,exitClose:closeRow.close,entrySpreadBps:spread,
+        entryPrice,exitClose:closeRow.close,entrySpreadBps:spread,notionalQuote:quoteNotionalIrt,
         feeBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS[2]
       });
       const suffix=horizon.suffix;
