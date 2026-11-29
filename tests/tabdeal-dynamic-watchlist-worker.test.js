@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   readTabdealDynamicWatchlist,
   pollTabdealSpotTrades,
+  runTabdealLocalPaperCapture,
   TABDEAL_PAPER_WATCHLIST
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
@@ -171,4 +172,43 @@ test("keeps dynamic symbols outside the default poll allowlist until the active 
   });
   assert.equal(accepted.status, "no_new_trades");
   assert.equal(fetchCount, 1);
+});
+
+
+test("runs five-minute Paper gating for an explicitly active dynamic symbol", async () => {
+  const nowMs = NOW;
+  const state = {
+    last_successful_poll_at_ms: nowMs - 5_000,
+    last_trade_time_ms: nowMs - 5_000,
+    continuity_epoch: 0,
+    last_poll_status: "captured"
+  };
+  const queries = [];
+  const DB = {
+    prepare(sql) {
+      const statement = {
+        bind() { return statement; },
+        async first() {
+          queries.push(sql);
+          if (sql.includes("SELECT last_successful_poll_at_ms")) return state;
+          if (sql.includes("SELECT minute_open_ms FROM tabdeal_spot_candles_1m")) {
+            return {minute_open_ms: Date.parse("2026-11-29T04:29:00.000Z")};
+          }
+          throw new Error("unexpected_first_query");
+        },
+        async all() {
+          queries.push(sql);
+          throw new Error("240_candle_query_must_not_run");
+        }
+      };
+      return statement;
+    }
+  };
+  const result = await runTabdealLocalPaperCapture({DB}, {
+    nowMs, symbol: "SUIUSDT", allowedSymbols: [...TABDEAL_PAPER_WATCHLIST, "SUIUSDT"]
+  });
+  assert.equal(result.status, "skipped");
+  assert.equal(result.reason, "awaiting_five_minute_close");
+  assert.equal(result.exchangeOrdersCreated, 0);
+  assert.equal(queries.length, 2);
 });
