@@ -13,3 +13,6 @@ Fresh read-only MARKET sell preflight requested: 2026-11-28.
 This trigger authorizes only GET-based preflight; it does not authorize or send a sell order.
 
 Fresh read-only preflight triggered after merging the manual SELL workflow on 2026-11-28. This is dry_run only; no order submission authorized.
+
+Fresh read-only BTCUSDT sell preflight after Cloudflare reconnection: 2026-11-29.
+Mode: dry_run only; TABDEAL_SELL_CONFIRM=false; no order submission, cancellation, transfer, or withdrawal is authorized.
