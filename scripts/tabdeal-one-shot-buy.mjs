@@ -238,6 +238,11 @@ function buildPreflight({symbolInfo, depth, account, openOrders, quoteAmount}) {
   if (!isRecord(symbolInfo) || symbolInfo.symbol !== ONE_SHOT_SYMBOL) {
     throw new Error("btc_usdt_symbol_missing");
   }
+  if (typeof symbolInfo.tabdealSymbol!=="string"||
+      !/^[A-Z0-9]+_[A-Z0-9]+$/.test(symbolInfo.tabdealSymbol)||
+      symbolInfo.tabdealSymbol.replace("_","")!==ONE_SHOT_SYMBOL) {
+    throw new Error("tabdeal_private_symbol_mapping_missing_or_mismatched");
+  }
   if (symbolInfo.status !== "TRADING" || symbolInfo.isSpotTradingAllowed !== true) {
     throw new Error("btc_usdt_spot_not_trading");
   }
@@ -324,7 +329,7 @@ function buildPreflight({symbolInfo, depth, account, openOrders, quoteAmount}) {
       throw new Error("visible_ask_depth_or_market_quantity_filter_failed");
     }
     return {
-      symbol: ONE_SHOT_SYMBOL, side: "BUY", type: "MARKET",
+      symbol: ONE_SHOT_SYMBOL, tabdealSymbol:symbolInfo.tabdealSymbol, side: "BUY", type: "MARKET",
       quoteOrderQty: quoteBudget,
       maxQuoteNotional: Number(quoteBudget),
       maxTotalDebitQuote,
@@ -347,7 +352,7 @@ function buildPreflight({symbolInfo, depth, account, openOrders, quoteAmount}) {
     quoteBudget, maxTotalDebitQuote, commissionBps
   });
   return {
-    symbol: ONE_SHOT_SYMBOL, side: "BUY", ...limitIntent,
+    symbol: ONE_SHOT_SYMBOL, tabdealSymbol:symbolInfo.tabdealSymbol, side: "BUY", ...limitIntent,
     freeUsdt, maxTotalDebitQuote, commissionBps, bestBid, bestAsk, spreadBps,
     marketOrderAllowed: false,
     quoteOrderQtyMarketAllowed: false,
@@ -428,9 +433,9 @@ export async function claimOneShotExecutionLock({ token, repository, commitSha, 
   } catch { return {claimed: false, result: "one_shot_lock_create_unresolved"}; }
 }
 
-async function lookupByClientId({clientId, apiKey, apiSecret, fetchImpl}) {
+async function lookupByClientId({clientId, tabdealSymbol, apiKey, apiSecret, fetchImpl}) {
   const {response, data} = await signedGet("/order", {
-    symbol: ONE_SHOT_SYMBOL,
+    tabdealSymbol,
     origClientOrderId: clientId
   }, apiKey, apiSecret, fetchImpl);
   if (response.status === 404 && isRecord(data) && Number(apiCode(data)) === 1204) return null;
@@ -493,7 +498,7 @@ export async function runTabdealOneShotBuy({
     const info = findSymbolInfo(exchangeInfo);
     const accountResult = await signedGet("/account", {}, apiKey, apiSecret, fetchImpl);
     if (!accountResult.response.ok) throw new Error("account_read_http_" + accountResult.response.status);
-    const ordersResult = await signedGet("/openOrders", {symbol: ONE_SHOT_SYMBOL}, apiKey, apiSecret, fetchImpl);
+    const ordersResult = await signedGet("/openOrders", {tabdealSymbol: info.tabdealSymbol}, apiKey, apiSecret, fetchImpl);
     if (!ordersResult.response.ok) throw new Error("open_orders_read_http_" + ordersResult.response.status);
     const openOrders = normalizeOpenOrders(ordersResult.data);
     preflight = buildPreflight({
@@ -514,7 +519,7 @@ export async function runTabdealOneShotBuy({
   }
 
   try {
-    const priorOrder = await lookupByClientId({clientId, apiKey, apiSecret, fetchImpl});
+    const priorOrder = await lookupByClientId({clientId, tabdealSymbol:preflight.tabdealSymbol, apiKey, apiSecret, fetchImpl});
     if (priorOrder) {
       return {...base, result: "existing_order_reconciled_no_resubmit", preflight, order: priorOrder, orderSubmitted: false};
     }
@@ -526,7 +531,7 @@ export async function runTabdealOneShotBuy({
   if (!lock?.claimed) return {...base, result: lock?.result || "one_shot_lock_not_claimed", preflight, orderSubmitted: false};
 
   const params = {
-    symbol: ONE_SHOT_SYMBOL,
+    tabdealSymbol: preflight.tabdealSymbol,
     side: "BUY",
     type: preflight.type,
     ...(preflight.type === "MARKET"
@@ -555,7 +560,7 @@ export async function runTabdealOneShotBuy({
   } catch {
     // POST may have reached the exchange. Reconcile by the unique client ID; never retry POST.
     try {
-      const reconciled = await lookupByClientId({clientId, apiKey, apiSecret, fetchImpl});
+      const reconciled = await lookupByClientId({clientId, tabdealSymbol:preflight.tabdealSymbol, apiKey, apiSecret, fetchImpl});
       if (reconciled) {
         return {...base, result: "reconciled_after_uncertain_post", preflight, order: reconciled, orderSubmitted: true};
       }
@@ -567,7 +572,7 @@ export async function runTabdealOneShotBuy({
 
   if (!postResponse.ok && postResponse.status >= 500) {
     try {
-      const reconciled = await lookupByClientId({clientId, apiKey, apiSecret, fetchImpl});
+      const reconciled = await lookupByClientId({clientId, tabdealSymbol:preflight.tabdealSymbol, apiKey, apiSecret, fetchImpl});
       if (reconciled) return {...base, result: "reconciled_after_server_error", httpStatus: postResponse.status, preflight, order: reconciled, orderSubmitted: true};
       return {...base, result: "server_error_order_not_found_halt_no_retry", httpStatus: postResponse.status, preflight, orderSubmitted: "unknown", clientOrderId: clientId};
     } catch {
@@ -588,7 +593,7 @@ export async function runTabdealOneShotBuy({
 
   let order = normalizedOrder(postData, clientId);
   if (!order) {
-    try { order = await lookupByClientId({clientId, apiKey, apiSecret, fetchImpl}); }
+    try { order = await lookupByClientId({clientId, tabdealSymbol:preflight.tabdealSymbol, apiKey, apiSecret, fetchImpl}); }
     catch {
       return {...base, result: "accepted_response_unreconciled_halt", preflight, orderSubmitted: true, clientOrderId: clientId};
     }
