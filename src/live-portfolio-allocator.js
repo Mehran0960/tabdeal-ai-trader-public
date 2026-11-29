@@ -1,4 +1,4 @@
-const DECIMAL = /^(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$/;
+const DECIMAL = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const finite = value => Number.isFinite(Number(value));
 const positive = value => finite(value) && Number(value) > 0;
