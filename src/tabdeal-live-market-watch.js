@@ -557,6 +557,7 @@ export function evaluateTabdealRelativeWatch({
     let quoteToUsdtRate=1;
     let fxBridgeBookAgeMs=null;
     let fxBridgeSpreadBps=null;
+    let quoteBridgeReady=true;
     if(item.comparisonQuoteAsset==="IRT"){
       // Tabdeal IRT order-book prices and quote notional are in Toman.
       // Convert only the liquidity threshold via the live USDTIRT midpoint;
@@ -564,15 +565,19 @@ export function evaluateTabdealRelativeWatch({
       const fxBook=currentBooks.USDTIRT;
       fxBridgeBookAgeMs=nowMs-Number(fxBook?.receivedAtMs);
       fxBridgeSpreadBps=Number(fxBook?.spreadBps);
-      quoteToUsdtRate=Number(fxBook?.midPrice);
-      if(!fxBook||!positive(quoteToUsdtRate)||!Number.isFinite(fxBridgeBookAgeMs)||
-         fxBridgeBookAgeMs<0||fxBridgeBookAgeMs>TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs||
-         !Number.isFinite(fxBridgeSpreadBps)||
-         fxBridgeSpreadBps>TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps)continue;
+      const bridgeMid=Number(fxBook?.midPrice);
+      quoteBridgeReady=Boolean(fxBook&&positive(bridgeMid)&&Number.isFinite(fxBridgeBookAgeMs)&&
+         fxBridgeBookAgeMs>=0&&fxBridgeBookAgeMs<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs&&
+         Number.isFinite(fxBridgeSpreadBps)&&
+         fxBridgeSpreadBps<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps);
+      quoteToUsdtRate=quoteBridgeReady?bridgeMid:null;
     }
-    const bidDepthEquivalentUsdt=bidDepth/quoteToUsdtRate;
-    const askDepthEquivalentUsdt=askDepth/quoteToUsdtRate;
-    const minimumDepthTop5Quote=minimumDepthUsdt*quoteToUsdtRate;
+    // A missing FX bridge must block IRT liquidity qualification, not erase
+    // price-action discovery: relative returns are computed entirely in IRT.
+    const bidDepthEquivalentUsdt=positive(quoteToUsdtRate)?bidDepth/quoteToUsdtRate:null;
+    const askDepthEquivalentUsdt=positive(quoteToUsdtRate)?askDepth/quoteToUsdtRate:null;
+    const minimumDepthTop5Quote=positive(quoteToUsdtRate)
+      ?minimumDepthUsdt*quoteToUsdtRate:null;
     const oneMinuteReturnBps=(last.price/at1.price-1)*10_000;
     const fiveMinuteReturnBps=(last.price/at5.price-1)*10_000;
     const fifteenMinuteReturnBps=(last.price/at15.price-1)*10_000;
@@ -587,18 +592,17 @@ export function evaluateTabdealRelativeWatch({
       ?realizedVolatilityBps(item.priceRows.slice(lastIndex-30,lastIndex-5+1)):null;
     const volatilityExpansionRatio=positive(baseline25mBps)
       ?volatility5mBps/(baseline25mBps*Math.sqrt(5/25)):null;
-    if(![spreadBps,bidDepth,askDepth,bidDepthEquivalentUsdt,askDepthEquivalentUsdt,
-      minNotional,minimumDepthTop5Quote,oneMinuteReturnBps,fiveMinuteReturnBps,
-      fifteenMinuteReturnBps].every(Number.isFinite))continue;
+    if(![spreadBps,bidDepth,askDepth,minNotional,oneMinuteReturnBps,
+      fiveMinuteReturnBps,fifteenMinuteReturnBps].every(Number.isFinite))continue;
     latestRows.push({
       asset:item.asset,symbol:item.symbol,quoteAsset:item.quoteAsset,
       comparisonQuoteAsset:item.comparisonQuoteAsset,
       quoteUnitVerified:item.quoteUnitVerified,
       latestPrice:last.price,bookAgeMs:bookAge,latestBarAgeMs:latestBarAge,
       marketRulesReady:item.marketRulesReady,spreadBps,
-      bidDepthTop5Quote:bidDepth,askDepthTop5Quote:askDepth,
+      bidDepthTop5Quote:bidDepth,askDepthTop5Quote,
       bidDepthEquivalentUsdt,askDepthEquivalentUsdt,
-      minimumDepthTop5Quote,
+      minimumDepthTop5Quote,quoteBridgeReady,
       quoteToUsdtRate,fxBridgeBookAgeMs,fxBridgeSpreadBps,
       oneMinuteReturnBps,fiveMinuteReturnBps,fifteenMinuteReturnBps,
       thirtyMinuteReturnBps,sixtyMinuteReturnBps,
@@ -632,6 +636,7 @@ export function evaluateTabdealRelativeWatch({
       row.relativeZScore=row.relativeUnderperformanceBps/robustScale;
     }
     const liquidRows=rows.filter(row=>
+      row.quoteBridgeReady!==false&&Number.isFinite(row.minimumDepthTop5Quote)&&
       row.spreadBps<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps&&
       row.bidDepthTop5Quote>=row.minimumDepthTop5Quote&&
       row.askDepthTop5Quote>=row.minimumDepthTop5Quote
@@ -640,8 +645,10 @@ export function evaluateTabdealRelativeWatch({
       const estimatedRoundTripFrictionBps=
         2*(Number(feeBpsPerOrder)+Number(slippageBpsPerOrder))+Number(row.spreadBps);
       const spreadGatePassed=row.spreadBps<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps;
-      const bidDepthGatePassed=row.bidDepthTop5Quote>=row.minimumDepthTop5Quote;
-      const askDepthGatePassed=row.askDepthTop5Quote>=row.minimumDepthTop5Quote;
+      const bidDepthGatePassed=Number.isFinite(row.minimumDepthTop5Quote)&&
+        row.bidDepthTop5Quote>=row.minimumDepthTop5Quote;
+      const askDepthGatePassed=Number.isFinite(row.minimumDepthTop5Quote)&&
+        row.askDepthTop5Quote>=row.minimumDepthTop5Quote;
       const bookQualityGatePassed=spreadGatePassed&&bidDepthGatePassed&&askDepthGatePassed;
       const blockedReasons=[];
       if(!spreadGatePassed)blockedReasons.push("spread_above_discovery_gate");
@@ -656,11 +663,7 @@ export function evaluateTabdealRelativeWatch({
         executionReadiness:{
           freshBook:true,
           marketRulesReady:row.marketRulesReady===true,
-          quoteBridgeReady:quoteUnit!=="IRT"||
-            (Number.isFinite(row.fxBridgeBookAgeMs)&&
-             row.fxBridgeBookAgeMs>=0&&row.fxBridgeBookAgeMs<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs&&
-             Number.isFinite(row.fxBridgeSpreadBps)&&
-             row.fxBridgeSpreadBps<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps),
+          quoteBridgeReady:row.quoteBridgeReady!==false,
           spreadGatePassed,
           bidDepthGatePassed,
           askDepthGatePassed,
