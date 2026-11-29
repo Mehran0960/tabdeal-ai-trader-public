@@ -25,7 +25,7 @@ const market=(symbol,base,quote="USDT",extra={})=>({
     {filterType:"PRICE_FILTER",tickSize:"0.00000001"}
   ],
   minNotional:"1",
-  quoteUnitVerified:quote!=="IRT",
+  quoteUnitVerified:true,
   marketRulesReady:true,
   ...extra
 });
@@ -45,7 +45,7 @@ function liveStateWithBooks(markets,nowMs){
   return state;
 }
 
-test("discovers active Spot markets quoted in USDT, BTC and IRT while flagging IRT as unverified",()=>{
+test("discovers active Spot markets quoted in USDT, BTC and verified IRT Toman",()=>{
   const payload=[
     market("BTCUSDT","BTC","USDT"),
     market("ETHBTC","ETH","BTC"),
@@ -60,8 +60,8 @@ test("discovers active Spot markets quoted in USDT, BTC and IRT while flagging I
   assert.equal(result.universe.activeSupportedSpotMarkets,3);
   assert.equal(result.universe.marketRulesReadyCount,3);
   assert.deepEqual(result.universe.quoteAssets,["BTC","IRT","USDT"]);
-  assert.deepEqual(result.universe.unverifiedQuoteAssets,["IRT"]);
-  assert.equal(result.markets.find(row=>row.symbol==="ETHIRT").quoteUnitVerified,false);
+  assert.deepEqual(result.universe.unverifiedQuoteAssets,[]);
+  assert.equal(result.markets.find(row=>row.symbol==="ETHIRT").quoteUnitVerified,true);
   assert.equal(result.universe.excluded.excludedAsset,1);
   assert.equal(result.universe.excluded.inactive,1);
   assert.equal(result.universe.excluded.nonSpot,1);
@@ -322,16 +322,17 @@ test("resolves only pending WebSocket acknowledgements belonging to the closed s
 });
 
 
-test("evaluates USDT and IRT markets in separate quote groups without converting unverified IRT",()=>{
+test("evaluates USDT and IRT markets in separate quote groups with native Toman depth",()=>{
   const assets=[
     ["BTCUSDT","BTC","USDT",50_000],["ETHUSDT","ETH","USDT",2_500],
     ["SOLUSDT","SOL","USDT",100],["XRPUSDT","XRP","USDT",0.5],
     ["DOGEUSDT","DOGE","USDT",0.1],
-    ["BTCIRT","BTC","IRT",1_500_000_000],["ETHIRT","ETH","IRT",75_000_000],
+    ["BTCIRT","BTC","IRT",18_000_000_000],["ETHIRT","ETH","IRT",75_000_000],
     ["SOLIRT","SOL","IRT",3_000_000],["XRPIRT","XRP","IRT",15_000],
     ["DOGEIRT","DOGE","IRT",3_000]
   ];
   const markets=assets.map(([symbol,base,quote])=>market(symbol,base,quote));
+  markets.push(market("USDTIRT","USDT","IRT"));
   const state=createTabdealLiveWatchState(null,{nowMs:NOW});
   for(const [symbol,base,quote,start] of assets){
     for(let i=0;i<20;i++){
@@ -344,7 +345,9 @@ test("evaluates USDT and IRT markets in separate quote groups without converting
       updateTabdealLiveMinuteBar(state,{
         symbol,quoteAsset:quote,eventTimeMs:time+30_000,receivedAtMs:NOW-500,
         eventLagMs:0,midPrice:close,bestBid:close*0.9995,bestAsk:close*1.0005,
-        spreadBps:10,bidDepthTop5Quote:50_000,askDepthTop5Quote:50_000,
+        spreadBps:10,
+        bidDepthTop5Quote:quote==="IRT"?500_000_000:50_000,
+        askDepthTop5Quote:quote==="IRT"?500_000_000:50_000,
         imbalance:0,bidLevelCount:5,askLevelCount:5,sequenceFields:["U","u"],
         bookSemantics:"snapshot_vs_delta_not_confirmed_by_exchange"
       });
@@ -354,27 +357,39 @@ test("evaluates USDT and IRT markets in separate quote groups without converting
       receivedAtMs:NOW-500,eventTimeMs:NOW-1000,
       bestBid:last.close*0.9995,bestAsk:last.close*1.0005,
       midPrice:last.close,spreadBps:10,
-      bidDepthTop5Quote:50_000,askDepthTop5Quote:50_000,
+      bidDepthTop5Quote:quote==="IRT"?500_000_000:50_000,
+      askDepthTop5Quote:quote==="IRT"?500_000_000:50_000,
       imbalance:0,bidLevelCount:5,askLevelCount:5,eventLagMs:0,
       bookSemantics:"snapshot_vs_delta_not_confirmed_by_exchange"
     };
   }
+  state.latestBooks.USDTIRT={
+    receivedAtMs:NOW-500,eventTimeMs:NOW-1000,midPrice:300_000,
+    bestBid:299_950,bestAsk:300_050,spreadBps:3.333,
+    bidDepthTop5Quote:3_000_000_000,askDepthTop5Quote:3_000_000_000
+  };
   const result=evaluateTabdealRelativeWatch({state,markets,nowMs:NOW});
   assert.equal(result.status,"provisional_relative_value_watch_candidate");
-  assert.deepEqual(new Set(result.candidates.map(row=>row.quoteUnit)),new Set(["USDT"]));
-  assert.equal(result.candidate.quoteUnitVerified,true);
-  const irt=result.observationOnlyCandidates.find(row=>row.quoteUnit==="IRT");
+  assert.deepEqual(new Set(result.candidates.map(row=>row.quoteUnit)),new Set(["USDT","IRT"]));
+  assert.equal(result.candidate.tradeAuthorized,false);
+  const irt=result.candidates.find(row=>row.quoteUnit==="IRT");
+  assert.ok(irt);
   assert.equal(irt.targetAsset,"ETH");
-  assert.equal(irt.quoteUnitVerified,false);
-  assert.equal(irt.classification,"observation_only_unverified_quote_unit");
+  assert.equal(irt.quoteUnitVerified,true);
+  assert.equal(irt.classification,"verified_quote_watch_candidate");
   assert.equal(irt.tradeAuthorized,false);
-  const irtOnly=evaluateTabdealRelativeWatch({state,markets:markets.filter(row=>row.quoteAsset==="IRT"),nowMs:NOW});
-  assert.equal(irtOnly.status,"observation_only_candidates");
-  assert.equal(irtOnly.candidate,null);
-  assert.equal(irtOnly.candidates.length,0);
-  assert.equal(irtOnly.observationOnlyCandidates.length,1);
+  const irtEth=result.assets.find(row=>row.symbol==="ETHIRT");
+  assert.ok(irtEth);
+  assert.equal(irtEth.quoteToUsdtRate,300_000);
+  assert.equal(irtEth.minimumDepthTop5Quote,300_000_000);
+  assert.ok(result.statusLimitations.some(row=>row.includes("Iranian Toman")));
+  const irtOnly=evaluateTabdealRelativeWatch({
+    state,markets:markets.filter(row=>row.quoteAsset==="IRT"),nowMs:NOW
+  });
+  assert.equal(irtOnly.status,"provisional_relative_value_watch_candidate");
+  assert.equal(irtOnly.candidate.targetAsset,"ETH");
+  assert.equal(irtOnly.observationOnlyCandidates.length,0);
   assert.equal(result.tradeAuthorized,false);
-  assert.ok(result.statusLimitations.some(row=>row.includes("IRT")));
 });
 
 test("captures the complete point-in-time Spot universe with real filters and local book evidence",()=>{
@@ -398,11 +413,15 @@ test("captures the complete point-in-time Spot universe with real filters and lo
   }};
   const evaluation={
     status:"provisional_relative_value_watch_candidate",availableAssets:2,
-    candidates:[{sourceSymbol:"BTCUSDT",sourceAsset:"BTC",targetSymbol:"ETHUSDT",
-      targetAsset:"ETH",quoteUnit:"USDT",quoteUnitVerified:true,relativeUnderperformanceBps:-180,
-      relativeZScore:-2.2,estimatedSwitchFrictionBps:95,tradeAuthorized:false}],
-    observationOnlyCandidates:[{sourceSymbol:"BTCIRT",sourceAsset:"BTC",targetSymbol:"XRPIRT",
-      targetAsset:"XRP",quoteUnit:"IRT",quoteUnitVerified:false,classification:"observation_only_unverified_quote_unit"}],
+    candidates:[
+      {sourceSymbol:"BTCUSDT",sourceAsset:"BTC",targetSymbol:"ETHUSDT",
+        targetAsset:"ETH",quoteUnit:"USDT",quoteUnitVerified:true,relativeUnderperformanceBps:-180,
+        relativeZScore:-2.2,estimatedSwitchFrictionBps:95,tradeAuthorized:false},
+      {sourceSymbol:"BTCIRT",sourceAsset:"BTC",targetSymbol:"XRPIRT",
+        targetAsset:"XRP",quoteUnit:"IRT",quoteUnitVerified:true,
+        classification:"verified_quote_watch_candidate",tradeAuthorized:false}
+    ],
+    observationOnlyCandidates:[],
     tradeAuthorized:false
   };
   const snapshot=buildTabdealPointInTimeMarketSnapshot({
@@ -423,9 +442,10 @@ test("captures the complete point-in-time Spot universe with real filters and lo
   assert.equal(btc.bookEvidence.sequenceSemanticsVerified,false);
   assert.equal(btc.bookEvidence.executionGrade,false);
   assert.equal(eth.bookEvidence,null);
-  assert.equal(xrp.quoteUnitVerified,false);
+  assert.equal(xrp.quoteUnitVerified,true);
   assert.equal(snapshot.evaluation.candidates[0].tradeAuthorized,false);
-  assert.equal(snapshot.evaluation.observationOnlyCandidates[0].quoteUnitVerified,false);
+  assert.equal(snapshot.evaluation.candidates[1].quoteUnitVerified,true);
+  assert.equal(snapshot.evaluation.observationOnlyCandidates.length,0);
   assert.equal(snapshot.source.orderBookSequenceSemanticsVerified,false);
 });
 

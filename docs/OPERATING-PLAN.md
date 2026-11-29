@@ -1,9 +1,18 @@
+## IRT denomination and liquidity bridge verified — 2026-11-29
+
+- Current live Tabdeal `exchangeInfo` identifies IRT-quoted Spot pairs. Live `USDTIRT` and `BTCIRT` depth snapshots show IRT prices are on the Iranian-Toman scale. Their implied BTC/USDT cross-price was approximately 60,255, close to the simultaneous native BTCUSDT book around 60,035–60,072; independent exchange-data references corroborate Tabdeal IRT as Toman, not Rial.
+- Do not multiply/divide native Tabdeal IRT prices, quantities or quote notional by ten. One Toman is ten Rials; use that factor only for user-facing Rial display or comparison with an IRR-denominated source.
+- The public scanner now classifies IRT as a verified quote unit but never merges IRT returns into the USDT group. IRT liquidity is normalized using a fresh, narrow-spread `USDTIRT` midpoint, requiring the same minimum USDT-equivalent top-five depth on both sides. A missing/stale/wide FX bridge blocks IRT qualification rather than weakening the depth gate.
+- Private account balance denomination and settlement availability still require a read-only account check. No IRT order path or Worker Paper ledger is activated by this change; the current Worker Paper accounting remains USDT-only. All watch candidates remain non-authorized.
+
+---
+
 ## Full-market multi-family signal discovery — 2026-11-29
 
 - Extended the public, credential-free Tabdeal Spot watcher from 30 to 120 retained one-minute midpoint bars per symbol (two-hour bounded history).
 - Added independent provisional candidate families for cross-sectional momentum, 60m/15m/5m trend continuation, 15-minute midpoint breakouts and volatility expansion. Existing relative-value reversal remains unchanged.
 - The new discovery observations include estimated round-trip friction and explicit provenance; the observed-move/cost ratio is historical diagnostic only, never expected return. They require actual Tabdeal trade-tape confirmation and retain `tradeAuthorized=false`.
-- IRT remains separated and observation-only. The watch layer still subscribes only to the eligible public Spot universe and reports actual coverage, subscription acknowledgements/rejections and missing updates.
+- IRT is verified as Iranian Toman for public market analysis. IRT remains in its own quote group; a fresh USDTIRT midpoint converts only the minimum depth hurdle into native IRT. The IRT watch candidate still cannot trade, and the USDT-denominated Worker Paper ledger remains separate until an IRT-denominated Paper engine and read-only account-balance check are implemented.
 - The wide scanner stays on standard GitHub-hosted runners in this public repository; Cloudflare D1 is reserved for the limited local Paper/market-validation set. Do not expand one-minute D1 polling until account-level reads and writes have materially more headroom.
 - First post-deployment signal windows warm up from fresh data. No existing historical holdout was retuned, no strategy was promoted, no Cloudflare Worker or D1 schema was changed, and live execution remains disabled.
 - See [Full-market Tabdeal Spot signal discovery](FULL-MARKET-SIGNAL-DISCOVERY.md).
