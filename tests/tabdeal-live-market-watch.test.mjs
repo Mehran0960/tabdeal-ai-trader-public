@@ -180,14 +180,15 @@ test("updates one-minute OHLC bars but does not fill missing minutes or accept o
 test("watch candidate compares live USDT-equivalent prices, applies reversal and liquidity gates, and never authorizes a trade",()=>{
   const symbols=[
     ["BTCUSDT","BTC",50_000],["ETHUSDT","ETH",2_500],["SOLUSDT","SOL",100],
-    ["XRPUSDT","XRP",0.5],["DOGEUSDT","DOGE",0.1],["LTCUSDT","LTC",80]
+    ["XRPUSDT","XRP",0.5],["DOGEUSDT","DOGE",0.1],["LTCUSDT","LTC",80],
+    ...Array.from({length:20},(_,index)=>[`ALT${index}USDT`,`ALT${index}`,10+index])
   ];
   const markets=symbols.map(([symbol,base])=>market(symbol,base));
   const state=createTabdealLiveWatchState(null,{nowMs:NOW});
   for(const [symbol,base,start] of symbols){
     for(let i=0;i<20;i++){
       let close=start*(1+0.0004*i);
-      if(base==="ETH"){
+      if(base==="ETH"||base==="XRP"){
         if(i<=14)close=start*(1-0.0012*i);
         else close=start*(1-0.0012*14)*(1+0.001*(i-14));
       }
@@ -218,6 +219,11 @@ test("watch candidate compares live USDT-equivalent prices, applies reversal and
   assert.equal(result.candidate.sourceAsset,"BTC");
   assert.ok(result.candidate.estimatedSwitchFrictionBps>0);
   assert.ok(result.candidate.relativeUnderperformanceBps<-100);
+  assert.deepEqual(result.candidates.map(row=>row.targetAsset),["ETH","XRP"]);
+  assert.deepEqual(result.quoteGroups.find(row=>row.quoteUnit==="USDT").candidates
+    .map(row=>row.targetAsset),["ETH","XRP"]);
+  assert.equal(result.assets.length,symbols.length);
+  assert.ok(result.assets.some(row=>row.asset==="ALT19"));
   assert.equal(result.tradeAuthorized,false);
   assert.ok(result.statusLimitations.length>=3);
 });

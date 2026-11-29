@@ -423,21 +423,10 @@ export function evaluateTabdealRelativeWatch({
       row.relativeZScore<=-TABDEAL_LIVE_WATCH_POLICY.minimumRelativeZScore&&
       row.oneMinuteReturnBps>0&&row.fiveMinuteReturnBps>0
     ).sort((a,b)=>a.relativeUnderperformanceBps-b.relativeUnderperformanceBps);
-    const target=targets[0]||null;
-    const groupSummary={
-      quoteUnit,availableAssets:rows.length,liquidAssets:liquidRows.length,
-      crossSectionMedianReturnBps:crossMedian,
-      strongestIllustrativeSource:strongest.asset,
-      status:target
-        ?(strongest.quoteUnitVerified&&target.quoteUnitVerified
-          ?"provisional_relative_value_watch_candidate":"observation_only_unverified_quote_unit")
-        :"no_provisional_relative_value_candidate",
-      candidate:null
-    };
-    if(target){
+    const targetCandidates=targets.map(target=>{
       const costBps=2*(Number(feeBpsPerOrder)+Number(slippageBpsPerOrder))+
         Number(strongest.spreadBps)/2+Number(target.spreadBps)/2;
-      const candidate={
+      return {
         sourceAsset:strongest.asset,sourceSymbol:strongest.symbol,
         targetAsset:target.asset,targetSymbol:target.symbol,
         quoteUnit,quoteUnitVerified:strongest.quoteUnitVerified&&target.quoteUnitVerified,
@@ -460,7 +449,20 @@ export function evaluateTabdealRelativeWatch({
           minimumPerSide:Math.max(strongest.minimumDepthTop5Quote,target.minimumDepthTop5Quote)
         }
       };
-      groupSummary.candidate=candidate;
+    });
+    const target=targetCandidates[0]||null;
+    const groupSummary={
+      quoteUnit,availableAssets:rows.length,liquidAssets:liquidRows.length,
+      crossSectionMedianReturnBps:crossMedian,
+      strongestIllustrativeSource:strongest.asset,
+      status:targetCandidates.length
+        ?(strongest.quoteUnitVerified&&targetCandidates.some(row=>row.quoteUnitVerified)
+          ?"provisional_relative_value_watch_candidate":"observation_only_unverified_quote_unit")
+        :"no_provisional_relative_value_candidate",
+      candidate:target,
+      candidates:targetCandidates
+    };
+    for(const candidate of targetCandidates){
       if(candidate.quoteUnitVerified)candidates.push(candidate);
       else observationOnlyCandidates.push(candidate);
     }
@@ -481,10 +483,12 @@ export function evaluateTabdealRelativeWatch({
     candidates,
     observationOnlyCandidates,
     quoteGroups:groupResults.concat(warmingGroups),
+    // Keep every fresh, market-rule-ready asset in the watch report. A top-N
+    // summary can be derived by consumers, but must not hide valid candidates.
     assets:latestRows.sort((a,b)=>
       a.comparisonQuoteAsset.localeCompare(b.comparisonQuoteAsset)||
       a.relativeUnderperformanceBps-b.relativeUnderperformanceBps
-    ).slice(0,20),
+    ),
     feeAssumptionBpsPerOrder:Number(feeBpsPerOrder),
     slippageAssumptionBpsPerOrder:Number(slippageBpsPerOrder),
     tradeAuthorized:false,
