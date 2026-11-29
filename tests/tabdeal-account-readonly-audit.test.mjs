@@ -82,7 +82,7 @@ test("performs only three signed GETs and discards all sensitive response fields
       if(path.endsWith("/account")) return {
         ok:true,status:200,text:async()=>JSON.stringify({
           accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40,
-          balances:[{asset:"USDT",free:"98765.43",freeze:"0"}]
+          balances:[{asset:"USDT",free:"98765.43",freeze:"0"},{asset:"IRT",free:"432100.00000000",freeze:"0"}]
         })
       };
       if(path.endsWith("/openOrders")) return {
@@ -110,6 +110,8 @@ test("performs only three signed GETs and discards all sensitive response fields
   assert.equal(report.accountRead.canTrade,true);
   assert.equal(report.accountRead.makerCommissionBps,40);
   assert.equal(report.accountRead.takerCommissionBps,40);
+  assert.equal(report.accountRead.irtBalanceRowPresent,true);
+  assert.equal(report.accountRead.freeIrtBalanceAvailable,true);
   assert.equal(report.commissionScheduleAvailable,true);
   assert.equal(report.openOrdersRead.openOrderCount,1);
   assert.equal(report.orderLookupRead.found,false);
@@ -117,10 +119,13 @@ test("performs only three signed GETs and discards all sensitive response fields
   assert.equal(safeAuditSummary(report).makerCommissionBps,40);
   assert.equal(safeAuditSummary(report).takerCommissionBps,40);
   const safe=JSON.stringify(safeAuditSummary(report));
-  for(const privateValue of ["98765.43","3658.12","private-order-id","test-secret","Order does not exist"]) {
+  for(const privateValue of ["98765.43","432100.00000000","3658.12","private-order-id","test-secret","Order does not exist"]) {
     assert.equal(safe.includes(privateValue),false);
   }
   assert.equal(report.balancesExtracted,false);
+  assert.equal(report.accountRead.irtBalanceRowPresent,true);
+  assert.equal(report.accountRead.freeIrtBalanceAvailable,true);
+  assert.equal(report.irtBalanceAmountLogged,false);
   assert.equal(report.ordersSubmitted,false);
   assert.equal(report.cancelAttempted,false);
   assert.equal(report.fundsMoved,false);
