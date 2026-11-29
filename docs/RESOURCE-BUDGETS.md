@@ -39,3 +39,15 @@ These are provider limits, not guarantees against platform incidents, upstream e
 ## Limits of this policy
 
 No configuration can guarantee that quota limits will never be reached. Provider plan changes, other Workers in the account, public traffic, D1 query shapes, exchange API changes, and outages can alter usage. The policy reduces avoidable consumption and keeps a measurable safety margin; it does not promise zero outages or profitable trades.
+
+
+## Live quota and query-plan recheck — 2026-11-29 09:39 UTC
+
+- Observability usage was 4,068 events at the measurement point (about 2.0% of the 200,000/day allowance); status remained `normal`. Breakdown: `tabdeal-mvp-shadow` 3,233, `affilio-minute-dispatcher` 810, `goushibaaz-trend-scout` 16, and `affiliate-deal-radar` 9.
+- The Tabdeal D1 database was 9,850,880 bytes (about 9.39 MiB) after adding two indexes. Daily D1 usage at the measurement point was 1,864,038 rows read (37.3% of 5 million) and 25,673 rows written (25.7% of 100,000). This is a material read budget to monitor; it is not evidence that the limit has already been reached.
+- The largest observed read families before the index change were the 240-candle window used by Paper evaluation (457,163 rows across 1,904 calls), recent candle-window reconciliation (379,105 rows across 1,579 calls), pending Markout lookup (232,708 rows), and repeated Paper aggregation (216,747 rows).
+- Production query plans initially showed a full scan for 30-day Paper retention and a temporary sort when finding unresolved Markouts. The production database now has `idx_tabdeal_local_paper_retention(candle_open_ms)` and the partial `idx_tabdeal_local_paper_markout_pending(symbol,candle_open_ms)` for eligible rows whose 60-minute Markout is unresolved. Post-change `EXPLAIN QUERY PLAN` confirms indexed range searches for both operations, and the Markout query no longer needs a temporary ORDER BY B-tree.
+- The existing repository migration `0007_tabdeal_local_paper_retention_index.sql` had not been reflected in the live D1 schema at the time of this check; its retention index was therefore reconciled directly in production. Migration `0009_tabdeal_local_paper_markout_pending_index.sql` records the additional partial index for repeatable deployment.
+- Non-trading Workers were already configured with 10% log sampling and invocation logs disabled. The Tabdeal Worker intentionally remains at 100% log sampling and full invocation logs. Do not reduce its diagnostics unless the account approaches the early-warning threshold.
+- The Affilio dispatcher now uses `*/2,3,13,23,33,43,53 * * * *`: even-minute polling remains available for OfferChin due-work checks, and the additional minute marks satisfy its Goushibaaz/Filo dispatch condition (`minute % 5 === 3`). This corrects the former every-10-minute schedule, which ran at minute values that never satisfied the Filo condition.
+
