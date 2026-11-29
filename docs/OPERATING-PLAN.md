@@ -313,3 +313,12 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - Audited the production query plans for both the unresolved Markout queue and the 60-minute pending-observation gate. Both use the existing composite index `idx_tabdeal_local_paper_pending`; the partial `idx_tabdeal_local_paper_markout_pending` was not selected.
 - Removed the unused partial index in production and recorded the reproducible change in migration `0011_drop_unused_paper_markout_index.sql`. Rechecked both plans after removal; they continue to use the composite index with bounded indexed searches.
 - No signal, fee, data-quality, risk, poll-cadence, or order-execution logic changed. Live trading remains disabled; the forward-Paper portfolio has no events or open position at this check.
+
+
+## Worker v27 — delayed Paper evaluation recovery — 2026-11-29
+
+- Fixed a scheduling race where a symbol that had not exposed its final closed minute bar by the first five-minute Cron boundary could miss that evaluation until the next boundary.
+- Each successful poll now retries the exact latest five-minute evaluation candle; it must exist as a closed one-minute candle and be no more than 120 seconds past its close. Indicator input is bounded at that candle, so future candles cannot leak into the signal.
+- The persistent Paper portfolio is run immediately after a new symbol evaluation is recorded, in addition to the normal five-minute cadence. Existing data-quality, fee, spread, depth, signal-age and risk gates are unchanged.
+- Production Worker v27 is active at 100%; CI passed. D1 and three secret bindings, 100% observability sampling, invocation logs, and the every-minute Cron were verified after upload. Live trading remains disabled.
+- Cloudflare D1 usage and other projects' schedules were audited; current consumption did not justify reducing Goushibaaz or OfferChin resources.
