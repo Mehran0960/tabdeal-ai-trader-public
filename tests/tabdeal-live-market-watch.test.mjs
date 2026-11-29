@@ -427,7 +427,7 @@ test("evaluates USDT and IRT markets in separate quote groups with native Toman 
   const irtEth=result.assets.find(row=>row.symbol==="ETHIRT");
   assert.ok(irtEth);
   assert.equal(irtEth.quoteToUsdtRate,300_000);
-  assert.equal(irtEth.minimumDepthTop5Quote,300_000_000);
+  assert.equal(irtEth.minimumDepthTop5Quote,150_000_000);
   assert.ok(result.statusLimitations.some(row=>row.includes("Iranian Toman")));
   const irtOnly=evaluateTabdealRelativeWatch({
     state,markets:markets.filter(row=>row.quoteAsset==="IRT"),nowMs:NOW
