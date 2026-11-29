@@ -183,7 +183,7 @@ async function main(){
   };
   const observations=[];
   const persistResults=[];
-  let latestEvaluation=null;
+  let latestEvaluation=null,checkpointSequence=0;
   const ackWaiters=new Map();
   let nextSubscriptionRequestId=1000;
   let activeSocket=null,stopping=false,connectionTimer=null,reconnectTimer=null;
@@ -380,7 +380,7 @@ async function main(){
       if(latestEvaluation){
         const runId=String(process.env.GITHUB_RUN_ID||"local-watch");
         const runAttempt=String(process.env.GITHUB_RUN_ATTEMPT||"1");
-        const captureId=runId+":"+runAttempt+":"+Math.floor(checkpointAtMs/60_000);
+        const captureId=runId+":"+runAttempt+":"+(checkpointSequence++)+":"+Math.floor(checkpointAtMs/60_000);
         marketSnapshot=buildTabdealPointInTimeMarketSnapshot({
           universe:universe.universe,markets:universe.markets,stats,state,
           evaluation:latestEvaluation,nowMs:checkpointAtMs,captureId,
