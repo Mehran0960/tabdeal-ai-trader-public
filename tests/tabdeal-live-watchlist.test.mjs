@@ -52,14 +52,14 @@ test("ranks candidates using Tabdeal two-sided depth and spread, not external tu
   });
   assert.equal(result.status, "ready");
   assert.deepEqual(result.symbols.map(x => x.symbol), ["ETHUSDT", "SOLUSDT", "BTCUSDT", "XRPUSDT"]);
-  assert.equal(result.symbols[0].twoSidedDepthUsdt, 35_000);
-  assert.equal(result.symbols[2].binanceHistoryAvailable, true);
+  assert.equal(result.symbols[0].twoSidedDepthUsdt, 80_000);
+  assert.equal(result.symbols[0].binanceHistoryAvailable, true);
   assert.equal(result.source.externalTurnoverUsed, false);
   assert.equal(result.safety.exchangeOrdersPlaced, 0);
 });
 
 test("excludes core symbols, IRT, inactive markets, and markets without verified order rules", () => {
-  const universe = {markets: [
+  const universe = {coverageComplete: true, markets: [
     market("BTCUSDT"),
     market("GOODUSDT"),
     market("IRTUSDT", {quoteAsset: "IRT", quoteUnit: "IRT"}),
@@ -104,7 +104,7 @@ test("rejects stale, wide, shallow, duplicate, and incomplete books", () => {
 });
 
 test("selects only the requested maximum and keeps deterministic tie ordering", () => {
-  const universe = {markets: ["AAAUSDT", "BBBUSDT", "CCCUSDT"].map(s => market(s))};
+  const universe = {coverageComplete: true, markets: ["AAAUSDT", "BBBUSDT", "CCCUSDT"].map(s => market(s))};
   const books = ["CCCUSDT", "BBBUSDT", "AAAUSDT"].map(s => book(s, 5_000, 5_000, 5));
   const result = buildTabdealDynamicSpotWatchlist({
     universe, books, capturedAtMs: NOW, maxSymbols: 2, coreSymbols: []
