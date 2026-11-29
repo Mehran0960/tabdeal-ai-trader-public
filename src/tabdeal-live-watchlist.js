@@ -2,7 +2,7 @@ const DEFAULT_TABDEAL_API_BASE = "https://api1.tabdeal.org/r/api/v1";
 
 export const TABDEAL_DYNAMIC_WATCHLIST_POLICY = Object.freeze({
   maxSymbols: 20,
-  maxBookCandidates: 60,
+  maxBookCandidates: 200,
   maxBookAgeMs: 15 * 60_000,
   maxSpreadBps: 35,
   minTwoSidedTopFiveDepthUsdt: 1_000,
@@ -422,7 +422,7 @@ export async function collectTabdealRecentTradeActivity({
   maxRetries = 2,
   tradeLimit = TABDEAL_DYNAMIC_WATCHLIST_POLICY.tradeLimit
 } = {}) {
-  if (!Array.isArray(symbols) || symbols.length > 100 ||
+  if (!Array.isArray(symbols) || symbols.length > 600 ||
       symbols.some(value => !/^[A-Z0-9]{3,30}$/.test(String(value).trim().toUpperCase())) ||
       new Set(symbols.map(value => String(value).trim().toUpperCase())).size !== symbols.length ||
       typeof fetchImpl !== "function" || !Number.isSafeInteger(requestSpacingMs) ||
