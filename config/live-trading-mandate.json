@@ -3,7 +3,7 @@
   "authorization": {
     "status": "granted",
     "recordedAt": "2026-11-29",
-    "recordedFrom": "explicit owner instruction in the ChatGPT conversation",
+    "recordedFrom": "explicit owner instruction authorizing autonomous BUY and SELL execution across Tabdeal Spot USDT and IRT markets",
     "scope": [
       "BUY",
       "SELL"
@@ -18,7 +18,8 @@
     "accountType": "SPOT",
     "capitalSource": "existing_free_spot_balances_only",
     "quoteAssets": [
-      "USDT"
+      "USDT",
+      "IRT"
     ],
     "projectWideFixedPerOrderQuoteNotionalCap": null,
     "referenceQuoteNotional": {
@@ -31,7 +32,17 @@
       "LIMIT",
       "MARKET"
     ],
-    "marketOrderRequiresFreshBookWalkAndSlippageCheck": true
+    "marketOrderRequiresFreshBookWalkAndSlippageCheck": true,
+    "quoteAssetUnits": {
+      "USDT": "USDT",
+      "IRT": "TOMAN"
+    },
+    "irtLiveExecutionPreconditions": [
+      "read_only_private_balance_check_confirms_actual_account_asset_code_and_available_irt_balance",
+      "per_symbol_exchange_info_confirms_spot_status_market_order_support_and_lot_tick_min_notional_filters",
+      "native_toman_prices_and_notionals_are_used_without_rial_x10_conversion",
+      "fresh_local_order_book_walk_confirms_spread_depth_slippage_and_fee_budget"
+    ]
   },
   "riskLimits": {
     "maxPlannedLossPerEntryPctEquity": 0.25,
@@ -62,7 +73,9 @@
       "tabdeal_order_book_and_execution_semantics_verified",
       "multi_asset_portfolio_risk_allocator_audited",
       "buy_sell_partial_fill_and_uncertain_submission_recovery_tests_pass",
-      "kill_switch_and_operational_monitoring_tests_pass"
+      "kill_switch_and_operational_monitoring_tests_pass",
+      "irt_account_asset_code_and_available_balance_verified_read_only",
+      "irt_native_toman_order_quantity_and_pair_specific_market_order_semantics_verified"
     ]
   },
   "legacyHelpers": {
