@@ -76,3 +76,9 @@ A successful public Trades poll may return a non-empty page containing only alre
 The reconciler may add a zero-volume no_trade candle only when consecutive polls are no more than 90 seconds apart, the continuity epoch is unchanged, and the previous minute is a closed complete or no_trade candle with a valid positive close. It never fabricates a new actual trade or changes the stored last-actual-trade timestamp. It refuses to bridge longer outages or epoch conflicts.
 
 **Paper eligibility remains strict:** a recently polled but inactive market can now have continuous candle coverage and still be blocked by the independent last-actual-trade, trade-count, coverage-ratio, trend, order-book, and risk gates. A no_trade candle is data continuity, not a buy signal.
+
+## Post-v26 runtime verification (2026-11-29 10:42 UTC)
+
+Worker v26's scheduled execution was confirmed at 10:38 and 10:39 UTC. The bounded no-trade repair added fresh zero-volume candles when a contiguous prior-minute anchor existed. A one-time recent-trade backfill then restored 240 closed, minute-contiguous bars on SOLUSDT, XRPUSDT, PAXGUSDT, DOGEUSDT, and SUIUSDT. Each window has one continuity epoch and zero minute gaps.
+
+BTCUSDT and ETHUSDT still show 227/240 bars and 10/8 gaps in the latest rolling window. Paper remains blocked for them; a new contiguous window must form without relaxing the 240-bar requirement. PAXG, DOGE, SUI and any other low-activity assets may also remain blocked by actual-trade freshness or trade-density gates even after candle coverage is restored.
