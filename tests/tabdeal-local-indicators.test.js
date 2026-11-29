@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   computeTabdealLocalIndicators,
+  classifyTabdealIrtBalancedSignal,
   emaSeries,
   rsiWilder,
   assessTabdealLocalPaperBook,
@@ -154,4 +155,40 @@ test("paper markout subtracts round-trip fees and conservative exit costs",()=>{
   assert.ok(low.netReturnBps>high.netReturnBps);
   assert.ok(low.netReturnBps<low.grossReturnBps);
   assert.ok(low.modeledExitPrice<102);
+});
+
+
+test("balanced IRT candidate accepts early bullish recovery without EMA50 alignment or positive MACD level",()=>{
+  const result=classifyTabdealIrtBalancedSignal({
+    status:"ready",
+    dataQuality:{status:"usable"},
+    indicators:{
+      latestClose:101,
+      ema9:100,
+      ema9Previous:99.9,
+      ema21:101.2,
+      rsi14:51,
+      atrPct:0.10,
+      macdHistogram:-0.10,
+      macdHistogramPrevious:-0.20,
+      fiveMinuteTrend:"bullish"
+    }
+  });
+  assert.equal(result.signal,"BUY_CANDIDATE");
+  assert.equal(result.strategyVersion,"ema9-21-5m-rsi14-macd-recovery-irt-v2");
+});
+
+test("balanced IRT candidate keeps data-quality, RSI, and volatility gates",()=>{
+  const base={
+    status:"ready",
+    dataQuality:{status:"usable"},
+    indicators:{
+      latestClose:101,ema9:100,ema9Previous:99.9,ema21:101.2,
+      rsi14:51,atrPct:0.10,macdHistogram:-0.10,
+      macdHistogramPrevious:-0.20,fiveMinuteTrend:"bullish"
+    }
+  };
+  assert.equal(classifyTabdealIrtBalancedSignal({...base,dataQuality:{status:"degraded"}}).signal,"WAIT");
+  assert.equal(classifyTabdealIrtBalancedSignal({...base,indicators:{...base.indicators,rsi14:80}}).signal,"WAIT");
+  assert.equal(classifyTabdealIrtBalancedSignal({...base,indicators:{...base.indicators,atrPct:1.5}}).signal,"WAIT");
 });

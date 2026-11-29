@@ -549,7 +549,7 @@ test("IRT local forward-paper capture records a Toman WAIT row without private a
   const insert=writes.find(row=>row.sql.startsWith("INSERT OR IGNORE INTO tabdeal_irt_local_paper_signals"));
   assert.ok(insert);
   assert.equal(insert.params[0],"ETHIRT");
-  assert.equal(insert.params[1],"ema9-21-50-rsi14-macd-5m-irt-v1");
+  assert.equal(insert.params[1],"ema9-21-5m-rsi14-macd-recovery-irt-v2");
   assert.equal(insert.params[5],"WAIT");
   assert.equal(insert.params[7],0);
   assert.equal(insert.params[9],null);
@@ -563,7 +563,7 @@ test("IRT local markouts use the separate IRT table and actual trade-time exits"
       const statement={
         bind(...params){writes.push({sql,params});return statement;},
         async all(){return {results:[{
-          symbol:"ETHIRT",strategy_version:"ema9-21-50-rsi14-macd-5m-irt-v1",
+          symbol:"ETHIRT",strategy_version:"ema9-21-5m-rsi14-macd-recovery-irt-v2",
           candle_open_ms:base,entry_price:500_000_000,entry_spread_bps:2,
           entry_observed_at_ms:base+90_000,reference_notional_irt:15_000_000
         }]};}
