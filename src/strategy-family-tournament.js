@@ -4,7 +4,7 @@ const EPS = 1e-12;
 
 export const STRATEGY_TOURNAMENT_POLICY = Object.freeze({
   interval: "4h", intervalMs: INTERVAL_MS,
-  minimumAlignedBars: MIN_BARS, minimumSymbols: 3, maximumSymbols: 20,
+  minimumAlignedBars: MIN_BARS, minimumSymbols: 3, maximumSymbols: 400,
   minimumHistoryBarsForDynamicUniverse: 2_000,
   discoveryFraction: 0.70, relativeLookbackBars: 60, relativeZWindowBars: 120,
   momentumLookbackBars: 60, volatilityLookbackBars: 30,
