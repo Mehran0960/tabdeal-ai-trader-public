@@ -46,3 +46,13 @@ All families may hold USDT cash when no eligible asset exists. None uses leverag
 - The model is a research comparison, not a forecast or expected daily return.
 - The mean-reversion family is a pre-registered research hypothesis, not a copied external signal or a live recommendation. Its RSI/VWAP indicators use completed candles only and backtest execution occurs at the next bar open.
 - No private account data or credentials are read; no exchange orders are submitted; no funds move; live trading and Paper trading remain disabled by this tournament.
+
+## Latest five-family OOS result — 2026-11-29
+
+- Tournament run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46216933072
+- The updated tournament ran five pre-registered long-only Spot families across three cost cases (15 hypotheses) on 20 synchronized 4h markets, with 2,529 aligned closed bars and 759 fixed OOS bars.
+- No family passed all gates. FDR q-values were approximately 0.99992. The current-liquidity universe was selected retrospectively from today's book samples, so Paper review was additionally blocked by `retrospective_local_liquidity_selection_bias`.
+- Mean-reversion Spot (rising EMA(200), Cutler RSI(2) ≤ 5, close ≥0.30% below rolling VWAP(20), exit on SMA(5)/RSI(2)/trend/6-bar maximum hold) returned -52.75% in the base cost case, -75.48% moderate, and -93.41% severe. Base-case max drawdown was 54.02%; OOS outperformance windows 36%; FDR q≈0.99992. It is rejected for now.
+- All four existing families also returned negative net results in all three cost cases. Do not select or tune a family based on this OOS sample; a fresh pre-registered hypothesis and an untouched validation period would be required.
+- The tournament used public history only: no private account data, no Paper execution, no exchange order, and no movement of funds.
+
