@@ -382,6 +382,8 @@ const TRADE_STREAM_SYMBOL = "BTCUSDT";
 export const TABDEAL_PAPER_WATCHLIST = Object.freeze(["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "PAXGUSDT", "DOGEUSDT"]);
 
 const DYNAMIC_WATCHLIST_REFRESH_MS = 15 * 60_000;
+const MAX_DYNAMIC_PAPER_SYMBOLS = 2;
+const MAX_CONCURRENT_MARKET_POLLS = 6;
 const DYNAMIC_WATCHLIST_FETCH_TIMEOUT_MS = 6_000;
 
 function normalizeTabdealPaperSymbols(input) {
@@ -395,16 +397,32 @@ function normalizeTabdealPaperSymbols(input) {
   return symbols;
 }
 
-function buildTabdealPaperWatchlist(dynamicSymbols = [], positionSymbol = null) {
+export function buildTabdealPaperWatchlist(dynamicSymbols = [], positionSymbol = null) {
   const symbols = [...TABDEAL_PAPER_WATCHLIST];
-  for (const symbol of normalizeTabdealPaperSymbols(dynamicSymbols)) {
-    if (!symbols.includes(symbol)) symbols.push(symbol);
-  }
+  const additions = [];
   const position = String(positionSymbol ?? "").trim().toUpperCase();
+  // Keep the currently held Paper asset ahead of fresh discovery candidates.
   if (/^[A-Z0-9]{2,26}USDT$/.test(position) && !symbols.includes(position)) {
-    symbols.push(position);
+    additions.push(position);
   }
-  return symbols;
+  for (const symbol of normalizeTabdealPaperSymbols(dynamicSymbols)) {
+    if (symbols.includes(symbol) || additions.includes(symbol)) continue;
+    additions.push(symbol);
+    if (additions.length >= MAX_DYNAMIC_PAPER_SYMBOLS) break;
+  }
+  return [...symbols, ...additions.slice(0, MAX_DYNAMIC_PAPER_SYMBOLS)];
+}
+
+export function chunkTabdealPaperSymbols(symbols, batchSize = MAX_CONCURRENT_MARKET_POLLS) {
+  if (!Array.isArray(symbols) || !Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 6) {
+    throw new Error("tabdeal_paper_symbol_batch_invalid");
+  }
+  const normalized = normalizeTabdealPaperSymbols(symbols);
+  const chunks = [];
+  for (let offset = 0; offset < normalized.length; offset += batchSize) {
+    chunks.push(normalized.slice(offset, offset + batchSize));
+  }
+  return chunks;
 }
 
 export async function readTabdealDynamicWatchlist(env, {
@@ -1779,41 +1797,43 @@ export default {
       positionSymbol: operationalWatchlist.positionSymbol || null,
       lastErrorCode: operationalWatchlist.lastErrorCode || null
     }));
-    const symbolTasks = activeSymbols.map(async symbol => {
-      let poll;
-      try {
-        poll = await pollTabdealSpotTrades(env, {symbol, allowedSymbols: activeSymbols});
-      } catch (error) {
-        console.error("tabdeal_spot_trade_poll_failed", JSON.stringify({
-          symbol, error: String(error?.message || error)
-        }));
-        return;
-      }
-      if (!["captured", "no_new_trades", "stale_latest_trade"].includes(poll.status)) {
-        console.warn("tabdeal_local_paper_skipped_after_poll", JSON.stringify({
-          symbol, pollStatus: poll.status
-        }));
-        return;
-      }
-      try {
-        const result = await runTabdealLocalPaperCapture(env, {symbol, allowedSymbols: activeSymbols});
-        console.info("TABDEAL_LOCAL_PAPER_EVALUATION " + JSON.stringify({
-          symbol,
-          status: result.status,
-          signal: result.signal || "WAIT",
-          reason: result.reason || null,
-          candleCloseAt: result.indicators?.latestCandleCloseAt || null,
-          paperEntryRecorded: result.paper?.eligibleEntryRecorded === true,
-          evaluationCount: result.paper?.summary?.evaluation_count ?? null
-        }));
-      } catch (error) {
-        console.error("tabdeal_local_paper_capture_failed", JSON.stringify({
-          symbol, error: String(error?.message || error)
-        }));
-      }
-    });
-
-    await Promise.allSettled(symbolTasks);
+    const symbolBatches = chunkTabdealPaperSymbols(activeSymbols, MAX_CONCURRENT_MARKET_POLLS);
+    for (const batch of symbolBatches) {
+      const symbolTasks = batch.map(async symbol => {
+        let poll;
+        try {
+          poll = await pollTabdealSpotTrades(env, {symbol, allowedSymbols: activeSymbols});
+        } catch (error) {
+          console.error("tabdeal_spot_trade_poll_failed", JSON.stringify({
+            symbol, error: String(error?.message || error)
+          }));
+          return;
+        }
+        if (!["captured", "no_new_trades", "stale_latest_trade"].includes(poll.status)) {
+          console.warn("tabdeal_local_paper_skipped_after_poll", JSON.stringify({
+            symbol, pollStatus: poll.status
+          }));
+          return;
+        }
+        try {
+          const result = await runTabdealLocalPaperCapture(env, {symbol, allowedSymbols: activeSymbols});
+          console.info("TABDEAL_LOCAL_PAPER_EVALUATION " + JSON.stringify({
+            symbol,
+            status: result.status,
+            signal: result.signal || "WAIT",
+            reason: result.reason || null,
+            candleCloseAt: result.indicators?.latestCandleCloseAt || null,
+            paperEntryRecorded: result.paper?.eligibleEntryRecorded === true,
+            evaluationCount: result.paper?.summary?.evaluation_count ?? null
+          }));
+        } catch (error) {
+          console.error("tabdeal_local_paper_capture_failed", JSON.stringify({
+            symbol, error: String(error?.message || error)
+          }));
+        }
+      });
+      await Promise.allSettled(symbolTasks);
+    }
     if (shouldRunTabdealDailyRetention(event)) {
       try {
         const deleted = await runTabdealPaperRetention(env);
