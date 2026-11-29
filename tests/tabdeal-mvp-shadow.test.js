@@ -478,11 +478,11 @@ test("IRT capture canary is capped to one Toman symbol and remains separate from
 
 test("IRT depth threshold is converted from USDT using the fresh USDTIRT midpoint without x10 scaling",()=>{
   const bridge={bids:[["299950","10"]],asks:[["299951","10"]]};
-  assert.equal(TABDEAL_IRT_MIN_SIDE_DEPTH_USDT,250);
+  assert.equal(TABDEAL_IRT_MIN_SIDE_DEPTH_USDT,25);
   const floor=getTabdealIrtDepthFloor(bridge);
   assert.equal(floor.usable,true);
   assert.equal(floor.midPriceIrt,299950.5);
-  assert.equal(floor.minSideDepthQuoteIrt,74987625);
+  assert.equal(floor.minSideDepthQuoteIrt,7498762.5);
   assert.ok(floor.minSideDepthQuoteIrt<80_000_000);
   assert.equal(getTabdealIrtDepthFloor({
     bids:[["299000","10"]],asks:[["301000","10"]]
@@ -566,7 +566,7 @@ test("IRT local markouts use the separate IRT table and actual trade-time exits"
         async all(){return {results:[{
           symbol:"ETHIRT",strategy_version:"ema9-21-5m-rsi14-macd-recovery-irt-v2",
           candle_open_ms:base,entry_price:500_000_000,entry_spread_bps:2,
-          entry_observed_at_ms:base+90_000,reference_notional_irt:15_000_000
+          entry_observed_at_ms:base+90_000,reference_notional_irt:1_500_000
         }]};}
       };
       return statement;
