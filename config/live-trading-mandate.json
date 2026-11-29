@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "authorization": {
+    "status": "granted",
+    "recordedAt": "2026-11-29",
+    "recordedFrom": "explicit owner instruction in the ChatGPT conversation",
+    "scope": [
+      "BUY",
+      "SELL"
+    ],
+    "perOrderConfirmationRequired": false,
+    "validUntil": "revoked_or_replaced_by_owner"
+  },
+  "execution": {
+    "venueAllowlist": [
+      "tabdeal"
+    ],
+    "accountType": "SPOT",
+    "capitalSource": "existing_free_spot_balances_only",
+    "quoteAssets": [
+      "USDT"
+    ],
+    "projectWideFixedPerOrderQuoteNotionalCap": null,
+    "referenceQuoteNotional": {
+      "amount": "1.50000000",
+      "asset": "USDT",
+      "role": "historical_reference_only"
+    },
+    "sizingMode": "dynamic_portfolio_risk_budget",
+    "orderTypes": [
+      "LIMIT",
+      "MARKET"
+    ],
+    "marketOrderRequiresFreshBookWalkAndSlippageCheck": true
+  },
+  "riskLimits": {
+    "maxPlannedLossPerEntryPctEquity": 0.25,
+    "maxGrossExposurePctEquity": 20,
+    "dailyLossStopPctEquity": 2,
+    "portfolioDrawdownStopPct": 20
+  },
+  "exclusions": [
+    "MARGIN",
+    "FUTURES",
+    "PERPETUALS",
+    "LEVERAGE",
+    "SHORT_SELLING",
+    "BORROWING",
+    "LOANS",
+    "DEPOSITS",
+    "WITHDRAWALS",
+    "TRANSFERS",
+    "API_PERMISSION_CHANGES",
+    "EXTERNAL_VENUE_EXECUTION"
+  ],
+  "activation": {
+    "automaticLiveTradingEnabled": false,
+    "reason": "No strategy family had passed the latest out-of-sample gates as of 2026-11-29; prospective validation and audited multi-asset execution remain required.",
+    "enableOnlyAfter": [
+      "prospective_after_cost_paper_validation_and_untouched_oos_pass",
+      "point_in_time_market_universe_and_data_quality_pass",
+      "tabdeal_order_book_and_execution_semantics_verified",
+      "multi_asset_portfolio_risk_allocator_audited",
+      "buy_sell_partial_fill_and_uncertain_submission_recovery_tests_pass",
+      "kill_switch_and_operational_monitoring_tests_pass"
+    ]
+  },
+  "legacyHelpers": {
+    "btcUsdtOneShotBuy": {
+      "workflowDefaultQuoteNotional": "1.50000000",
+      "scriptSupportsQuoteAmountEnvironmentOverride": true,
+      "workflowExposesQuoteAmountInput": false,
+      "manualPerRunConfirmationStillRequired": true,
+      "notProjectWidePolicy": true
+    }
+  }
+}

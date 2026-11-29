@@ -6,7 +6,8 @@ import {pathToFileURL} from "node:url";
 const API_BASE = "https://api1.tabdeal.org";
 export const ONE_SHOT_SYMBOL = "BTCUSDT";
 export const ONE_SHOT_QUOTE_ASSET = "USDT";
-export const ONE_SHOT_QUOTE_AMOUNT = "1.50000000";
+export const DEFAULT_ONE_SHOT_QUOTE_AMOUNT = "1.50000000";
+export const ONE_SHOT_QUOTE_AMOUNT = DEFAULT_ONE_SHOT_QUOTE_AMOUNT;
 export const ONE_SHOT_CLIENT_ID_PREFIX = "t1shot-btcusdt-";
 const ONE_SHOT_LOCK_TAG_PREFIX = "tabdeal-one-shot-buy-";
 const MAX_SPREAD_BPS = 30;
@@ -105,6 +106,14 @@ function unitsDecimal(value, precision) {
   const fraction = (value % base).toString().padStart(precision, "0");
   return precision ? whole.toString() + "." + fraction : whole.toString();
 }
+
+function normalizeQuoteAmount(value) {
+  const raw = String(value ?? "").trim();
+  if (!DECIMAL.test(raw) || !positive(raw)) throw new Error("quote_amount_invalid");
+  const units = decimalUnits(raw, 8);
+  if (units <= 0n) throw new Error("quote_amount_invalid");
+  return unitsDecimal(units, 8);
+}
 function limitBuyForQuoteBudget({
   symbolInfo, asks, bestAskText, quoteBudget, maxTotalDebitQuote, commissionBps
 }) {
@@ -177,7 +186,7 @@ function limitBuyForQuoteBudget({
   const notionalDenominator = scale;
   const maxQuoteUnits = decimalUnits(quoteBudget, 8);
   if (notionalNumerator > maxQuoteUnits * notionalDenominator) {
-    throw new Error("limit_order_notional_exceeds_quote_cap");
+    throw new Error("limit_order_notional_exceeds_quote_budget");
   }
 
   const feeDenominator = notionalDenominator * 10_000n;
@@ -186,7 +195,7 @@ function limitBuyForQuoteBudget({
   const estimatedTotalDebit = unitsDecimal(estimatedTotalDebitUnits, 8);
   const totalDebit = Number(estimatedTotalDebit);
   if (!Number.isFinite(totalDebit) || totalDebit > Number(maxTotalDebitQuote)) {
-    throw new Error("estimated_total_debit_exceeds_trade_cap");
+    throw new Error("estimated_total_debit_exceeds_quote_budget");
   }
 
   const roundedNotionalUnits = (notionalNumerator + notionalDenominator / 2n) / notionalDenominator;
@@ -225,7 +234,7 @@ function limitBuyForQuoteBudget({
   };
 }
 
-function buildPreflight({symbolInfo, depth, account, openOrders}) {
+function buildPreflight({symbolInfo, depth, account, openOrders, quoteAmount}) {
   if (!isRecord(symbolInfo) || symbolInfo.symbol !== ONE_SHOT_SYMBOL) {
     throw new Error("btc_usdt_symbol_missing");
   }
@@ -249,7 +258,7 @@ function buildPreflight({symbolInfo, depth, account, openOrders}) {
   const freeUsdtString = usdt?.free === undefined ? "0" : String(usdt.free);
   const freeUsdtUnits = decimalUnits(freeUsdtString, 8);
   const freeUsdt = Number(unitsDecimal(freeUsdtUnits, 8));
-  const quoteBudget = ONE_SHOT_QUOTE_AMOUNT;
+  const quoteBudget = normalizeQuoteAmount(quoteAmount);
   if (!Number.isFinite(freeUsdt) || freeUsdt + 1e-12 < Number(quoteBudget)) {
     throw new Error("free_usdt_below_quote_budget");
   }
@@ -439,13 +448,14 @@ export async function runTabdealOneShotBuy({
   githubToken = process.env.GITHUB_TOKEN,
   repository = process.env.GITHUB_REPOSITORY,
   commitSha = process.env.GITHUB_SHA,
-  claimLock = claimOneShotExecutionLock
+  claimLock = claimOneShotExecutionLock,
+  quoteAmount = process.env.TABDEAL_ONE_SHOT_QUOTE_AMOUNT ?? DEFAULT_ONE_SHOT_QUOTE_AMOUNT
 } = {}) {
   const base = {
     checkedAt: new Date().toISOString(),
     symbol: ONE_SHOT_SYMBOL,
     quoteAsset: ONE_SHOT_QUOTE_ASSET,
-    quoteAmountInput: ONE_SHOT_QUOTE_AMOUNT,
+    quoteAmountInput: String(quoteAmount ?? DEFAULT_ONE_SHOT_QUOTE_AMOUNT),
     side: "BUY",
     orderType: "MARKET",
     automaticRetry: false,
@@ -453,6 +463,14 @@ export async function runTabdealOneShotBuy({
     cancellationSent: false,
     withdrawalOrTransferSent: false
   };
+  let normalizedQuoteAmount;
+  try {
+    normalizedQuoteAmount = normalizeQuoteAmount(quoteAmount);
+    base.quoteAmountInput = normalizedQuoteAmount;
+  } catch (error) {
+    return {...base, result: "quote_amount_invalid",
+      reason: String(error?.message || error).slice(0, 100), orderSubmitted: false};
+  }
   if (confirm !== true) return {...base, result: "explicit_workflow_confirmation_missing", orderSubmitted: false};
   if (typeof apiKey !== "string" || !apiKey.trim() ||
       typeof apiSecret !== "string" || !apiSecret.trim()) {
@@ -482,7 +500,8 @@ export async function runTabdealOneShotBuy({
       symbolInfo: info,
       depth,
       account: accountResult.data,
-      openOrders
+      openOrders,
+      quoteAmount: normalizedQuoteAmount
     });
   } catch (error) {
     return {
@@ -592,7 +611,7 @@ export function safeOneShotSummary(report) {
     checkedAt: report.checkedAt,
     symbol: report.symbol,
     quoteAmountInput: report.quoteAmountInput,
-    maxTotalDebitQuoteCap: report.preflight?.maxTotalDebitQuote ?? report.diagnostics?.maxTotalDebitQuote ?? null,
+    maxTotalDebitQuoteBudget: report.preflight?.maxTotalDebitQuote ?? report.diagnostics?.maxTotalDebitQuote ?? null,
     side: report.side,
     orderType: report.preflight?.type ?? report.orderType,
     result: report.result,
