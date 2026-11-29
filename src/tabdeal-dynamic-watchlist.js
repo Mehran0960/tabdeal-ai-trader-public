@@ -1,6 +1,7 @@
 export const TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY = Object.freeze({
   sourceUrl: "https://raw.githubusercontent.com/Mehran0960/tabdeal-ai-trader-public/signal-history/data/dynamic-tabdeal-rotation-universe/latest-watchlist.json",
   maxSymbols: 20,
+  maxRuntimeSymbols: 2,
   maxAgeMs: 8 * 60 * 60_000,
   maxFutureSkewMs: 30_000,
   maxBookAgeMs: 15 * 60_000,
@@ -107,7 +108,7 @@ export function validateTabdealRuntimeWatchlist(payload, {nowMs = Date.now()} = 
     source: "tabdeal_dynamic_local_liquidity_and_trade_activity",
     generatedAtMs,
     validUntilMs,
-    symbols: Object.freeze(symbols),
+    symbols: Object.freeze(symbols.slice(0, policy.maxRuntimeSymbols)),
     executionAllowed: false,
     liveTradingEnabled: false
   });
