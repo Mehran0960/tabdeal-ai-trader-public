@@ -263,6 +263,11 @@ test("retains two hours of full-market bars and discovers independent momentum, 
     };
   }
   assert.equal(state.barsBySymbol.ETHUSDT.length,120);
+  // ETH remains a discovery candidate even when its current book is too wide
+  // and shallow for an executable Paper entry.
+  state.latestBooks.ETHUSDT.spreadBps=75;
+  state.latestBooks.ETHUSDT.bidDepthTop5Quote=100;
+  state.latestBooks.ETHUSDT.askDepthTop5Quote=100;
   const result=evaluateTabdealRelativeWatch({state,markets,nowMs:NOW});
   assert.ok(result.discoveryCandidates.length>0);
   assert.ok(result.discoveryCandidates.some(row=>
@@ -273,6 +278,16 @@ test("retains two hours of full-market bars and discovers independent momentum, 
     row.family==="15m_midprice_breakout"&&row.symbol==="ETHUSDT"));
   assert.ok(result.discoveryCandidates.some(row=>
     row.family==="volatility_expansion_momentum"&&row.symbol==="SOLUSDT"));
+  const blockedEth=result.discoveryCandidates.find(row=>row.symbol==="ETHUSDT");
+  assert.ok(blockedEth);
+  assert.equal(blockedEth.marketQualityStatus,"blocked_book_quality");
+  assert.equal(blockedEth.executionReadiness.spreadGatePassed,false);
+  assert.equal(blockedEth.executionReadiness.bidDepthGatePassed,false);
+  assert.equal(blockedEth.executionReadiness.askDepthGatePassed,false);
+  assert.deepEqual(blockedEth.executionReadiness.blockedReasons,[
+    "spread_above_discovery_gate","bid_depth_below_discovery_gate","ask_depth_below_discovery_gate"
+  ]);
+  assert.ok(result.discoveryCandidateMarketQualityCounts.blockedByBookQuality>0);
   assert.ok(result.discoveryCandidates.every(row=>
     row.tradeAuthorized===false&&row.requiresActualTradeTapeConfirmation===true));
   assert.equal(result.tradeAuthorized,false);
