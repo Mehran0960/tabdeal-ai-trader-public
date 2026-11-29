@@ -2253,6 +2253,14 @@ export default {
       const result = await runTabdealCloudflareReadOnlyAuthDiagnostic(env);
       return json(result, result.status === "signed_account_read_confirmed" ? 200 : 503);
     }
+    if (url.pathname === "/market-data/irt-health") {
+      const symbol=String(url.searchParams.get("symbol")||TABDEAL_IRT_PAPER_WATCHLIST[0]).trim().toUpperCase();
+      if(!TABDEAL_IRT_PAPER_WATCHLIST.includes(symbol))return json({error:"symbol_not_allowlisted"},400);
+      try{return json({provider:"TABDEAL",market:"SPOT",symbol,quoteAsset:"IRT",quoteUnit:"TOMAN",
+        ...await readTabdealTradeCaptureHealth(env,symbol)});}
+      catch{return json({provider:"TABDEAL",market:"SPOT",symbol,quoteAsset:"IRT",quoteUnit:"TOMAN",
+        status:"unavailable",captureReady:false},503);}
+    }
     if (url.pathname === "/market-data/irt-paper") {
       const symbol=String(url.searchParams.get("symbol")||TABDEAL_IRT_PAPER_WATCHLIST[0]).trim().toUpperCase();
       if(!TABDEAL_IRT_PAPER_WATCHLIST.includes(symbol))return json({error:"symbol_not_allowlisted"},400);
