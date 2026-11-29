@@ -299,3 +299,10 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - Reduced D1 row reads by making 240-minute backfill recovery-only (new continuity epoch or poll gap >90s) and evaluating Paper only every five-minute boundary with duplicate-candle suppression.
 - D1 Free daily row-read exhaustion was observed in production on 2026-11-28. New code directly addresses redundant reads, but full-day consumption must be measured after rollout before declaring the resource issue resolved.
 - Live execution remains disabled because no strategy has passed historical/out-of-sample and prospective Paper promotion gates. Standing BUY/SELL mandate does not override those gates.
+
+
+## Final post-repair verification — 2026-11-29 10:00 UTC
+
+- All seven local USDT Spot Paper symbols now have a continuous 240-minute candle window: zero minute gaps and zero continuity-epoch gaps. The live Worker is v25 and the repair is running under the existing strict freshness/activity gates.
+- The latest BTC evaluation is `WAIT` (`trend_alignment_not_confirmed`) with data quality `usable`; this is an expected no-trade outcome, not a pipeline error. Other low-activity symbols remain blocked when real trade freshness/activity is insufficient.
+- D1 usage is 44.1% of daily reads and 32.6% of daily writes; Observability is 2.1% of its daily event allowance. Quota protection remains below its 70% warning threshold.
