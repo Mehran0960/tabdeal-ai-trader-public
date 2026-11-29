@@ -540,7 +540,7 @@ export async function readTabdealOperationalWatchlist(env, options = {}) {
 const TRADE_STREAM_LIMIT = 1000;
 const TRADE_STREAM_MAX_AGE_MS = 180_000;
 const TRADE_STREAM_LEASE_MS = 45_000;
-export const TABDEAL_TABDEAL_TRADE_STREAM_RETENTION_DAYS = 30;
+export const TABDEAL_TRADE_STREAM_RETENTION_DAYS = 30;
 const TRADE_CANDLE_MS = 60_000;
 
 function tradeId(value) {
