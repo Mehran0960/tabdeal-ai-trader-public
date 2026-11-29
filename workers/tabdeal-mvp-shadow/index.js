@@ -744,10 +744,16 @@ export function buildTabdealRecentTradeCandles(rows, nowMs = Date.now(), windowM
   };
 }
 
+export function getTabdealRecentBackfillWindowOrder(newEpoch, pollGapMs) {
+  const gap = Number(pollGapMs);
+  const requiresFullWindow = Boolean(newEpoch) || !Number.isFinite(gap) || gap < 0 ||
+    gap > 60 * 60_000;
+  return requiresFullWindow ? [240, 60] : [60, 240];
+}
+
 export async function persistTabdealRecentTradeBackfill(env, rows, capturedAtMs, continuityEpoch, lockToken, state, symbol = TRADE_STREAM_SYMBOL) {
-  // The trade poll already maintains candles incrementally. Re-reading up to 240
-  // candle rows every minute is redundant; reconcile the recent window only after
-  // a continuity reset or a missed-poll gap that could have hidden trades.
+  // The trade poll already maintains candles incrementally. Reconcile only after
+  // an epoch reset or a missed-poll gap that could have hidden trades.
   const newEpoch = state.recent_backfill_epoch === null ||
     state.recent_backfill_epoch === undefined ||
     Number(state.recent_backfill_epoch) !== Number(continuityEpoch);
@@ -757,10 +763,17 @@ export async function persistTabdealRecentTradeBackfill(env, rows, capturedAtMs,
     lastSuccessfulPollAtMs <= 0 || pollGapMs < 0 || pollGapMs > 90_000;
   if (!newEpoch && !recoveryNeeded) return 0;
 
-  const fullWindow = buildTabdealRecentTradeCandles(rows, capturedAtMs, 240, continuityEpoch, symbol);
-  const backfill = fullWindow.status === "complete"
-    ? fullWindow
-    : buildTabdealRecentTradeCandles(rows, capturedAtMs, 60, continuityEpoch, symbol);
+  // A 60-minute recovery window comfortably covers ordinary short poll gaps.
+  // New continuity epochs and outages longer than an hour remain 240-minute-first;
+  // if the preferred window is incomplete, always fall back to the wider window.
+  const [preferredWindowMinutes, fallbackWindowMinutes] =
+    getTabdealRecentBackfillWindowOrder(newEpoch, pollGapMs);
+  const preferredWindow = buildTabdealRecentTradeCandles(
+    rows, capturedAtMs, preferredWindowMinutes, continuityEpoch, symbol
+  );
+  const backfill = preferredWindow.status === "complete"
+    ? preferredWindow
+    : buildTabdealRecentTradeCandles(rows, capturedAtMs, fallbackWindowMinutes, continuityEpoch, symbol);
   if (backfill.status !== "complete") return 0;
 
   const existingRows = await env.DB.prepare(
