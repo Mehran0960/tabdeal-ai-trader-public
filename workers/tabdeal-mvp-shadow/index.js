@@ -483,6 +483,12 @@ export async function readTabdealDynamicWatchlist(env, {
         "UPDATE tabdeal_dynamic_watchlist_state SET last_attempt_at_ms=?,last_error_code=? " +
         "WHERE singleton_id=?"
       ).bind(nowMs, code, "active").run().catch(() => {});
+    } else {
+      await env.DB.prepare(
+        "INSERT OR REPLACE INTO tabdeal_dynamic_watchlist_state " +
+        "(singleton_id,watchlist_json,generated_at_ms,valid_until_ms,last_attempt_at_ms,last_error_code) " +
+        "VALUES (?,?,?,?,?,?)"
+      ).bind("active", "{}", 0, 0, nowMs, code).run().catch(() => {});
     }
     return {
       status: cachedFresh ? "cached_refresh_failed" : "core_only",
