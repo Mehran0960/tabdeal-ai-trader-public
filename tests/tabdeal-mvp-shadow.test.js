@@ -516,13 +516,22 @@ test("no-new-trades polling updates only the selected symbol state",async()=>{
     async all(){return {results:[]};}
   };return q;},async batch(){return [];}};
   const result=await pollTabdealSpotTrades({DB:db},{
-    symbol:"ETHUSDT",now:()=>now,
+    symbol:"SUIUSDT",allowedSymbols:["SUIUSDT"],now:()=>now,
     fetchImpl:async()=>({ok:true,json:async()=>[]})
   });
   assert.equal(result.status,"no_new_trades");
   const stateWrite=writes.find(row=>row.sql.includes("SET last_successful_poll_at_ms"));
   assert.ok(stateWrite);
   assert.equal(stateWrite.params.at(-2),"SUIUSDT");
+});
+
+test("dynamic Spot polling remains blocked unless the symbol is in the current allowlist", async()=>{
+  const result=await pollTabdealSpotTrades({DB:{}},{
+    symbol:"SUIUSDT",allowedSymbols:TABDEAL_PAPER_WATCHLIST,
+    fetchImpl:async()=>{throw new Error("must_not_fetch");}
+  });
+  assert.equal(result.status,"symbol_not_allowlisted");
+  assert.equal(result.symbol,"SUIUSDT");
 });
 
 
