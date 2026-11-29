@@ -5,7 +5,7 @@
 - The first IRT capture canary is `ETHIRT` only. It is intentionally capped at one symbol to keep the shared D1 read/write budget bounded.
 - Tabdeal Spot `quoteAsset=IRT` is native Toman. Prices, trade turnover, depth, entry notional, quantities and markouts are stored in their native units; no x10 conversion is applied.
 - Trade tape and 1-minute candles reuse the symbol-keyed market-data tables. IRT signal and forward-markout observations go to `tabdeal_irt_local_paper_signals`, whose notional column is `reference_notional_irt`. They never enter the USDT-labelled local Paper table or the USDT forward portfolio.
-- The `USDTIRT` pair is used only as a fresh conversion bridge for a quote-denominated depth floor. The 250 USDT equivalent is multiplied by the current USDTIRT midpoint to derive a Toman depth threshold. This does not convert an ETHIRT price, trade, balance or PnL to USDT.
+- The `USDTIRT` pair is used only as a fresh conversion bridge for a quote-denominated depth floor. The 25 USDT equivalent is multiplied by the current USDTIRT midpoint to derive a Toman depth threshold. This does not convert an ETHIRT price, trade, balance or PnL to USDT.
 
 ## Entry observation gates
 
@@ -13,16 +13,16 @@ A forward-Paper entry observation is recorded only when all checks pass:
 
 1. The symbol is in the explicit one-symbol IRT allowlist and Tabdeal's current exchangeInfo shows it as `TRADING`, Spot-enabled, quote asset `IRT`, with valid LOT_SIZE, PRICE_FILTER and MIN_NOTIONAL fields.
 2. The USDTIRT bridge book is valid and its spread is no more than 5 bps.
-3. The IRT symbol's REST book spread is no more than 30 bps and both sides have at least 250 USDT-equivalent visible depth inside 25 bps (five times the approximately 50 USDT reference ticket at the current bridge rate).
+3. The IRT symbol's REST book spread is no more than 30 bps and both sides have at least 25 USDT-equivalent visible depth inside 25 bps (five times the approximately 5 USDT micro-ticket at the current bridge rate).
 4. The local strategy has 240 usable one-minute trade-derived candles and the five-minute evaluation is fresh.
-5. The proposed Toman notional (15,000,000 IRT reference size) can be rounded down to the actual LOT_SIZE step, rounded up to the PRICE_FILTER tick and still clears the exchange MIN_NOTIONAL.
+5. The proposed Toman notional (1,500,000 IRT micro reference size) can be rounded down to the actual LOT_SIZE step, rounded up to the PRICE_FILTER tick and still clears the exchange MIN_NOTIONAL.
 
 The reference amount is virtual measurement size, not a live allocation and not a statement about the account balance.
 
 ## Forward measurement
 
 - The alpha trigger is intentionally broader than the first EMA alignment: it accepts either EMA9 above EMA21 with a bullish 5m trend, or a rising EMA9 / price recovery above EMA9 while the 5m trend is bullish and the MACD histogram is improving. RSI range is 45–72 and the ATR band is 0.015%–1.0%.
-- This relaxes signal selection and scales the IRT book-depth floor to the current reference ticket: 250 USDT-equivalent per side, still about 5× the 50 USDT virtual notional. The 240-minute history, 15m/60m trade-count floors, 75% maximum no-trade share, 5-minute evaluation freshness, ≤5 bps USDTIRT bridge spread, ≤30 bps IRT book spread, two-sided depth, exchange lot/tick/min-notional checks, and 40 bps/side baseline fee accounting remain enforced.
+- This relaxes signal selection and scales the IRT book-depth floor to the current reference ticket: 25 USDT-equivalent per side, still about 5× the 5 USDT virtual micro-notional. The 240-minute history, 15m/60m trade-count floors, 75% maximum no-trade share, 5-minute evaluation freshness, ≤5 bps USDTIRT bridge spread, ≤30 bps IRT book spread, two-sided depth, exchange lot/tick/min-notional checks, and 40 bps/side baseline fee accounting remain enforced.
 - The previous v1 observations remain in the table for historical comparison; this new signal version is separately keyed and will not rewrite the old results.
 - Signal strategy: `ema9-21-5m-rsi14-macd-recovery-irt-v2`.
 - Markout horizons: 5, 15 and 60 minutes from actual observation time, using the first complete real-trade candle after the target, with no-trade bars excluded.
