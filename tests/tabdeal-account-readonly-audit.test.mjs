@@ -82,7 +82,7 @@ test("performs only three signed GETs and discards all sensitive response fields
       if(path.endsWith("/account")) return {
         ok:true,status:200,text:async()=>JSON.stringify({
           accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40,
-          balances:[{asset:"USDT",free:"98765.43",freeze:"0"}]
+          balances:[{asset:"USDT",free:"98765.43",locked:"0"},{asset:"IRT",free:"1234567.89",locked:"25"}]
         })
       };
       if(path.endsWith("/openOrders")) return {
@@ -109,6 +109,10 @@ test("performs only three signed GETs and discards all sensitive response fields
   assert.equal(report.accountRead.canTrade,true);
   assert.equal(report.accountRead.makerCommissionBps,40);
   assert.equal(report.accountRead.takerCommissionBps,40);
+  assert.equal(report.accountRead.balancesSchemaValid,true);
+  assert.equal(report.accountRead.irtAssetListed,true);
+  assert.equal(report.accountRead.irtFreePositive,true);
+  assert.equal(report.accountRead.irtLockedPositive,true);
   assert.equal(report.commissionScheduleAvailable,true);
   assert.equal(report.openOrdersRead.openOrderCount,1);
   assert.equal(report.orderLookupRead.found,false);
@@ -116,13 +120,34 @@ test("performs only three signed GETs and discards all sensitive response fields
   assert.equal(safeAuditSummary(report).makerCommissionBps,40);
   assert.equal(safeAuditSummary(report).takerCommissionBps,40);
   const safe=JSON.stringify(safeAuditSummary(report));
-  for(const privateValue of ["98765.43","3658.12","private-order-id","test-secret","Order does not exist"]) {
+  for(const privateValue of ["98765.43","1234567.89","25","3658.12","private-order-id","test-secret","Order does not exist"]) {
     assert.equal(safe.includes(privateValue),false);
   }
   assert.equal(report.balancesExtracted,false);
   assert.equal(report.ordersSubmitted,false);
   assert.equal(report.cancelAttempted,false);
   assert.equal(report.fundsMoved,false);
+});
+
+test("does not claim IRT settlement if the account balance array is absent",async()=>{
+  let calls=0;
+  const report=await runTabdealTradeReadAudit({
+    apiKey:"key",apiSecret:"secret",
+    fetchImpl:async()=>{
+      calls++;
+      if(calls===1)return {
+        ok:true,status:200,
+        text:async()=>JSON.stringify({accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40})
+      };
+      if(calls===2)return {ok:true,status:200,text:async()=>JSON.stringify([])};
+      return {ok:false,status:404,text:async()=>JSON.stringify({code:1204,msg:"Order not found"})};
+    }
+  });
+  assert.equal(report.accountRead.ok,true);
+  assert.equal(report.accountRead.balancesSchemaValid,false);
+  assert.equal(report.accountRead.irtAssetListed,null);
+  assert.equal(report.accountRead.irtFreePositive,null);
+  assert.equal(report.accountRead.irtLockedPositive,null);
 });
 
 test("only classifies the documented Tabdeal code 1204 as order-not-found",async()=>{
