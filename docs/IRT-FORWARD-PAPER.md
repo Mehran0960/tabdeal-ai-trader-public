@@ -2,16 +2,16 @@
 
 ## Scope
 
-- The first IRT capture canary is `ETHIRT` only. It is intentionally capped at one symbol to keep the shared D1 read/write budget bounded.
+- The IRT capture canary set is `BTCIRT` and `ETHIRT`, capped at two symbols to keep the shared D1 read/write budget bounded. BTCIRT is included because its live public order book showed materially stronger two-sided depth than ETHIRT.
 - Tabdeal Spot `quoteAsset=IRT` is native Toman. Prices, trade turnover, depth, entry notional, quantities and markouts are stored in their native units; no x10 conversion is applied.
 - Trade tape and 1-minute candles reuse the symbol-keyed market-data tables. IRT signal and forward-markout observations go to `tabdeal_irt_local_paper_signals`, whose notional column is `reference_notional_irt`. They never enter the USDT-labelled local Paper table or the USDT forward portfolio.
-- The `USDTIRT` pair is used only as a fresh conversion bridge for a quote-denominated depth floor. The 25 USDT equivalent is multiplied by the current USDTIRT midpoint to derive a Toman depth threshold. This does not convert an ETHIRT price, trade, balance or PnL to USDT.
+- The `USDTIRT` pair is used only as a fresh conversion bridge for a quote-denominated depth floor. The 25 USDT equivalent is multiplied by the current USDTIRT midpoint to derive a Toman depth threshold. This does not convert a BTCIRT or ETHIRT price, trade, balance or PnL to USDT.
 
 ## Entry observation gates
 
 A forward-Paper entry observation is recorded only when all checks pass:
 
-1. The symbol is in the explicit one-symbol IRT allowlist and Tabdeal's current exchangeInfo shows it as `TRADING`, Spot-enabled, quote asset `IRT`, with valid LOT_SIZE, PRICE_FILTER and MIN_NOTIONAL fields.
+1. The symbol is in the explicit two-symbol IRT allowlist and Tabdeal's current exchangeInfo shows it as `TRADING`, Spot-enabled, quote asset `IRT`, with valid LOT_SIZE, PRICE_FILTER and MIN_NOTIONAL fields.
 2. The USDTIRT bridge book is valid and its spread is no more than 5 bps.
 3. The IRT symbol's REST book spread is no more than 30 bps and both sides have at least 25 USDT-equivalent visible depth inside 25 bps (five times the approximately 5 USDT micro-ticket at the current bridge rate).
 4. The local strategy has 240 usable one-minute trade-derived candles and the five-minute evaluation is fresh.
@@ -38,5 +38,5 @@ The reference amount is virtual measurement size, not a live allocation and not 
 - Operational status endpoints after deployment:
   - `/market-data/irt-health` — IRT trade-capture health.
   - `/market-data/irt-paper` — latest signal and strict 60-minute net markout summary.
-- Do not expand beyond one IRT canary until D1 usage, continuous candle quality, real trade activity and net-after-fee outcomes justify it.
+- Do not expand beyond two IRT canaries until D1 usage, continuous candle quality, real trade activity and net-after-fee outcomes justify it.
 - Do not enable live orders from this canary. Promotion requires a separate IRT virtual portfolio with persistent position accounting, verified private account permissions, idempotent order reconciliation, tested stops/targets, strategy out-of-sample validation and independent risk caps.

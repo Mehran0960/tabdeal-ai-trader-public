@@ -381,7 +381,7 @@ async function runScan(env, fetchImpl = fetch, now = () => Date.now()) {
 
 const TRADE_STREAM_SYMBOL = "BTCUSDT";
 export const TABDEAL_PAPER_WATCHLIST = Object.freeze(["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "PAXGUSDT", "DOGEUSDT"]);
-export const TABDEAL_IRT_PAPER_WATCHLIST = Object.freeze(["ETHIRT"]);
+export const TABDEAL_IRT_PAPER_WATCHLIST = Object.freeze(["BTCIRT", "ETHIRT"]);
 export const TABDEAL_IRT_LOCAL_PAPER_STRATEGY = "ema9-21-5m-rsi14-macd-recovery-irt-v2";
 export const TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT = 1_500_000;
 export const TABDEAL_IRT_MIN_SIDE_DEPTH_USDT = 25;
@@ -2407,7 +2407,7 @@ export default {
       });
       await Promise.allSettled(symbolTasks);
     }
-    // One IRT canary is captured separately: no IRT balance, notional or PnL enters the USDT bot.
+    // The small IRT canary set is captured separately: no IRT balance, notional or PnL enters the USDT bot.
     for(const symbol of TABDEAL_IRT_PAPER_WATCHLIST){
       try{
         const poll=await pollTabdealSpotTrades(env,{symbol,allowedSymbols:TABDEAL_IRT_PAPER_WATCHLIST});
