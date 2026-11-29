@@ -9,16 +9,17 @@ const INTERVAL=STRATEGY_TOURNAMENT_POLICY.intervalMs;
 const START=Date.parse("2020-01-01T00:00:00.000Z");
 const SYMBOLS=["BTCUSDT","ETHUSDT","SOLUSDT","XRPUSDT","DOGEUSDT"];
 const BASES={BTCUSDT:30000,ETHUSDT:1000,SOLUSDT:40,XRPUSDT:0.3,DOGEUSDT:0.05};
-function makeRows({count=900,omitSymbol=null,omitIndex=-1}={}){
+function makeRows({count=900,omitSymbol=null,omitIndex=-1,symbols=SYMBOLS}={}){
   const rows=[];
-  for(let s=0;s<SYMBOLS.length;s++){
-    const symbol=SYMBOLS[s];
+  for(let s=0;s<symbols.length;s++){
+    const symbol=symbols[s];
+    const basePrice=BASES[symbol]??(100+s*10);
     for(let i=0;i<count;i++){
       if(symbol===omitSymbol&&i===omitIndex)continue;
       const trend=0.00012*i,wave=0.018*Math.sin(i/35+s*0.7),cycle=0.008*Math.sin(i/9+s*0.5);
-      const close=BASES[symbol]*Math.exp(trend+wave+cycle);
+      const close=basePrice*Math.exp(trend+wave+cycle);
       const previousClose=i===0?close/Math.exp(0.00012):
-        BASES[symbol]*Math.exp(0.00012*(i-1)+0.018*Math.sin((i-1)/35+s*0.7)+
+        basePrice*Math.exp(0.00012*(i-1)+0.018*Math.sin((i-1)/35+s*0.7)+
           0.008*Math.sin((i-1)/9+s*0.5));
       const open=previousClose,time=START+i*INTERVAL;
       rows.push({recordType:"candle",provider:"binance_spot",symbol,baseAsset:symbol.replace("USDT",""),
@@ -34,6 +35,7 @@ const TEST_NOW=START+900*INTERVAL+1000;
 test("pre-registers five Spot-only strategy families and three escalating cost cases",()=>{
   assert.deepEqual(STRATEGY_FAMILIES.map(row=>row.id),["relative_value","momentum","hybrid","donchian_breakout","mean_reversion_spot"]);
   assert.deepEqual(STRATEGY_TOURNAMENT_COSTS.map(row=>row.id),["base","moderate","severe"]);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.maximumSymbols,400);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.maximumDrawdownPct,20);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.discoveryFraction,0.70);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.donchianEntryLookbackBars,55);
@@ -42,6 +44,17 @@ test("pre-registers five Spot-only strategy families and three escalating cost c
   assert.equal(STRATEGY_TOURNAMENT_POLICY.meanReversionTrendEmaBars,200);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.meanReversionEntryRsi,5);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.meanReversionMaximumHoldBars,6);
+});
+test("keeps every eligible history symbol beyond the former 20-symbol tournament cap",()=>{
+  const symbols=Array.from({length:25},(_,index)=>"ALT"+String(index).padStart(2,"0")+"USDT");
+  const nowMs=START+2_001*INTERVAL+1_000;
+  const history=normalizeStrategyTournamentHistory(makeRows({count:2_001,symbols}),{
+    nowMs,symbols
+  });
+  assert.equal(history.available,true);
+  assert.equal(history.symbols.length,25);
+  assert.deepEqual(history.symbols,symbols);
+  assert.equal(history.latestContiguousBars,2_001);
 });
 test("normalizes synchronized closed Binance USDT candles and keeps one contiguous segment",()=>{
   const history=normalizeStrategyTournamentHistory(makeRows(),{nowMs:TEST_NOW});
