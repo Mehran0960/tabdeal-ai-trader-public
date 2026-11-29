@@ -23,6 +23,7 @@ function jsonResponse(body, status = 200) {
 function validExchangeInfo(overrides = {}) {
   return [{
     symbol: "BTCUSDT",
+    tabdealSymbol: "BTC_USDT",
     status: "TRADING",
     baseAsset: "BTC",
     quoteAsset: "USDT",
@@ -217,10 +218,16 @@ test("sends one BTCUSDT quote-sized market buy using the default quote budget", 
   const exchangeInfoCall = calls.find(call => call.url.pathname.endsWith("/exchangeInfo"));
   assert.ok(exchangeInfoCall);
   assert.equal(exchangeInfoCall.url.search, "");
+  const openOrdersCall = calls.find(call => call.url.pathname.endsWith("/openOrders"));
+  assert.equal(openOrdersCall.url.searchParams.get("tabdealSymbol"), "BTC_USDT");
+  const lookupCalls = calls.filter(call => call.url.pathname.endsWith("/order") && call.method === "GET");
+  assert.ok(lookupCalls.length >= 1);
+  assert.ok(lookupCalls.every(call => call.url.searchParams.get("tabdealSymbol") === "BTC_USDT"));
   const posts = calls.filter(call => call.method === "POST");
   assert.equal(posts.length, 1);
   const params = signedBodyParams(posts[0]);
-  assert.equal(params.get("symbol"), "BTCUSDT");
+  assert.equal(params.get("tabdealSymbol"), "BTC_USDT");
+  assert.equal(params.has("symbol"), false);
   assert.equal(params.get("side"), "BUY");
   assert.equal(params.get("type"), "MARKET");
   assert.equal(params.get("quoteOrderQty"), report.preflight.quoteOrderQty);
