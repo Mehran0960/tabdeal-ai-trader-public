@@ -617,7 +617,7 @@ test("an explicitly allowlisted IRT canary can collect its own Spot trade tape",
   const result=await pollTabdealSpotTrades({DB},{
     symbol:"ETHIRT",allowedSymbols:TABDEAL_IRT_PAPER_WATCHLIST,now:()=>now,
     fetchImpl:async url=>{
-      assert.match(String(url),/trades\\?symbol=ETHIRT/);
+      assert.match(String(url),/trades\?symbol=ETHIRT/);
       return {ok:true,json:async()=>[]};
     }
   });
