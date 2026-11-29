@@ -111,3 +111,16 @@ BTCUSDT and ETHUSDT still show 227/240 bars and 10/8 gaps in the latest rolling 
 - Observations more than three minutes beyond the target are classified separately in diagnostics: they do not enter the strict-horizon averages or win counts. Their delayed averages and counts remain visible.
 - Carry-forward `no_trade` candles are still never used as exit prices. No missing price is fabricated, and an observation later than the 15-minute cap remains unresolved.
 - The pending-observation window is 80 minutes so a delayed 60m markout can be captured without allowing a new candidate to overlap an unresolved observation.
+
+## First recovered signal-level Markouts — 2026-11-29
+
+Two historical signal-level references were pending because the first real-trade minute after their 5m/15m targets arrived later than the previous 3-minute allowance. The resolver now accepts up to 15 minutes after each target, records exact elapsed time, and separates observations more than three minutes late from strict-horizon averages. Zero-trade carry-forward candles are still never used as exit prices.
+
+| Signal reference | 5m net, fee 10 bps/side | 15m net, fee 10 bps/side | 60m net, fee 10 bps/side |
+|---|---:|---:|---:|
+| BTCUSDT, 2026-11-27 18:38 UTC | −48.15 bps (11.96m actual) | −35.16 bps (19.96m actual) | −31.80 bps (60.96m actual) |
+| XRPUSDT, 2026-11-27 19:39 UTC | −71.19 bps (10.96m actual) | −76.10 bps (19.96m actual) | −79.24 bps (71.96m actual) |
+
+All figures use the stored signal-time entry reference, the first observed real-trade close within the 15-minute delay cap, half the measured entry spread plus a 5 bps latency buffer on exit, and 10 bps fee per side. The two 5m and two 15m observations are delayed and excluded from strict-horizon averages; the 60m BTC observation is timely under the +3m tolerance, while XRP is delayed. These are six synthetic evaluation marks, not real exchange fills or portfolio trades.
+
+This sample is only two entries and is not sufficient to estimate a win rate or a durable edge. Both references were negative after the base assumed fees. The persistent virtual portfolio still has 100 USDT cash, no position, and zero fills/events. Live trading remains disabled.

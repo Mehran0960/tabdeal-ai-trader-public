@@ -152,3 +152,12 @@ At 2026-11-29 10:28 UTC:
 - Routine recovery after a poll gap up to 60 minutes now tries a 60-minute recent-trade reconstruction first; if that window is incomplete it automatically falls back to 240 minutes. New continuity epochs, invalid/negative clock gaps, and gaps over one hour remain 240-minute-first. This targets the former 240-row existing-candle scan repeated for short recoveries.
 - D1 binding, three secret bindings, 100% log sampling, invocation logs, disabled traces, and the per-minute Cron were rechecked after deployment. No lower-priority project schedule or resource was changed.
 - Latest recorded D1 budget snapshot (11:06 UTC): Tabdeal approximately 46.2% rows-read and 41.0% rows-written; Observability 2.2%. Goushibaaz D1 remained negligible.
+
+
+## Full account resource recheck and Worker v30 — 2026-11-29 11:36 UTC
+
+- Tabdeal Worker v30 is deployed at 100% traffic. Its minute Cron, D1 binding, three existing secrets, 100% Observability sampling, persisted invocation logs and disabled traces were verified unchanged. First post-release scheduled invocation at 11:35 UTC succeeded with zero errors, seven subrequests and approximately 80.8 ms CPU time.
+- Latest account D1 usage snapshot at 11:32 UTC: Tabdeal 2,406,916 / 5,000,000 rows read (48.1%) and 42,098 / 100,000 rows written (42.1%); database file size 9,625,600 bytes. Goushibaaz D1 was 304 rows read / 834 written; Nobitex D1 234 rows read / 0 written; affiliate-deal-radar D1 40 rows read / 0 written.
+- Observability at 11:36 UTC: 4,567 / 200,000 daily events (2.28%); Tabdeal 3,710, Affilio dispatcher 832, Goushibaaz 16, affiliate radar 9. Tabdeal retains 100% sampling because these logs are required to audit automated execution; secondary Workers remain at 10%.
+- The Nobitex database is about 30 MB and remains bound to its two research Workers despite no current Cron trigger. Preserve it: inactivity of a schedule does not prove stored research data is disposable. No Filo, OfferChin or Nobitex resource was deleted or throttled.
+- No current quota reading justifies reducing useful secondary-project schedules. Continue alerting before 70% D1 daily read/write usage and 10% Observability usage; do not lower Tabdeal telemetry or market polling to make the dashboard look cheaper.
