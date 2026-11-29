@@ -40,12 +40,13 @@ test("allocates dynamic risk-based size above and below the former 1.5 USDT refe
   assert.ok(large.plan.quoteNotionalUsdt>1.5);
   assert.ok(large.plan.plannedLossAtStopUsdt<=large.plan.riskBudgetUsdt+1e-8);
   assert.ok(large.plan.allInDebitUsdt<=10_000);
-  assert.equal(large.tradeAuthorized,true);
+  assert.equal(large.executionPreflightEligible,true);
+  assert.equal(large.tradeAuthorized,false);
   assert.equal(large.perOrderConfirmationRequired,false);
   assert.equal(large.exchangeOrderSubmitted,false);
 
   const small=allocateTabdealSpotEntry({
-    mandate,portfolio:portfolio({equityUsdt:100,freeQuoteUsdt:100}),candidates:[candidate()],nowMs:NOW
+    mandate,portfolio:portfolio({equityUsdt:10,freeQuoteUsdt:10}),candidates:[candidate()],nowMs:NOW
   });
   assert.notEqual(small.status,"sizing_plan_ready");
 });
@@ -131,7 +132,7 @@ test("rejects order when calculated risk size is below the exchange MIN_NOTIONAL
     nowMs:NOW
   });
   assert.equal(result.status,"blocked");
-  assert.equal(result.evaluatedCandidates[0].reason,"risk_budget_below_minimum_quantity");
+  assert.equal(result.evaluatedCandidates[0].reason,"risk_budget_below_exchange_minimum_notional");
 });
 
 test("subtracts existing exposure and refuses new entries while any open order needs reconciliation",()=>{
