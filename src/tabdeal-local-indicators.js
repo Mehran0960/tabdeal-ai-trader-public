@@ -178,12 +178,15 @@ export function computeTabdealLocalIndicators(rows, {
   }
 
   const closes = candles.map(row => row.close);
-  const ema9 = emaSeries(closes, 9).at(-1);
+  const ema9Series = emaSeries(closes, 9);
+  const ema9 = ema9Series.at(-1);
+  const ema9Previous = ema9Series.at(-2);
   const ema21 = emaSeries(closes, 21).at(-1);
   const ema50 = emaSeries(closes, 50).at(-1);
   const rsi14 = rsiWilder(closes, 14);
   const atr14 = atrWilder(source, 14);
   const macd = macdSnapshot(closes);
+  const previousMacd = macdSnapshot(closes.slice(0, -1));
   const fiveMinute = aggregateFiveMinuteCandles(candles);
   const fiveMinuteCloses = fiveMinute.map(row => row.close);
   const ema5m12 = fiveMinute.length >= 12 ? emaSeries(fiveMinuteCloses, 12).at(-1) : null;
@@ -211,8 +214,9 @@ export function computeTabdealLocalIndicators(rows, {
     latestCandleOpenAt: new Date(last.minuteOpenMs).toISOString(),
     latestCandleCloseAt: new Date(lastCloseMs).toISOString(),
     latestClose: last.close,
-    ema9, ema21, ema50, rsi14, atr14, atrPct,
+    ema9, ema9Previous, ema21, ema50, rsi14, atr14, atrPct,
     macdLine: macd.line, macdSignal: macd.signal, macdHistogram: macd.histogram,
+    macdHistogramPrevious: previousMacd.histogram,
     fiveMinuteBars: fiveMinute.length, ema5m12, ema5m26,
     fiveMinuteTrend: ema5m12 > ema5m26 ? "bullish" : "bearish",
     return60mPct: (last.close / candles.at(-60).open - 1) * 100,
@@ -242,6 +246,38 @@ export function computeTabdealLocalIndicators(rows, {
     : !momentumConfirmed ? "momentum_confirmation_not_met"
     : "volatility_outside_registered_band";
   return {status: "ready", signal, reason, indicators, dataQuality, candles};
+}
+
+export const TABDEAL_IRT_BALANCED_SIGNAL_STRATEGY = "ema9-21-5m-rsi14-macd-recovery-irt-v2";
+
+export function classifyTabdealIrtBalancedSignal(analysis) {
+  if (analysis?.status !== "ready" || analysis?.dataQuality?.status !== "usable") {
+    return {signal:"WAIT",reason:analysis?.reason || "balanced_data_quality_not_usable"};
+  }
+  const i = analysis.indicators || {};
+  const values = [
+    i.latestClose, i.ema9, i.ema9Previous, i.ema21, i.rsi14, i.atrPct,
+    i.macdHistogram, i.macdHistogramPrevious
+  ].map(Number);
+  if (!values.every(Number.isFinite) || !["bullish","bearish"].includes(i.fiveMinuteTrend)) {
+    return {signal:"WAIT",reason:"balanced_indicator_unavailable"};
+  }
+  const [close,ema9,ema9Previous,ema21,rsi14,atrPct,macdHistogram,macdHistogramPrevious] = values;
+  const fiveMinuteBullish = i.fiveMinuteTrend === "bullish";
+  const continuation = ema9 > ema21 && fiveMinuteBullish;
+  const recovery = close > ema9 && ema9 > ema9Previous && fiveMinuteBullish &&
+    macdHistogram > macdHistogramPrevious;
+  const trendConfirmed = continuation || recovery;
+  const momentumConfirmed = rsi14 >= 45 && rsi14 <= 72 &&
+    (macdHistogram > 0 || macdHistogram > macdHistogramPrevious);
+  const volatilityUsable = atrPct >= 0.015 && atrPct <= 1.0;
+  const signal = trendConfirmed && momentumConfirmed && volatilityUsable
+    ? "BUY_CANDIDATE" : "WAIT";
+  const reason = signal === "BUY_CANDIDATE" ? "balanced_trend_or_recovery_momentum_conditions_met"
+    : !trendConfirmed ? "balanced_trend_or_recovery_not_confirmed"
+    : !momentumConfirmed ? "balanced_momentum_confirmation_not_met"
+    : "balanced_volatility_outside_registered_band";
+  return {signal,reason,strategyVersion:TABDEAL_IRT_BALANCED_SIGNAL_STRATEGY};
 }
 
 export function assessTabdealLocalPaperBook(book, {
