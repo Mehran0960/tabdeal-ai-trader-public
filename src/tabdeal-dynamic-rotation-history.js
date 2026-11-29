@@ -1,3 +1,4 @@
+// Refresh trigger: keep the dynamic Spot universe current against local liquidity/activity.
 import {createHash} from "node:crypto";
 import {
   buildTabdealRotationUniverse,
