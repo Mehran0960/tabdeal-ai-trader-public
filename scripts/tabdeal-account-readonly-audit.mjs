@@ -18,7 +18,7 @@ function safeCommissionBps(value) {
 function positiveBalanceFlag(value) {
   if(typeof value!=="string"&&typeof value!=="number")return false;
   const text=String(value).trim();
-  if(!/^[0-9]+(?:\\.[0-9]+)?$/.test(text))return false;
+  if(!/^[0-9]+(?:[.][0-9]+)?$/.test(text))return false;
   const number=Number(text);
   return Number.isFinite(number)&&number>0;
 }
