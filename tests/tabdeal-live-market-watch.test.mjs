@@ -499,6 +499,22 @@ test("captures the complete point-in-time Spot universe with real filters and lo
         classification:"verified_quote_watch_candidate",tradeAuthorized:false}
     ],
     observationOnlyCandidates:[],
+    discoveryCandidates:[{
+      family:"15m_midprice_breakout",symbol:"XRPIRT",asset:"XRP",quoteUnit:"IRT",
+      quoteUnitVerified:true,classification:"provisional_multi_family_watch_candidate",
+      marketQualityStatus:"blocked_book_quality",
+      executionReadiness:{
+        freshBook:true,marketRulesReady:true,quoteBridgeReady:false,
+        spreadGatePassed:false,bidDepthGatePassed:false,askDepthGatePassed:false,
+        bookQualityGatePassed:false,
+        blockedReasons:["usdt_irt_bridge_unavailable_or_stale","spread_above_discovery_gate"]
+      },
+      signalStrengthBps:80,recentMoveToCostRatioHistoricalOnly:0.5,
+      estimatedRoundTripFrictionBps:160,signalBasis:"tabdeal_orderbook_mid_price_1m",
+      requiresActualTradeTapeConfirmation:true,tradeAuthorized:false
+    }],
+    discoveryCandidateQuoteCounts:{IRT:1},
+    discoveryCandidateMarketQualityCounts:{bookQualityPassed:0,blockedByBookQuality:1},
     tradeAuthorized:false
   };
   const snapshot=buildTabdealPointInTimeMarketSnapshot({
@@ -523,6 +539,14 @@ test("captures the complete point-in-time Spot universe with real filters and lo
   assert.equal(snapshot.evaluation.candidates[0].tradeAuthorized,false);
   assert.equal(snapshot.evaluation.candidates[1].quoteUnitVerified,true);
   assert.equal(snapshot.evaluation.observationOnlyCandidates.length,0);
+  assert.equal(snapshot.evaluation.discoveryCandidates[0].marketQualityStatus,"blocked_book_quality");
+  assert.equal(snapshot.evaluation.discoveryCandidates[0].executionReadiness.quoteBridgeReady,false);
+  assert.deepEqual(snapshot.evaluation.discoveryCandidates[0].executionReadiness.blockedReasons,[
+    "usdt_irt_bridge_unavailable_or_stale","spread_above_discovery_gate"
+  ]);
+  assert.deepEqual(snapshot.evaluation.discoveryCandidateMarketQualityCounts,{
+    bookQualityPassed:0,blockedByBookQuality:1
+  });
   assert.equal(snapshot.source.orderBookSequenceSemanticsVerified,false);
 });
 
