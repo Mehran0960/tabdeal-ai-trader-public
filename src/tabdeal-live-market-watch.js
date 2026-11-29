@@ -741,8 +741,8 @@ export function evaluateTabdealRelativeWatch({
       "This is a watch candidate, not an expected-profit forecast.",
       "Relative performance is compared only within a common quote-asset group; IRT is never joined to USDT or BTC prices.",
       "Tabdeal IRT quote prices are Iranian Toman; the live USDTIRT midpoint is used only to normalize IRT order-book depth to USDT-equivalent liquidity.",
-      "A signed read-only Tabdeal account check confirms IRT is listed with a positive free balance; no balance amounts are logged. This does not prove that every symbol's order POST path is enabled.",
-      "The account-level Maker and Taker fee schedule is verified at 40 bps per side; the additional 10 bps per-side slippage assumption remains provisional and fill outcomes must be measured locally.",
+      "Public market discovery never reads or publishes account balances. Private account funding and per-symbol POST permissions must be checked in the owner's separate execution preflight.",
+      "The configured commission assumption is 40 bps per side; symbol-specific fee overrides, spread, partial fills and slippage remain additional costs that must be measured.",
       "The Spot depth stream snapshot/delta semantics have not been independently confirmed by Tabdeal; therefore streamed books are discovery evidence, not execution-grade order books.",
       "The deployed Worker Paper ledger is still USDT-only. IRT candidates must remain out of that ledger until an independent Toman-denominated Paper ledger and execution-grade capture path are deployed.",
       "Multi-family candidates are based on one-minute order-book midpoint bars, not executed trades; their move-to-cost ratios are historical window diagnostics, not expected returns.",
@@ -874,6 +874,7 @@ export function buildTabdealPointInTimeMarketSnapshot({
         ?evaluation.discoveryCandidates.map(cleanDiscoveryCandidate):[],
       observationOnlyDiscoveryCandidates:Array.isArray(evaluation.observationOnlyDiscoveryCandidates)
         ?evaluation.observationOnlyDiscoveryCandidates.map(cleanDiscoveryCandidate):[],
+      historyReadiness:evaluation.historyReadiness??null,
       tradeAuthorized:false
     }:null,
     marketCount:snapshotMarkets.length,
