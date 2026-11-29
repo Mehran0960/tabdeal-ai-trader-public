@@ -9,7 +9,13 @@ export const TABDEAL_LIVE_WATCH_POLICY = Object.freeze({
   maximumBookAgeMs: 8_000,
   maximumEventLagMs: 10_000,
   barIntervalMs: 60_000,
-  retainedBars: 30,
+  retainedBars: 120,
+  minimumMultiHorizonBars: 60,
+  maximumDiscoveryCandidates: 100,
+  minimumMomentum15mBps: 100,
+  minimumTrend60mBps: 200,
+  minimumBreakoutBps: 10,
+  minimumVolatilityExpansionRatio: 2,
   minimumBarsForCandidate: 16,
   maximumLatestBarAgeMs: 120_000,
   relativeLookbackMinutes: 15,
@@ -40,6 +46,18 @@ function median(values) {
 function mad(values,centre=median(values)) {
   if(!finite(centre))return null;
   return median(values.filter(Number.isFinite).map(value=>Math.abs(value-centre)));
+}
+function realizedVolatilityBps(priceRows) {
+  if(!Array.isArray(priceRows)||priceRows.length<2)return null;
+  let squaredReturns=0;
+  for(let i=1;i<priceRows.length;i++){
+    const prior=Number(priceRows[i-1]?.price);
+    const current=Number(priceRows[i]?.price);
+    if(!positive(prior)||!positive(current))return null;
+    const value=Math.log(current/prior)*10_000;
+    squaredReturns+=value*value;
+  }
+  return Number.isFinite(squaredReturns)?Math.sqrt(squaredReturns):null;
 }
 function parseLevels(rows,descending) {
   if(!Array.isArray(rows)||rows.length>100)return null;
@@ -336,7 +354,10 @@ export function evaluateTabdealRelativeWatch({
   for(const item of assets.values()){
     const lastIndex=item.priceRows.length-1;
     const last=item.priceRows[lastIndex],at15=item.priceRows[lastIndex-TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes],
-      at5=item.priceRows[lastIndex-TABDEAL_LIVE_WATCH_POLICY.reversalLookbackMinutes],at1=item.priceRows[lastIndex-1];
+      at5=item.priceRows[lastIndex-TABDEAL_LIVE_WATCH_POLICY.reversalLookbackMinutes],at1=item.priceRows[lastIndex-1],
+      at30=lastIndex>=30?item.priceRows[lastIndex-30]:null,
+      at60=lastIndex>=TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars
+        ?item.priceRows[lastIndex-TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars]:null;
     if(!last||!at15||!at5||!at1||
        item.priceRows.slice(lastIndex-TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes,lastIndex+1)
          .some((row,index,rows)=>index>0&&row.time-rows[index-1].time!==TABDEAL_LIVE_WATCH_POLICY.barIntervalMs)||
@@ -368,6 +389,17 @@ export function evaluateTabdealRelativeWatch({
     const oneMinuteReturnBps=(last.price/at1.price-1)*10_000;
     const fiveMinuteReturnBps=(last.price/at5.price-1)*10_000;
     const fifteenMinuteReturnBps=(last.price/at15.price-1)*10_000;
+    const thirtyMinuteReturnBps=at30?(last.price/at30.price-1)*10_000:null;
+    const sixtyMinuteReturnBps=at60?(last.price/at60.price-1)*10_000:null;
+    const prior15=item.priceRows.slice(lastIndex-15,lastIndex);
+    const prior15High=prior15.length===15?Math.max(...prior15.map(row=>Number(row.price))):null;
+    const breakoutAbove15mHighBps=positive(prior15High)
+      ?(last.price/prior15High-1)*10_000:null;
+    const volatility5mBps=realizedVolatilityBps(item.priceRows.slice(lastIndex-5,lastIndex+1));
+    const baseline25mBps=lastIndex>=30
+      ?realizedVolatilityBps(item.priceRows.slice(lastIndex-30,lastIndex-5+1)):null;
+    const volatilityExpansionRatio=positive(baseline25mBps)
+      ?volatility5mBps/(baseline25mBps*Math.sqrt(5/25)):null;
     if(![spreadBps,bidDepth,askDepth,minNotional,minimumDepth,
       oneMinuteReturnBps,fiveMinuteReturnBps,fifteenMinuteReturnBps].every(Number.isFinite))continue;
     latestRows.push({
@@ -378,7 +410,9 @@ export function evaluateTabdealRelativeWatch({
       marketRulesReady:item.marketRulesReady,spreadBps,
       bidDepthTop5Quote:bidDepth,askDepthTop5Quote:askDepth,
       minimumDepthTop5Quote:minimumDepth,
-      oneMinuteReturnBps,fiveMinuteReturnBps,fifteenMinuteReturnBps
+      oneMinuteReturnBps,fiveMinuteReturnBps,fifteenMinuteReturnBps,
+      thirtyMinuteReturnBps,sixtyMinuteReturnBps,
+      breakoutAbove15mHighBps,volatility5mBps,baseline25mBps,volatilityExpansionRatio
     });
   }
 
@@ -391,6 +425,8 @@ export function evaluateTabdealRelativeWatch({
   const groupResults=[];
   const candidates=[];
   const observationOnlyCandidates=[];
+  const discoveryCandidates=[];
+  const observationOnlyDiscoveryCandidates=[];
   const warmingGroups=[];
   for(const [quoteUnit,rows] of grouped){
     if(rows.length<5){
@@ -410,6 +446,56 @@ export function evaluateTabdealRelativeWatch({
       row.bidDepthTop5Quote>=row.minimumDepthTop5Quote&&
       row.askDepthTop5Quote>=row.minimumDepthTop5Quote
     );
+    const addDiscoveryCandidate=(row,family,signalStrengthBps)=>{
+      const estimatedRoundTripFrictionBps=
+        2*(Number(feeBpsPerOrder)+Number(slippageBpsPerOrder))+Number(row.spreadBps);
+      const candidate={
+        family,symbol:row.symbol,asset:row.asset,quoteUnit,
+        quoteUnitVerified:row.quoteUnitVerified,
+        classification:row.quoteUnitVerified
+          ?"provisional_multi_family_watch_candidate":"observation_only_unverified_quote_unit",
+        signalStrengthBps:Number(signalStrengthBps),
+        recentMoveToCostRatioHistoricalOnly:Number(signalStrengthBps)/Math.max(1,estimatedRoundTripFrictionBps),
+        estimatedRoundTripFrictionBps,
+        spreadBps:row.spreadBps,
+        bidDepthTopFiveQuote:row.bidDepthTop5Quote,
+        askDepthTopFiveQuote:row.askDepthTop5Quote,
+        oneMinuteReturnBps:row.oneMinuteReturnBps,
+        fiveMinuteReturnBps:row.fiveMinuteReturnBps,
+        fifteenMinuteReturnBps:row.fifteenMinuteReturnBps,
+        thirtyMinuteReturnBps:row.thirtyMinuteReturnBps,
+        sixtyMinuteReturnBps:row.sixtyMinuteReturnBps,
+        breakoutAbove15mHighBps:row.breakoutAbove15mHighBps,
+        volatilityExpansionRatio:row.volatilityExpansionRatio,
+        signalBasis:"tabdeal_orderbook_mid_price_1m",
+        requiresActualTradeTapeConfirmation:true,
+        tradeAuthorized:false
+      };
+      if(row.quoteUnitVerified)discoveryCandidates.push(candidate);
+      else observationOnlyDiscoveryCandidates.push(candidate);
+    };
+    for(const row of liquidRows){
+      if(row.fifteenMinuteReturnBps>=TABDEAL_LIVE_WATCH_POLICY.minimumMomentum15mBps&&
+         row.relativeZScore>=TABDEAL_LIVE_WATCH_POLICY.minimumRelativeZScore&&
+         row.fiveMinuteReturnBps>0&&row.oneMinuteReturnBps>0){
+        addDiscoveryCandidate(row,"cross_sectional_momentum",row.fifteenMinuteReturnBps);
+      }
+      if(Number.isFinite(row.sixtyMinuteReturnBps)&&
+         row.sixtyMinuteReturnBps>=TABDEAL_LIVE_WATCH_POLICY.minimumTrend60mBps&&
+         row.fifteenMinuteReturnBps>0&&row.fiveMinuteReturnBps>0){
+        addDiscoveryCandidate(row,"multi_horizon_trend_continuation",row.sixtyMinuteReturnBps);
+      }
+      if(Number.isFinite(row.breakoutAbove15mHighBps)&&
+         row.breakoutAbove15mHighBps>=TABDEAL_LIVE_WATCH_POLICY.minimumBreakoutBps&&
+         row.fiveMinuteReturnBps>0&&row.fifteenMinuteReturnBps>0){
+        addDiscoveryCandidate(row,"15m_midprice_breakout",row.breakoutAbove15mHighBps);
+      }
+      if(Number.isFinite(row.volatilityExpansionRatio)&&
+         row.volatilityExpansionRatio>=TABDEAL_LIVE_WATCH_POLICY.minimumVolatilityExpansionRatio&&
+         row.fiveMinuteReturnBps>0&&row.fifteenMinuteReturnBps>0){
+        addDiscoveryCandidate(row,"volatility_expansion_momentum",row.volatility5mBps);
+      }
+    }
     if(liquidRows.length<2){
       groupResults.push({quoteUnit,availableAssets:rows.length,liquidAssets:liquidRows.length,
         crossSectionMedianReturnBps:crossMedian,candidate:null,
@@ -469,11 +555,23 @@ export function evaluateTabdealRelativeWatch({
     groupResults.push(groupSummary);
   }
   candidates.sort((a,b)=>a.relativeUnderperformanceBps-b.relativeUnderperformanceBps);
+  discoveryCandidates.sort((a,b)=>
+    b.recentMoveToCostRatioHistoricalOnly-a.recentMoveToCostRatioHistoricalOnly||
+    a.symbol.localeCompare(b.symbol)||a.family.localeCompare(b.family)
+  );
+  observationOnlyDiscoveryCandidates.sort((a,b)=>
+    b.recentMoveToCostRatioHistoricalOnly-a.recentMoveToCostRatioHistoricalOnly||
+    a.symbol.localeCompare(b.symbol)||a.family.localeCompare(b.family)
+  );
+  const boundedDiscovery=discoveryCandidates.slice(0,TABDEAL_LIVE_WATCH_POLICY.maximumDiscoveryCandidates);
+  const boundedObservationOnlyDiscovery=observationOnlyDiscoveryCandidates
+    .slice(0,TABDEAL_LIVE_WATCH_POLICY.maximumDiscoveryCandidates);
   const primary=candidates[0]||null;
   const anyWarm=groupResults.length>0;
   return {
     status:primary?"provisional_relative_value_watch_candidate":
-      observationOnlyCandidates.length?"observation_only_candidates":
+      boundedDiscovery.length?"provisional_multi_family_watch_candidates":
+      observationOnlyCandidates.length||boundedObservationOnlyDiscovery.length?"observation_only_candidates":
       anyWarm?"no_provisional_relative_value_candidate":"warming_up",
     availableAssets:latestRows.length,
     requiredAssetsPerQuoteGroup:5,
@@ -482,6 +580,10 @@ export function evaluateTabdealRelativeWatch({
     candidate:primary,
     candidates,
     observationOnlyCandidates,
+    discoveryCandidateCount:boundedDiscovery.length,
+    observationOnlyDiscoveryCandidateCount:boundedObservationOnlyDiscovery.length,
+    discoveryCandidates:boundedDiscovery,
+    observationOnlyDiscoveryCandidates:boundedObservationOnlyDiscovery,
     quoteGroups:groupResults.concat(warmingGroups),
     // Keep every fresh, market-rule-ready asset in the watch report. A top-N
     // summary can be derived by consumers, but must not hide valid candidates.
@@ -498,6 +600,9 @@ export function evaluateTabdealRelativeWatch({
       "IRT quote units and account settlement denomination are not verified; IRT candidates are observation-only.",
       "The Spot depth stream snapshot/delta semantics have not been independently confirmed by Tabdeal.",
       "Fees and slippage are provisional assumptions, not account-specific verified costs.",
+      "Multi-family candidates are based on one-minute order-book midpoint bars, not executed trades; their move-to-cost ratios are historical window diagnostics, not expected returns.",
+      "Each multi-family candidate requires a fresh Tabdeal trade-tape confirmation and execution-grade local book reconciliation before any Paper or live qualification.",
+      "The 60-minute and breakout families require sufficient uninterrupted rolling history; they remain unavailable during warm-up.",
       "A live switch requires a separate two-leg execution preflight and order reconciliation."
     ]
   };
@@ -566,6 +671,26 @@ export function buildTabdealPointInTimeMarketSnapshot({
     estimatedSwitchFrictionBps:finite(row.estimatedSwitchFrictionBps)?Number(row.estimatedSwitchFrictionBps):null,
     spreadBps:row.spreadBps??null,topFiveDepth:row.topFiveDepth??null
   });
+  const cleanDiscoveryCandidate=row=>({
+    family:row.family??null,symbol:row.symbol??null,asset:row.asset??null,
+    quoteUnit:row.quoteUnit??null,quoteUnitVerified:row.quoteUnitVerified===true,
+    classification:row.classification??null,
+    signalStrengthBps:finite(row.signalStrengthBps)?Number(row.signalStrengthBps):null,
+    recentMoveToCostRatioHistoricalOnly:finite(row.recentMoveToCostRatioHistoricalOnly)
+      ?Number(row.recentMoveToCostRatioHistoricalOnly):null,
+    estimatedRoundTripFrictionBps:finite(row.estimatedRoundTripFrictionBps)
+      ?Number(row.estimatedRoundTripFrictionBps):null,
+    oneMinuteReturnBps:finite(row.oneMinuteReturnBps)?Number(row.oneMinuteReturnBps):null,
+    fiveMinuteReturnBps:finite(row.fiveMinuteReturnBps)?Number(row.fiveMinuteReturnBps):null,
+    fifteenMinuteReturnBps:finite(row.fifteenMinuteReturnBps)?Number(row.fifteenMinuteReturnBps):null,
+    thirtyMinuteReturnBps:finite(row.thirtyMinuteReturnBps)?Number(row.thirtyMinuteReturnBps):null,
+    sixtyMinuteReturnBps:finite(row.sixtyMinuteReturnBps)?Number(row.sixtyMinuteReturnBps):null,
+    breakoutAbove15mHighBps:finite(row.breakoutAbove15mHighBps)?Number(row.breakoutAbove15mHighBps):null,
+    volatilityExpansionRatio:finite(row.volatilityExpansionRatio)?Number(row.volatilityExpansionRatio):null,
+    signalBasis:"tabdeal_orderbook_mid_price_1m",
+    requiresActualTradeTapeConfirmation:true,
+    tradeAuthorized:false
+  });
   return {
     schemaVersion:1,
     snapshotType:"TABDEAL_POINT_IN_TIME_SPOT_UNIVERSE",
@@ -598,6 +723,14 @@ export function buildTabdealPointInTimeMarketSnapshot({
       candidates:Array.isArray(evaluation.candidates)?evaluation.candidates.map(cleanCandidate):[],
       observationOnlyCandidates:Array.isArray(evaluation.observationOnlyCandidates)
         ?evaluation.observationOnlyCandidates.map(cleanCandidate):[],
+      discoveryCandidateCount:Array.isArray(evaluation.discoveryCandidates)
+        ?evaluation.discoveryCandidates.length:0,
+      observationOnlyDiscoveryCandidateCount:Array.isArray(evaluation.observationOnlyDiscoveryCandidates)
+        ?evaluation.observationOnlyDiscoveryCandidates.length:0,
+      discoveryCandidates:Array.isArray(evaluation.discoveryCandidates)
+        ?evaluation.discoveryCandidates.map(cleanDiscoveryCandidate):[],
+      observationOnlyDiscoveryCandidates:Array.isArray(evaluation.observationOnlyDiscoveryCandidates)
+        ?evaluation.observationOnlyDiscoveryCandidates.map(cleanDiscoveryCandidate):[],
       tradeAuthorized:false
     }:null,
     marketCount:snapshotMarkets.length,
