@@ -249,7 +249,10 @@ export function allocateTabdealSpotEntry({
       quantity:selected.quantity,limitPrice:selected.limitPrice,quoteNotionalUsdt:selected.notionalUsdt,
       estimatedFeeUsdt:selected.estimatedFeeUsdt,allInDebitUsdt:selected.allInDebitUsdt,
       plannedLossAtStopUsdt:selected.plannedLossAtStopUsdt,
-      riskBudgetUsdt:selected.riskBudgetUsdt,estimatedNetEdgeBps:selected.netEdgeBps,
+      riskBudgetUsdt:selected.riskBudgetUsdt,
+      portfolioEquityUsdt:equity,
+      currentGrossExposureUsdt:currentExposure,
+      estimatedNetEdgeBps:selected.netEdgeBps,
       exposureAfterUsdt:selected.exposureAfterUsdt,
       clientOrderIdRequired:true,orderType:"LIMIT"
     },
