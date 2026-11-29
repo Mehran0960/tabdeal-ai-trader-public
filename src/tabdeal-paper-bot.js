@@ -12,6 +12,8 @@ export const TABDEAL_PAPER_BOT_POLICY = Object.freeze({
   maxDrawdownFraction: 0.20,
   feeBpsPerSide: 40,
   latencyBufferBps: 5,
+  targetExitLatencyBufferBps: 5,
+  minimumWeightedTakeProfitNetBps: 20,
   maximumSlippageBps: 25,
   maximumSpreadBps: 30,
   minimumSideDepthUsdt: 1000,
@@ -575,6 +577,34 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
       current.lastProcessedCandleBySymbol[input.symbol] = Number(input.candle.minuteOpenMs);
       continue;
     }
+
+    // Reject a mathematically unviable ladder before opening the virtual position.
+    // The weighted targets must cover both confirmed entry+exit fees, a conservative
+    // exit-latency buffer, and a minimum net cushion; this is a cost floor, not an
+    // expectancy guarantee or a substitute for forward validation.
+    const weightedTargetNotional = exitLadder.ladder.reduce(
+      (sum, target) => sum + Number(target.quantity) * Number(target.targetPrice), 0
+    );
+    const weightedTargetGrossBps = (weightedTargetNotional / notional - 1) * 10_000;
+    const roundTripFeeBps = TABDEAL_PAPER_BOT_POLICY.feeBpsPerSide * 2;
+    const targetExitLatencyBufferBps = TABDEAL_PAPER_BOT_POLICY.targetExitLatencyBufferBps;
+    const weightedTargetNetBps = weightedTargetGrossBps -
+      roundTripFeeBps - targetExitLatencyBufferBps;
+    if (!finite(weightedTargetNetBps) ||
+        weightedTargetNetBps < TABDEAL_PAPER_BOT_POLICY.minimumWeightedTakeProfitNetBps) {
+      current.lastProcessedCandleBySymbol[input.symbol] = Number(input.candle.minuteOpenMs);
+      rejectedEntryReasons.push({
+        symbol: input.symbol,
+        reason: "paper_bot_target_ladder_cannot_cover_round_trip_costs",
+        weightedTargetGrossBps: Number(weightedTargetGrossBps.toFixed(2)),
+        roundTripFeeBps,
+        targetExitLatencyBufferBps,
+        weightedTargetNetBps: Number(weightedTargetNetBps.toFixed(2)),
+        minimumWeightedNetBps: TABDEAL_PAPER_BOT_POLICY.minimumWeightedTakeProfitNetBps
+      });
+      continue;
+    }
+
     const takeProfitTargets = exitLadder.ladder.map(target => ({
       name: target.name,
       riskMultiple: target.riskMultiple,

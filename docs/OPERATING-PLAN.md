@@ -382,3 +382,13 @@ This was discovered and corrected in the virtual Paper environment. It did not c
 - A BTCUSDT forward Paper entry at 11:45:09 UTC was closed at 11:55:08 UTC by the v31 executable-Bid stop monitor. Full 0.000338 BTC exit was estimated using current bid depth: average 58,951.859325 USDT. Net realized Paper PnL −0.22498508 USDT; virtual cash after close 99.77501492 USDT. Portfolio is flat again, and the ledger contains the corresponding BUY and SELL events.
 - This is a verified end-to-end Paper execution and risk-management cycle only. It is one losing sample and is not grounds for enabling live trading.
 - The first post-v31 scheduled Worker invocation (11:55 UTC bucket) succeeded: 1 request, 9 subrequests, 100,509 microseconds CPU, zero runtime errors.
+
+
+## Confirmed Tabdeal fee floor and entry rejection — 2026-11-29
+
+The signed read-only account audit confirmed Maker/Taker commissions are both 40 bps per side. The Paper entry manager now evaluates the entire weighted TP ladder against those real account costs before opening any new virtual position:
+- 80 bps round-trip fees (40 bps on entry + 40 bps on exit),
+- 5 bps additional modeled exit-latency buffer,
+- at least 20 bps net weighted target return after those costs.
+
+This invariant-based filter is deliberately applied to the complete weighted ladder, not to an arbitrary signal indicator. It prevents entries whose target structure cannot mathematically cover costs. It is not a forecast of the realized exit or an expectancy guarantee. Existing open-position management is unchanged; all of this remains Paper-only, and no exchange orders are submitted.

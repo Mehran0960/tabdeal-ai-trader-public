@@ -23,7 +23,7 @@ const goodSignal = (symbol = "BTCUSDT", minuteOpenMs = nowMs - 60_000) => ({
     signal: "BUY_CANDIDATE",
     dataQuality: {status: "usable", materialGapCount: 0},
     indicators: {
-      latestClose: 60050, atr14: 100, ema9: 60100, ema21: 60080, ema50: 60020,
+      latestClose: 60050, atr14: 200, ema9: 60100, ema21: 60080, ema50: 60020,
       ema5m12: 60090, ema5m26: 60050, rsi14: 58, macdHistogram: 20,
       return60mPct: 0.2
     }
@@ -328,6 +328,7 @@ test("a fresh executable Bid stop is monitored even when the signal and indicato
 
 test("blocks a new Paper entry when the executable best Bid is already below its planned stop", () => {
   const signal = goodSignal();
+  signal.analysis.indicators.atr14 = 100;
   signal.book = {
     bids: [["59835", "0.03"], ["59825", "0.03"]],
     asks: [["60010", "0.03"], ["60020", "0.03"]]
@@ -342,4 +343,41 @@ test("blocks a new Paper entry when the executable best Bid is already below its
     symbol: "BTCUSDT",
     reason: "paper_bot_entry_bid_already_below_stop_after_latency"
   }]);
+});
+
+
+test("rejects a target ladder that cannot cover actual round-trip fees and execution cushion", () => {
+  const signal = goodSignal();
+  signal.analysis.indicators.atr14 = 100;
+  const result = evaluateTabdealPaperBotTick({
+    state: createTabdealPaperBotState({nowMs}), signals: [signal], nowMs
+  });
+  assert.equal(result.action, "WAIT");
+  assert.equal(result.state.position, null);
+  assert.equal(result.events.length, 0);
+  assert.equal(TABDEAL_PAPER_BOT_POLICY.feeBpsPerSide, 40);
+  assert.equal(TABDEAL_PAPER_BOT_POLICY.targetExitLatencyBufferBps, 5);
+  assert.equal(TABDEAL_PAPER_BOT_POLICY.minimumWeightedTakeProfitNetBps, 20);
+  assert.deepEqual(result.entryGuardFailures, [{
+    symbol: "BTCUSDT",
+    reason: "paper_bot_target_ladder_cannot_cover_round_trip_costs",
+    weightedTargetGrossBps: result.entryGuardFailures[0].weightedTargetGrossBps,
+    roundTripFeeBps: 80,
+    targetExitLatencyBufferBps: 5,
+    weightedTargetNetBps: result.entryGuardFailures[0].weightedTargetNetBps,
+    minimumWeightedNetBps: 20
+  }]);
+  assert.ok(result.entryGuardFailures[0].weightedTargetNetBps < 20);
+});
+
+test("allows a Paper ladder only when its weighted targets cover fees, latency and the minimum net cushion", () => {
+  const result = evaluateTabdealPaperBotTick({
+    state: createTabdealPaperBotState({nowMs}), signals: [goodSignal()], nowMs
+  });
+  assert.equal(result.action, "BUY");
+  assert.ok(result.state.position);
+  assert.ok(result.events.length === 1);
+  assert.ok(result.state.position.takeProfitTargets.length === 3);
+  assert.equal(result.liveTradingEnabled, false);
+  assert.equal(result.exchangeOrdersCreated, 0);
 });

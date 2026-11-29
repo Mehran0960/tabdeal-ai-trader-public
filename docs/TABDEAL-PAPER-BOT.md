@@ -143,3 +143,10 @@ A fresh BTCUSDT MTF-momentum signal passed the data-quality and public order-boo
 At 11:55:08 UTC, after Worker v31 deployment, the fresh executable Bid (after latency buffer) crossed the stop while the low-trade closed candle itself had not reliably reflected that move. The minute-level Paper manager sold the full 0.000338 BTC at modeled average 58,951.859325 USDT, 19.92572845 USDT notional, and 0.07970291 USDT exit fee. Realized Paper PnL was **−0.22498508 USDT**; virtual cash returned to **99.77501492 USDT**. The portfolio now has no open position and two ledger events (BUY and stop-loss SELL).
 
 This verifies one full forward Paper lifecycle including market-book execution estimates, stop trigger, exit fill accounting and persisted PnL. It is not a real exchange trade or evidence of durable strategy profitability; it is one losing sample. Both event records explicitly say PAPER_ONLY_LOCAL_TABDEAL_ORDERBOOK and exchangeOrderCreated=false. No actual exchange order or funds movement occurred.
+
+
+## Confirmed-fee target-ladder feasibility gate — 2026-11-29
+
+- The signed, read-only Tabdeal account audit confirmed Maker and Taker fees of 40 bps per side. The Paper entry planner now requires the weighted gross proceeds across its three target tranches to cover 80 bps round-trip fees, a separate 5 bps target-exit latency buffer, and at least 20 bps net cushion.
+- Candidates whose current ATR-based target ladder cannot clear this arithmetic floor are rejected before a virtual position is opened. Rejection diagnostics record the modeled gross target return, round-trip fee, exit buffer and net result.
+- This is only a necessary economic feasibility check: it does not prove positive expectancy, fill probability or durable returns. Live trading remains disabled.
