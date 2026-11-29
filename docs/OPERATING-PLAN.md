@@ -306,3 +306,10 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - All seven local USDT Spot Paper symbols now have a continuous 240-minute candle window: zero minute gaps and zero continuity-epoch gaps. The live Worker is v25 and the repair is running under the existing strict freshness/activity gates.
 - The latest BTC evaluation is `WAIT` (`trend_alignment_not_confirmed`) with data quality `usable`; this is an expected no-trade outcome, not a pipeline error. Other low-activity symbols remain blocked when real trade freshness/activity is insufficient.
 - D1 usage is 44.1% of daily reads and 32.6% of daily writes; Observability is 2.1% of its daily event allowance. Quota protection remains below its 70% warning threshold.
+
+
+## Paper Markout index audit — 2026-11-29
+
+- Audited the production query plans for both the unresolved Markout queue and the 60-minute pending-observation gate. Both use the existing composite index `idx_tabdeal_local_paper_pending`; the partial `idx_tabdeal_local_paper_markout_pending` was not selected.
+- Removed the unused partial index in production and recorded the reproducible change in migration `0011_drop_unused_paper_markout_index.sql`. Rechecked both plans after removal; they continue to use the composite index with bounded indexed searches.
+- No signal, fee, data-quality, risk, poll-cadence, or order-execution logic changed. Live trading remains disabled; the forward-Paper portfolio has no events or open position at this check.
