@@ -1,0 +1,174 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  readTabdealDynamicWatchlist,
+  pollTabdealSpotTrades,
+  TABDEAL_PAPER_WATCHLIST
+} from "../workers/tabdeal-mvp-shadow/index.js";
+
+const NOW = Date.parse("2026-11-29T04:30:00.000Z");
+
+function validPayload() {
+  return {
+    schemaVersion: 2,
+    watchlistType: "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH",
+    status: "ready",
+    generatedAt: new Date(NOW - 60_000).toISOString(),
+    validUntil: new Date(NOW + 7 * 60 * 60_000).toISOString(),
+    quoteAsset: "USDT",
+    source: {
+      venue: "Tabdeal",
+      marketUniverse: "active_Tabdeal_Spot_USDT_exchangeInfo",
+      liquidityEvidence: "Tabdeal_local_GET_depth_top_five_levels",
+      activityEvidence: "Tabdeal_local_GET_trades_last_five_minutes",
+      externalTurnoverUsed: false,
+      externalPricesUsed: false
+    },
+    coverage: {selectedSymbolCount: 1, activityQualifiedCount: 1, selectedBookCandidateCount: 1},
+    symbols: [{
+      rank: 1, symbol: "SUIUSDT", baseAsset: "SUI", quoteAsset: "USDT",
+      marketRulesReady: true, activityWindowComplete: true,
+      spreadBps: 20, twoSidedDepthUsdt: 20_000, bookAgeMs: 30_000,
+      latestTradeAgeMs: 20_000, tradeCountLast5m: 15,
+      quoteVolumeLast5mUsdt: 50_000
+    }],
+    safety: {
+      marketDataOnly: true, privateAccountDataUsed: false,
+      tradeAuthorization: false, executionAllowed: false,
+      liveTradingEnabled: false, exchangeOrdersPlaced: 0, fundsMoved: false
+    }
+  };
+}
+
+function dynamicWatchlistDb() {
+  const calls = [];
+  let row = null;
+  const DB = {
+    prepare(sql) {
+      let params = [];
+      const statement = {
+        bind(...values) { params = values; return statement; },
+        async first() {
+          calls.push({type: "first", sql, params});
+          if (sql.includes("FROM tabdeal_dynamic_watchlist_state")) return row;
+          return null;
+        },
+        async run() {
+          calls.push({type: "run", sql, params});
+          if (sql.includes("INSERT INTO tabdeal_dynamic_watchlist_state") ||
+              sql.includes("INSERT OR REPLACE INTO tabdeal_dynamic_watchlist_state")) {
+            row = {
+              watchlist_json: params[1],
+              generated_at_ms: params[2],
+              valid_until_ms: params[3],
+              last_attempt_at_ms: params[4],
+              last_error_code: params[5] ?? null
+            };
+          } else if (sql.includes("UPDATE tabdeal_dynamic_watchlist_state")) {
+            if (row) {
+              row.last_attempt_at_ms = params[0];
+              row.last_error_code = params[1];
+            }
+          }
+          return {meta: {changes: 1}};
+        }
+      };
+      return statement;
+    }
+  };
+  return {DB, calls, get row() { return row; }};
+}
+
+test("refreshes and persists a validated dynamic list, then reuses the cached list during cooldown", async () => {
+  const db = dynamicWatchlistDb();
+  let fetchCount = 0;
+  const fetchImpl = async () => {
+    fetchCount++;
+    return {ok: true, json: async () => validPayload()};
+  };
+  const first = await readTabdealDynamicWatchlist({DB: db.DB}, {nowMs: NOW, fetchImpl});
+  assert.equal(first.status, "refreshed");
+  assert.deepEqual(first.dynamicSymbols, ["SUIUSDT"]);
+  assert.ok(first.symbols.includes("BTCUSDT"));
+  assert.ok(first.symbols.includes("SUIUSDT"));
+  assert.equal(db.row.last_error_code, null);
+
+  const second = await readTabdealDynamicWatchlist({DB: db.DB}, {
+    nowMs: NOW + 60_000, fetchImpl
+  });
+  assert.equal(second.status, "cached_fresh");
+  assert.deepEqual(second.dynamicSymbols, ["SUIUSDT"]);
+  assert.equal(fetchCount, 1);
+});
+
+test("rejects unsafe upstream data and backs off repeated failed refreshes", async () => {
+  const db = dynamicWatchlistDb();
+  let fetchCount = 0;
+  const fetchImpl = async () => {
+    fetchCount++;
+    return {
+      ok: true,
+      json: async () => ({
+        ...validPayload(),
+        safety: {...validPayload().safety, tradeAuthorization: true}
+      })
+    };
+  };
+  const first = await readTabdealDynamicWatchlist({DB: db.DB}, {nowMs: NOW, fetchImpl});
+  assert.equal(first.status, "core_only");
+  assert.deepEqual(first.dynamicSymbols, []);
+  assert.equal(db.row.last_attempt_at_ms, NOW);
+  assert.match(db.row.last_error_code, /safety_contract_invalid/);
+
+  const second = await readTabdealDynamicWatchlist({DB: db.DB}, {
+    nowMs: NOW + 60_000, fetchImpl
+  });
+  assert.equal(second.status, "core_only");
+  assert.equal(fetchCount, 1);
+});
+
+test("keeps dynamic symbols outside the default poll allowlist until the active list supplies them", async () => {
+  const now = NOW;
+  const state = {
+    last_trade_id: "123", last_trade_time_ms: now - 30_000,
+    eligible_from_minute_ms: now - 60_000, continuity_epoch: 0,
+    gap_count: 0, last_successful_poll_at_ms: now - 60_000,
+    last_gap_at_ms: null, recent_backfill_epoch: 0
+  };
+  const DB = {
+    prepare(sql) {
+      let params = [];
+      const statement = {
+        bind(...values) { params = values; return statement; },
+        async first() {
+          if (sql.includes("SELECT * FROM tabdeal_spot_trade_state")) return state;
+          return null;
+        },
+        async run() { return {meta: {changes: 1}}; },
+        async all() { return {results: []}; }
+      };
+      return statement;
+    },
+    async batch() { return []; }
+  };
+  let fetchCount = 0;
+  const fetchImpl = async () => {
+    fetchCount++;
+    return {ok: true, json: async () => []};
+  };
+
+  const blocked = await pollTabdealSpotTrades({DB}, {
+    symbol: "SUIUSDT", now: () => now, fetchImpl
+  });
+  assert.equal(blocked.status, "symbol_not_allowlisted");
+  assert.equal(fetchCount, 0);
+
+  const accepted = await pollTabdealSpotTrades({DB}, {
+    symbol: "SUIUSDT",
+    allowedSymbols: [...TABDEAL_PAPER_WATCHLIST, "SUIUSDT"],
+    now: () => now,
+    fetchImpl
+  });
+  assert.equal(accepted.status, "no_new_trades");
+  assert.equal(fetchCount, 1);
+});
