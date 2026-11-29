@@ -5,7 +5,7 @@ import readline from "node:readline";
 import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {runTabdealDynamicRotationHistoryCapture} from "../src/tabdeal-dynamic-rotation-history.js";
-import {buildTabdealDynamicSpotWatchlist} from "../src/tabdeal-live-watchlist.js";
+import {buildTabdealDynamicSpotWatchlist, collectTabdealRecentTradeActivity, rankTabdealLocalLiquidityCandidates} from "../src/tabdeal-live-watchlist.js";
 import {appendInternationalMarketSnapshot} from "./append-international-market-history.mjs";
 
 function arg(name,fallback){const i=process.argv.indexOf(name);return i>=0?process.argv[i+1]??fallback:fallback;}
@@ -52,9 +52,18 @@ async function main(){
   const capture=await runTabdealDynamicRotationHistoryCapture({
     latestOpenTimeBySymbol,maxMarkets,maximumHistoryMarkets:maxHistoryMarkets,backfillDays
   });
+  const bookCandidates=rankTabdealLocalLiquidityCandidates({
+    universe:capture.universe,books:capture.snapshot.tabdealBooks,
+    capturedAtMs:Date.parse(capture.snapshot.capturedAt),maxBookCandidates:60
+  });
+  const tradeActivityCapture=await collectTabdealRecentTradeActivity({
+    symbols:bookCandidates.candidates.map(row=>row.symbol),
+    requestSpacingMs:100,timeoutMs:8_000,maxRetries:2
+  });
   const watchlist=buildTabdealDynamicSpotWatchlist({
     universe:capture.universe,books:capture.snapshot.tabdealBooks,
-    capturedAtMs:Date.parse(capture.snapshot.capturedAt),maxSymbols:20
+    tradeActivity:tradeActivityCapture.activities,
+    capturedAtMs:Date.now(),maxSymbols:20,maxBookCandidates:60
   });
   const watchlistPath=path.join(stateDir,"latest-watchlist.json");
   await writeFile(watchlistPath,JSON.stringify(watchlist,null,2)+"\n","utf8");
@@ -101,6 +110,7 @@ async function main(){
     sourceErrors:capture.sourceErrors,
     historyAppend:appendResult,
     historyIndexSource:indexSource,
+    tradeActivityCapture:tradeActivityCapture.summary,
     watchlist:{status:watchlist.status,selectedSymbolCount:watchlist.symbols.length,
       symbols:watchlist.symbols.map(row=>({symbol:row.symbol,spreadBps:row.spreadBps,
         twoSidedDepthUsdt:row.twoSidedDepthUsdt}))},
@@ -123,7 +133,8 @@ async function main(){
     "- Markets with optional Binance history: "+capture.summary.binanceHistoryEligibleMarkets,
     "- New/updated Binance candles: "+appendResult.appendedRecordCount,
     "- Valid Tabdeal local books: "+capture.summary.validTabdealBooks,
-    "- Dynamic local-liquidity watchlist: "+watchlist.symbols.length+" symbols ("+watchlist.status+")",
+    "- Local recent-trade activity: "+tradeActivityCapture.summary.activeSymbols+"/"+tradeActivityCapture.summary.requestedSymbols+" active symbols, "+tradeActivityCapture.summary.failedSymbols+" fetch/parse failures",
+    "- Dynamic local-liquidity and trade-activity watchlist: "+watchlist.symbols.length+" symbols ("+watchlist.status+")",
     "- Source errors: "+capture.sourceErrors.length,
     "- Duplicate history records skipped: "+appendResult.duplicateRecordCount,
     "- Exchange orders placed: 0",
