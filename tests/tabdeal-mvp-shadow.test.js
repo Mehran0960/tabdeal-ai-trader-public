@@ -462,6 +462,67 @@ test("no-new-trades polling updates only the selected symbol state",async()=>{
 });
 
 
+test("stale latest-trade polls still fill bounded quiet minutes after a successful no-new-trades response",async()=>{
+  const base=Date.parse("2026-11-27T12:00:00.000Z");
+  const capturedAt=base+70_000;
+  const priorPoll=base+10_000;
+  const staleTradeAt=base-300_000;
+  const state={
+    last_trade_id:"123",last_trade_time_ms:staleTradeAt,
+    eligible_from_minute_ms:base-60_000,continuity_epoch:3,gap_count:0,
+    last_successful_poll_at_ms:priorPoll,last_gap_at_ms:null,
+    recent_backfill_epoch:3
+  };
+  const writes=[];
+  const batchWrites=[];
+  const anchor={
+    minute_open_ms:base-60_000,close_price:"100.25",
+    continuity_epoch:3,coverage_status:"complete",is_closed:1
+  };
+  const DB={
+    prepare(sql){
+      let params=[];
+      const q={
+        bind(...values){params=values;return q;},
+        async first(){
+          if(sql.includes("SELECT * FROM tabdeal_spot_trade_state")) return state;
+          if(sql.includes("SELECT minute_open_ms,close_price,continuity_epoch,coverage_status,is_closed") &&
+             sql.includes("minute_open_ms=?")) return anchor;
+          return null;
+        },
+        async all(){return {results:[]};},
+        async run(){
+          writes.push({sql,params});
+          return {meta:{changes:1}};
+        }
+      };
+      return q;
+    },
+    async batch(statements){batchWrites.push(...statements);return [];}
+  };
+  const result=await pollTabdealSpotTrades({DB},{
+    symbol:"ETHUSDT",now:()=>capturedAt,
+    fetchImpl:async()=>({ok:true,json:async()=>[{
+      id:"123",price:"100.25",qty:"1",time:staleTradeAt,isBuyerMaker:false
+    }]})
+  });
+  assert.equal(result.status,"stale_latest_trade");
+  assert.equal(result.newTradeCount,0);
+  assert.equal(result.noTradeBarsAdded,1);
+  assert.equal(result.barsUpdated,1);
+  assert.equal(batchWrites.length,1);
+  assert.match(batchWrites[0].sql,/INSERT OR IGNORE INTO tabdeal_spot_candles_1m/);
+  assert.equal(batchWrites[0].params[0],"ETHUSDT");
+  assert.equal(batchWrites[0].params[1],base);
+  assert.equal(batchWrites[0].params[2],"100.25");
+  assert.equal(batchWrites[0].params[5],"100.25");
+  assert.equal(batchWrites[0].params[13],3);
+  assert.equal(batchWrites[0].params[14],"no_trade");
+  assert.equal(batchWrites[0].params[15],1);
+  assert.ok(writes.some(row=>row.sql.includes("SET last_successful_poll_at_ms")));
+});
+
+
 test("successful short-gap polls fill only completed quiet minutes from a contiguous candle anchor",async()=>{
   const base=Date.parse("2026-11-27T12:00:00.000Z");
   const priorPoll=base+10_000;
