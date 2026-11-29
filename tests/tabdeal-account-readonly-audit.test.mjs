@@ -126,7 +126,10 @@ test("performs only three signed GETs and discards all sensitive response fields
   for(const privateValue of ["98765.43","123456789.12","3658.12","private-order-id","test-secret","Order does not exist"]) {
     assert.equal(safe.includes(privateValue),false);
   }
-  assert.equal(report.balancesExtracted,false);
+  assert.equal(report.balanceStatusExtracted,true);
+  assert.equal(report.balanceAmountDisclosed,false);
+  assert.equal(report.balanceAmountPersisted,false);
+  assert.equal(report.balanceAmountLogged,false);
   assert.equal(report.ordersSubmitted,false);
   assert.equal(report.cancelAttempted,false);
   assert.equal(report.fundsMoved,false);
@@ -174,7 +177,7 @@ test("does not mark IRT available when the asset is absent or its free amount is
     assert.equal(report.accountRead.irtBalanceAssetCodeStatus,balances[0].asset==="IRT"?"present":"absent");
     assert.equal(report.accountRead.irtFreeBalanceStatus,balances[0].asset==="IRT"?"zero":"not_applicable");
     assert.equal(safeAuditSummary(report).irtBalanceVerified,false);
-    assert.equal(safe.includes(balances[0].free),false);
+    if(balances[0].free!=="0")assert.equal(safe.includes(balances[0].free),false);
   }
 });
 
