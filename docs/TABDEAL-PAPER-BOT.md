@@ -69,3 +69,10 @@ Do not connect this module to the live Spot execution adapter or change these in
 The latest registered strategy tournament documented in the operating plan has not produced a family passing every historical cost, out-of-sample, benchmark, drawdown and multiple-testing gate. The forward-Paper portfolio is therefore an operational validation stage, not promotion to live trading. It must accumulate a meaningful sample of completed entries and exits across all three targets and stop exits, then be evaluated net of actual fees, modeled slippage, missed fills, stale-data blocks, drawdown, and benchmark returns. Do not loosen filters to force more trades.
 
 The Paper portfolio uses a 100 USDT virtual starting balance, not the user's real exchange balance. The current 40/30/30 split is an engineering test profile, not a proven optimal exit strategy or a promise of future returns.
+## Quiet-market continuity and stale-trade handling (2026-11-29)
+
+A successful public Trades poll may return a non-empty page containing only already-seen trade IDs. In that case the latest actual trade may be old even though the poll itself is healthy. Worker v26 now invokes the bounded quiet-minute reconciler in this branch as well as the empty-page and new-trade branches.
+
+The reconciler may add a zero-volume no_trade candle only when consecutive polls are no more than 90 seconds apart, the continuity epoch is unchanged, and the previous minute is a closed complete or no_trade candle with a valid positive close. It never fabricates a new actual trade or changes the stored last-actual-trade timestamp. It refuses to bridge longer outages or epoch conflicts.
+
+**Paper eligibility remains strict:** a recently polled but inactive market can now have continuous candle coverage and still be blocked by the independent last-actual-trade, trade-count, coverage-ratio, trend, order-book, and risk gates. A no_trade candle is data continuity, not a buy signal.
