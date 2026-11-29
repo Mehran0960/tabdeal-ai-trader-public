@@ -2,11 +2,13 @@
 
 ## Purpose
 
-Compare three pre-registered, long-only Spot strategy families on identical synchronized 4h history and identical execution-cost assumptions:
+Compare five pre-registered, long-only Spot strategy families on identical synchronized 4h history and identical execution-cost assumptions:
 
 1. Relative-value rotation — selects a relatively weak asset only after its longer trend remains positive and a short-term reversal begins.
 2. Cross-sectional momentum — selects the strongest positive-trend asset by volatility-adjusted 60-bar momentum.
 3. Hybrid — uses a broad-market risk-on filter, requires positive trend and short-term reversal, and combines momentum rank with a penalty for excessive relative outperformance.
+4. Donchian breakout — enters a closed 4h 55-bar upper-channel breakout with ATR confirmation, exits below the prior 20-bar lower channel, and uses a minimum hold for rotation.
+5. Spot mean reversion — requires a rising EMA(200) regime, Cutler RSI(2) at or below 5, and a close at least 0.30% below rolling 20-bar VWAP; exits when close recovers to the 5-bar SMA, RSI(2) reaches 70, the long-term regime fails, or the 6-bar maximum hold is reached.
 
 All families may hold USDT cash when no eligible asset exists. None uses leverage, shorts, borrow, or derivatives.
 
@@ -24,14 +26,14 @@ All families may hold USDT cash when no eligible asset exists. None uses leverag
   - Base: 40 bps fee + 10 bps slippage.
   - Moderate: 50 bps fee + 25 bps slippage.
   - Severe: 75 bps fee + 50 bps slippage.
-- These costs remain provisional and are not confirmed account-specific Tabdeal fees.
+- The 40 bps base fee matches the latest read-only Tabdeal account audit; the base 10 bps slippage is still a modeling assumption. Moderate and severe cases remain stress scenarios.
 
 ## Validation and promotion gates
 
 - One chronological 70% discovery/warm-up and 30% fixed out-of-sample split.
 - Identical history and test bars for all strategies and all cost cases.
 - Non-overlapping 30-bar OOS windows compare each strategy with an equal-weight hold benchmark.
-- Benjamini-Hochberg correction is applied across the nine strategy/cost hypotheses.
+- Benjamini-Hochberg correction is applied globally across all 15 strategy/cost hypotheses, including the fifth-family research addition.
 - A family is eligible for a separate prospective Paper review only if all three cost cases independently have: positive net return, positive excess vs equal-weight, max drawdown no greater than 20%, at least six switches, at least 20 OOS windows, at least 60% winning windows, and FDR q no greater than 0.05.
 - No family is automatically selected or promoted. Choosing among models is itself model selection; a future prospective forward-Paper period is required even if a historical family passes.
 
@@ -42,4 +44,5 @@ All families may hold USDT cash when no eligible asset exists. None uses leverag
 - Historical order-book replay, account-specific fees, fee rebates, partial fills and real execution latency are not fully represented in this tournament.
 - Early-closed exchange candles are excluded individually. Their missing interval remains a gap; the engine never pads or forward-fills OHLC candles.
 - The model is a research comparison, not a forecast or expected daily return.
+- The mean-reversion family is a pre-registered research hypothesis, not a copied external signal or a live recommendation. Its RSI/VWAP indicators use completed candles only and backtest execution occurs at the next bar open.
 - No private account data or credentials are read; no exchange orders are submitted; no funds move; live trading and Paper trading remain disabled by this tournament.

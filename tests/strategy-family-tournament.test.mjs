@@ -31,14 +31,17 @@ function makeRows({count=900,omitSymbol=null,omitIndex=-1}={}){
 }
 const TEST_NOW=START+900*INTERVAL+1000;
 
-test("pre-registers four Spot-only strategy families and three escalating cost cases",()=>{
-  assert.deepEqual(STRATEGY_FAMILIES.map(row=>row.id),["relative_value","momentum","hybrid","donchian_breakout"]);
+test("pre-registers five Spot-only strategy families and three escalating cost cases",()=>{
+  assert.deepEqual(STRATEGY_FAMILIES.map(row=>row.id),["relative_value","momentum","hybrid","donchian_breakout","mean_reversion_spot"]);
   assert.deepEqual(STRATEGY_TOURNAMENT_COSTS.map(row=>row.id),["base","moderate","severe"]);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.maximumDrawdownPct,20);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.discoveryFraction,0.70);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.donchianEntryLookbackBars,55);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.donchianExitLookbackBars,20);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.donchianMinimumHoldBars,6);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.meanReversionTrendEmaBars,200);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.meanReversionEntryRsi,5);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.meanReversionMaximumHoldBars,6);
 });
 test("normalizes synchronized closed Binance USDT candles and keeps one contiguous segment",()=>{
   const history=normalizeStrategyTournamentHistory(makeRows(),{nowMs:TEST_NOW});
@@ -116,16 +119,16 @@ test("builds prior-bar 55/20 Donchian channels and ATR without reading the curre
   const symbols=["BTCUSDT","ETHUSDT","SOLUSDT"];
   const candlesBySymbol={};
   for(const symbol of symbols){
-    candlesBySymbol[symbol]=Array.from({length:200},(_,i)=>({
+    candlesBySymbol[symbol]=Array.from({length:240},(_,i)=>({
       time:START+i*INTERVAL,open:100,high:101,low:99,close:100,volume:1000
     }));
   }
-  candlesBySymbol.BTCUSDT[199]={time:START+199*INTERVAL,open:100,high:104,low:99,close:103,volume:1000};
+  candlesBySymbol.BTCUSDT[239]={time:START+239*INTERVAL,open:100,high:104,low:99,close:103,volume:1000};
   const {features,firstIndex}=strategyTournamentInternals.buildTournamentFeatures({
-    symbols,candlesBySymbol,latestContiguousBars:200
+    symbols,candlesBySymbol,latestContiguousBars:240
   });
-  const row=features[199];
-  assert.ok(firstIndex<=199);
+  const row=features[239];
+  assert.ok(firstIndex<=239);
   assert.equal(row.assets.BTCUSDT.donchianEntryChannelHigh,101);
   assert.equal(row.assets.BTCUSDT.donchianExitChannelLow,99);
   assert.ok(row.assets.BTCUSDT.donchianAtr20>0);
@@ -171,13 +174,76 @@ test("Donchian does not open a position without a fresh upper-channel breakout",
   assert.deepEqual(result,{target:null,reason:"no_qualified_breakout"});
 });
 
+
+test("computes causal RSI(2), rising EMA(200), rolling VWAP(20), and a discounted mean-reversion entry",()=>{
+  const symbols=["BTCUSDT","ETHUSDT","SOLUSDT"];
+  const candlesBySymbol={};
+  for(const symbol of symbols){
+    candlesBySymbol[symbol]=Array.from({length:240},(_,i)=>{
+      const close=100+i*0.1;
+      return {time:START+i*INTERVAL,open:close,high:close*1.001,low:close*0.999,
+        close,volume:1000};
+    });
+  }
+  candlesBySymbol.BTCUSDT[238]={
+    time:START+238*INTERVAL,open:122.1,high:122.2,low:121.8,close:122.0,volume:1000
+  };
+  candlesBySymbol.BTCUSDT[239]={
+    time:START+239*INTERVAL,open:122.0,high:122.1,low:120.7,close:120.8,volume:1000
+  };
+  const {features,firstIndex}=strategyTournamentInternals.buildTournamentFeatures({
+    symbols,candlesBySymbol,latestContiguousBars:240
+  });
+  const asset=features[239].assets.BTCUSDT;
+  assert.ok(firstIndex>=STRATEGY_TOURNAMENT_POLICY.meanReversionTrendEmaBars+
+    STRATEGY_TOURNAMENT_POLICY.meanReversionTrendSlopeBars);
+  assert.equal(asset.meanReversionTrendConfirmed,true);
+  assert.equal(asset.meanReversionRsi2,0);
+  assert.ok(asset.meanReversionVwap>asset.close);
+  assert.ok(asset.meanReversionDiscountFraction>=
+    STRATEGY_TOURNAMENT_POLICY.meanReversionVwapDiscountFraction);
+  assert.equal(asset.meanReversionEntry,true);
+  assert.ok(asset.meanReversionSmaExit>0);
+});
+
+test("mean-reversion entry only selects fresh oversold candidates in a rising long-term Spot regime",()=>{
+  const row={assets:{
+    BTCUSDT:{meanReversionEntry:true,meanReversionRsi2:2,meanReversionDiscountFraction:0.01},
+    ETHUSDT:{meanReversionEntry:true,meanReversionRsi2:1,meanReversionDiscountFraction:0.006},
+    SOLUSDT:{meanReversionEntry:false,meanReversionRsi2:0,meanReversionDiscountFraction:0.02}
+  }};
+  const result=strategyTournamentInternals.chooseTarget("mean_reversion_spot",row,null,0);
+  assert.deepEqual(result,{target:"ETHUSDT",reason:"rsi2_vwap_bull_regime_entry"});
+  const noEntry=strategyTournamentInternals.chooseTarget("mean_reversion_spot",{
+    assets:{BTCUSDT:{meanReversionEntry:false},ETHUSDT:{meanReversionEntry:false}}
+  },null,0);
+  assert.deepEqual(noEntry,{target:null,reason:"no_qualified_mean_reversion_entry"});
+});
+
+test("mean-reversion exits on its close/SMA/RSI rule or maximum hold and never forces a rotation",()=>{
+  const row={assets:{
+    BTCUSDT:{meanReversionEntry:false,meanReversionExit:true},
+    ETHUSDT:{meanReversionEntry:true,meanReversionRsi2:3,meanReversionDiscountFraction:0.01}
+  }};
+  const rotate=strategyTournamentInternals.chooseTarget("mean_reversion_spot",row,"BTCUSDT",2);
+  assert.deepEqual(rotate,{target:"ETHUSDT",reason:"mean_reversion_exit_rotate"});
+  const exit=strategyTournamentInternals.chooseTarget("mean_reversion_spot",{
+    assets:{BTCUSDT:{meanReversionEntry:false,meanReversionExit:false}}
+  },"BTCUSDT",STRATEGY_TOURNAMENT_POLICY.meanReversionMaximumHoldBars);
+  assert.deepEqual(exit,{target:null,reason:"mean_reversion_exit"});
+  const hold=strategyTournamentInternals.chooseTarget("mean_reversion_spot",{
+    assets:{BTCUSDT:{meanReversionEntry:false,meanReversionExit:false}}
+  },"BTCUSDT",2);
+  assert.deepEqual(hold,{target:"BTCUSDT",reason:"hold_mean_reversion_position"});
+});
+
 test("compares all families on identical OOS dates and costs without activating trading",()=>{
   const report=runStrategyFamilyTournament({rows:makeRows(),nowMs:TEST_NOW});
   assert.equal(report.available,true);
   assert.equal(report.reportType,"TABDEAL_STRATEGY_FAMILY_TOURNAMENT");
-  assert.equal(report.results.length,12);
-  assert.equal(report.gates.length,4);
-  assert.equal(report.frictionlessDiagnostics.length,4);
+  assert.equal(report.results.length,15);
+  assert.equal(report.gates.length,5);
+  assert.equal(report.frictionlessDiagnostics.length,5);
   assert.deepEqual(new Set(report.results.map(row=>row.strategyId)),new Set(STRATEGY_FAMILIES.map(row=>row.id)));
   for(const family of STRATEGY_FAMILIES){
     assert.equal(report.results.filter(row=>row.strategyId===family.id).length,3);

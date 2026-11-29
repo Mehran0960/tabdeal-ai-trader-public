@@ -20,6 +20,14 @@ export const STRATEGY_TOURNAMENT_POLICY = Object.freeze({
   donchianMinimumBreakoutAtr: 0.10,
   donchianSwitchAdvantageAtr: 0.50,
   donchianMinimumHoldBars: 6,
+  meanReversionTrendEmaBars: 200,
+  meanReversionTrendSlopeBars: 12,
+  meanReversionEntryRsi: 5,
+  meanReversionExitRsi: 70,
+  meanReversionVwapLookbackBars: 20,
+  meanReversionVwapDiscountFraction: 0.003,
+  meanReversionSmaExitBars: 5,
+  meanReversionMaximumHoldBars: 6,
   windowBars: 30, minimumOosWindows: 20,
   minimumSwitches: 6, minimumOutperformanceWindowRatePct: 60,
   maximumDrawdownPct: 20, maximumFdrQValue: 0.05,
@@ -29,7 +37,8 @@ export const STRATEGY_FAMILIES = Object.freeze([
   Object.freeze({id:"relative_value", name:"Relative-value rotation"}),
   Object.freeze({id:"momentum", name:"Cross-sectional momentum"}),
   Object.freeze({id:"hybrid", name:"Trend + relative-value hybrid"}),
-  Object.freeze({id:"donchian_breakout", name:"Donchian channel breakout (55/20)"})
+  Object.freeze({id:"donchian_breakout", name:"Donchian channel breakout (55/20)"}),
+  Object.freeze({id:"mean_reversion_spot", name:"Bull-regime RSI(2)/VWAP mean reversion (Spot)"})
 ]);
 export const STRATEGY_TOURNAMENT_COSTS = Object.freeze([
   Object.freeze({id:"base", feeBpsPerOrder:40, slippageBpsPerOrder:10}),
@@ -229,7 +238,8 @@ function buildTournamentFeatures(history) {
   const closes=Object.fromEntries(symbols.map(symbol=>[symbol,history.candlesBySymbol[symbol].map(row=>row.close)]));
   const emas=Object.fromEntries(symbols.map(symbol=>[symbol,{
     fast:emaSeries(closes[symbol],STRATEGY_TOURNAMENT_POLICY.trendFastEmaBars),
-    slow:emaSeries(closes[symbol],STRATEGY_TOURNAMENT_POLICY.trendSlowEmaBars)
+    slow:emaSeries(closes[symbol],STRATEGY_TOURNAMENT_POLICY.trendSlowEmaBars),
+    meanReversion:emaSeries(closes[symbol],STRATEGY_TOURNAMENT_POLICY.meanReversionTrendEmaBars)
   }]));
   const relative=Object.fromEntries(symbols.map(symbol=>[symbol,Array(count).fill(null)]));
   const features=Array(count).fill(null),lookback=STRATEGY_TOURNAMENT_POLICY.relativeLookbackBars;
@@ -238,7 +248,11 @@ function buildTournamentFeatures(history) {
     const crossMean=mean(returns);
     symbols.forEach((symbol,index)=>{relative[symbol][i]=returns[index]-crossMean;});
   }
-  const firstIndex=lookback+STRATEGY_TOURNAMENT_POLICY.relativeZWindowBars;
+  const firstIndex=Math.max(
+    lookback+STRATEGY_TOURNAMENT_POLICY.relativeZWindowBars,
+    STRATEGY_TOURNAMENT_POLICY.meanReversionTrendEmaBars+
+      STRATEGY_TOURNAMENT_POLICY.meanReversionTrendSlopeBars
+  );
   for(let i=firstIndex;i<count;i++){
     const assets={},rawMomentum=[];
     for(const symbol of symbols){
@@ -277,8 +291,47 @@ function buildTournamentFeatures(history) {
       const relativeAverage=mean(relativeHistory),relativeDeviation=sampleStd(relativeHistory,relativeAverage);
       const relativeZ=relativeDeviation>EPS?(relative[symbol][i]-relativeAverage)/relativeDeviation:0;
       const fast=emas[symbol].fast[i],slow=emas[symbol].slow[i];
+      const meanReversionEma=emas[symbol].meanReversion[i];
+      const priorMeanReversionEma=emas[symbol].meanReversion[
+        i-STRATEGY_TOURNAMENT_POLICY.meanReversionTrendSlopeBars
+      ];
       const riskAdjustedMomentum=return60/Math.max((volatility30||0)*Math.sqrt(60),0.0001);
       const trendConfirmed=finite(fast)&&finite(slow)&&price[i]>slow&&fast>slow&&return12>0;
+
+      // Cutler RSI(2) uses only the last two completed close-to-close changes.
+      const lastTwoChanges=[price[i-1]-price[i-2],price[i]-price[i-1]];
+      const gains=lastTwoChanges.reduce((sum,value)=>sum+Math.max(0,value),0);
+      const losses=lastTwoChanges.reduce((sum,value)=>sum+Math.max(0,-value),0);
+      const meanReversionRsi2=gains+losses<=EPS?50
+        :losses<=EPS?100:gains<=EPS?0:100*gains/(gains+losses);
+      const smaExit=mean(price.slice(
+        i-STRATEGY_TOURNAMENT_POLICY.meanReversionSmaExitBars+1,i+1
+      ));
+      const vwapStart=i-STRATEGY_TOURNAMENT_POLICY.meanReversionVwapLookbackBars+1;
+      let vwapQuoteVolume=0,vwapBaseVolume=0;
+      for(let j=vwapStart;j<=i;j++){
+        const candle=marketCandles[j],volume=Number(candle.volume);
+        if(positive(volume)){
+          const typicalPrice=(Number(candle.high)+Number(candle.low)+Number(candle.close))/3;
+          vwapQuoteVolume+=typicalPrice*volume;
+          vwapBaseVolume+=volume;
+        }
+      }
+      const meanReversionVwap=vwapBaseVolume>EPS?vwapQuoteVolume/vwapBaseVolume:null;
+      const meanReversionDiscountFraction=positive(meanReversionVwap)
+        ?(meanReversionVwap-price[i])/meanReversionVwap:null;
+      const meanReversionTrendConfirmed=finite(meanReversionEma)&&
+        finite(priorMeanReversionEma)&&price[i]>meanReversionEma&&
+        meanReversionEma>priorMeanReversionEma;
+      const meanReversionEntry=meanReversionTrendConfirmed&&
+        finite(meanReversionRsi2)&&
+        meanReversionRsi2<=STRATEGY_TOURNAMENT_POLICY.meanReversionEntryRsi&&
+        positive(meanReversionVwap)&&
+        meanReversionDiscountFraction>=STRATEGY_TOURNAMENT_POLICY.meanReversionVwapDiscountFraction;
+      const meanReversionExit=!meanReversionTrendConfirmed||
+        meanReversionRsi2>=STRATEGY_TOURNAMENT_POLICY.meanReversionExitRsi||
+        (finite(smaExit)&&price[i]>=smaExit);
+
       assets[symbol]={close:price[i],return60,return24,return12,return3,volatility30,
         relativeZ,riskAdjustedMomentum,trendConfirmed,
         donchianEntryChannelHigh:entryChannelHigh,
@@ -286,7 +339,15 @@ function buildTournamentFeatures(history) {
         donchianAtr20:atr20,
         breakoutStrengthAtr,
         donchianBreakout,
-        donchianExit};
+        donchianExit,
+        meanReversionEma,
+        meanReversionRsi2,
+        meanReversionVwap,
+        meanReversionDiscountFraction,
+        meanReversionTrendConfirmed,
+        meanReversionEntry,
+        meanReversionExit,
+        meanReversionSmaExit:smaExit};
       rawMomentum.push({symbol,value:riskAdjustedMomentum});
     }
     rawMomentum.sort((a,b)=>a.value-b.value||a.symbol.localeCompare(b.symbol));
@@ -338,6 +399,26 @@ function chooseTarget(strategyId,featureRow,heldSymbol,heldBars) {
       return {target:candidate,reason:"donchian_stronger_breakout_rotation"};
     }
     return {target:heldSymbol,reason:"hold_donchian_position"};
+  }else if(strategyId==="mean_reversion_spot"){
+    candidate=symbols.filter(symbol=>assets[symbol].meanReversionEntry===true)
+      .sort((a,b)=>
+        assets[a].meanReversionRsi2-assets[b].meanReversionRsi2||
+        assets[b].meanReversionDiscountFraction-assets[a].meanReversionDiscountFraction||
+        a.localeCompare(b))[0]||null;
+    if(!heldSymbol){
+      return {target:candidate,reason:candidate
+        ?"rsi2_vwap_bull_regime_entry":"no_qualified_mean_reversion_entry"};
+    }
+    const held=assets[heldSymbol];
+    if(!held)return {target:candidate,reason:candidate
+      ?"mean_reversion_held_symbol_missing_rotate":"mean_reversion_held_symbol_missing_exit"};
+    if(held.meanReversionExit===true||
+       heldBars>=STRATEGY_TOURNAMENT_POLICY.meanReversionMaximumHoldBars){
+      return {target:candidate===heldSymbol?null:candidate,
+        reason:candidate&&candidate!==heldSymbol
+          ?"mean_reversion_exit_rotate":"mean_reversion_exit"};
+    }
+    return {target:heldSymbol,reason:"hold_mean_reversion_position"};
   }else fail("tournament_strategy_not_allowlisted");
   if(!heldSymbol)return {target:candidate,reason:candidate?"qualified_entry":"no_qualified_asset"};
   const held=assets[heldSymbol],heldTrend=held?.trendConfirmed===true;

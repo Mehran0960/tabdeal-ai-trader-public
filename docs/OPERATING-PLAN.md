@@ -1,3 +1,9 @@
+## Mean-reversion research family added — 2026-11-29
+
+- Added a fifth, long-only Spot research family: rising EMA(200), Cutler RSI(2) ≤ 5, and a close at least 0.30% below rolling 20-bar VWAP. Exit on recovery to SMA(5), RSI(2) ≥ 70, loss of the rising EMA(200) regime, or six 4h bars maximum hold.
+- This family is evaluated with the same three costs, identical OOS windows, global FDR correction (now 15 hypotheses), and unchanged drawdown/consistency gates. It is not a recommendation or a live signal.
+- Feature values use completed candles; simulated orders execute at the next 4h open. Historical results cannot promote directly to live; prospective Paper validation remains separate.
+
 ## Live execution budget and no-trade gate — 2026-11-29
 
 - Maximum quote notional per order is **1.50 USDT**. The verified 40 bps fee is reserved separately; the all-in quote budget for a fully used order is 1.506 USDT.

@@ -152,9 +152,9 @@ Send this short request to a candidate provider:
 
 ### Next research work
 
-1. Re-implement a small, long-only Spot mean-reversion family (for example RSI(2)/VWAP with a range-regime filter) inside the existing tournament; do not copy another project's leverage assumptions or headline win rate.
-2. Run it on the same closed-bar universe, with current Tabdeal fees plus conservative spread/slippage and the unchanged OOS/FDR/drawdown gates. Add it as a new pre-registered hypothesis rather than replacing failed families.
-3. Continue the existing one-minute Tabdeal local signal/Paper capture to build prospective observations. Promote no live strategy until the source, expectancy after cost, drawdown, and forward-Paper evidence all pass.
+1. The first independent long-only Spot mean-reversion family (rising EMA(200), Cutler RSI(2) ≤ 5, price at least 0.30% below rolling VWAP(20), SMA(5)/RSI(2)/six-bar exits) is now pre-registered in the tournament.
+2. Run it on the same closed-bar universe, with current Tabdeal fees plus conservative spread/slippage and the unchanged OOS/FDR/drawdown gates. Do not copy another project's leverage assumptions or headline win rate.
+3. Continue the existing one-minute Tabdeal local signal/Paper capture to build prospective observations. Promote no live strategy until after-cost expectancy, drawdown, and forward-Paper evidence all pass.
 4. Only after a strategy passes, generalize the BTCUSDT-only manual order paths to a multi-symbol Spot position manager with one-position-at-a-time accounting, exact lot/min-notional validation, partial-fill reconciliation, and explicit per-trade caps.
 
 The approved source registry remains intentionally empty. No BUY/SELL automation is enabled by this evaluation.
