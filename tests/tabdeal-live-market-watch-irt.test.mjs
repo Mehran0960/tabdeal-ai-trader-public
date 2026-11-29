@@ -111,7 +111,7 @@ test("scans IRT and USDT as separate quote groups and gates IRT depth through fr
   const irtEth=result.assets.find(row=>row.symbol==="ETHIRT");
   assert.ok(irtEth);
   assert.equal(irtEth.quoteToUsdtRate,300_000);
-  assert.equal(irtEth.minimumDepthTop5Quote,300_000_000);
+  assert.equal(irtEth.minimumDepthTop5Quote,150_000_000);
   assert.equal(irtEth.bidDepthEquivalentUsdt,500_000_000/300_000);
   assert.equal(irtEth.fxBridgeBookAgeMs,500);
   assert.ok(result.statusLimitations.some(row=>row.includes("Iranian Toman")));
