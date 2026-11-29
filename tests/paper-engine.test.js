@@ -17,7 +17,7 @@ const analysis={
  dataQuality:{status:"usable",materialGapCount:0},
  execution:{liveTradingEnabled:false,paperOnly:true}
 };
-const portfolio={quote_unit:"TOMAN",virtual_only:1,paper_enabled:1,kill_switch:0,
+const portfolio={quote_unit:"RIAL",virtual_only:1,paper_enabled:1,kill_switch:0,
  starting_equity:100000,cash_balance:100000,fee_bps_per_side:25,latency_buffer_bps:5,
  risk_fraction:0.0025,max_exposure_fraction:0.2,max_daily_loss_fraction:0.02,
  max_drawdown_fraction:0.1,min_notional:1000};
@@ -58,7 +58,7 @@ test("entry plan applies 25 bps spread/depth, real fee, risk budget and minimum 
   orderbookLastUpdateMs:Date.now(),nowMs:Date.now()});
  assert.equal(result.approved,true);
  assert.equal(result.action,"buy");
- assert.equal(result.quoteUnit,"TOMAN");
+ assert.equal(result.quoteUnit,"RIAL");
  assert.ok(result.quoteNotional>=11);
  assert.ok(result.feePaid>0);
  assert.equal(result.liveTradingEnabled,false);
@@ -86,7 +86,7 @@ test("entry plan fails closed for stale data, wide spread or disabled portfolio"
 });
 
 test("exit plan sells an existing long position through bids only",()=>{
- const position={symbol:"BTCIRT",quote_unit:"TOMAN",strategy:"ema-trend",resolution:"240",
+ const position={symbol:"BTCIRT",quote_unit:"RIAL",strategy:"ema-trend",resolution:"240",
   quantity:20,status:"open"};
  const result=createPaperExitPlan({position,book:{bids:[["110","1"]],asks:[["111","1"]]},
   portfolio,orderbookLastUpdateMs:Date.now()});
