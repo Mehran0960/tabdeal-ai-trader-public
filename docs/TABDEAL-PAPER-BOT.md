@@ -89,3 +89,10 @@ BTCUSDT and ETHUSDT still show 227/240 bars and 10/8 gaps in the latest rolling 
 - The 240-candle analysis window ends at the selected evaluation candle, preventing future-bar leakage. Duplicate evaluation protection remains active.
 - The Paper portfolio is invoked when a new evaluation is stored, so a fresh eligible signal does not wait for the next five-minute scheduled tick.
 - No live execution was enabled; exchange-order count remains zero by design.
+
+
+## Worker v28 — verified terminal no-trade candles
+
+- A terminal one-minute `no_trade` candle is now accepted as valid data only if it was created by a successful contiguous poll or complete recent-trade reconstruction. All other quality gates remain unchanged: 240 contiguous bars, same continuity epoch, poll freshness, last actual trade age under five minutes, at least 10 trades/60m, at least 3 trades/15m, and no-trade ratios at or below 75% for both windows.
+- Added a regression test confirming a complete window with a verified terminal no-trade candle is usable when the rolling activity and freshness checks pass.
+- Worker v28 is active at 100%; CI passed. This does not enable exchange execution.
