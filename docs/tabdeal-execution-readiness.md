@@ -1,6 +1,6 @@
 # Tabdeal Spot execution readiness
 
-Assessment date: 2026-11-27  
+Assessment date: 2026-11-29  
 Repository: `Mehran0960/tabdeal-ai-trader-public`
 
 ## Verified with the configured API key
@@ -14,6 +14,13 @@ Read-only checks were run on the public repository. The account, open-order, and
 - No `POST`, `DELETE`, cancellation, withdrawal, transfer, or order creation was performed. Balance values and order details were not extracted into the report, stored, or logged.
 
 The official Tabdeal Python SDK marks `account()`, `get_open_orders()`, and `get_order()` as `SecurityTypes.TRADE`. It also marks `new_order()` as `SecurityTypes.TRADE`; the Spot SDK submits `POST /order`. This confirms the documented request class, not that this specific key's POST permission has been accepted.
+
+## IRT order-symbol normalization
+
+- Public market data and `exchangeInfo` use compact IRT symbols such as `BTCIRT`.
+- Tabdeal's official Python SDK examples represent the IRT Spot order pair as `BTC_IRT`; the official Postman collection's create, lookup and cancel examples pass it in the `tabdealSymbol` field rather than the compact `symbol` field.
+- The execution adapter now keeps compact internal symbols for allowlisting and risk accounting, and translates IRT pairs at the signed API boundary for create, lookup, cancel and OCO create/cancel requests. USDT symbols retain the existing `symbol` field.
+- This is a request-format implementation covered by deterministic signature and parameter tests; it is not evidence that the owner's key can submit a valid live order. The default live allowlist, closed live flag and kill switch remain unchanged.
 
 ## Existing execution controls
 

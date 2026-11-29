@@ -57,6 +57,47 @@ test("builds cancellation request but does not send it", async () => {
   assert.equal(new URL(request.url).searchParams.get("orderId"), "12345");
 });
 
+test("maps IRT market symbols to Tabdeal's documented tabdealSymbol on every order boundary", async () => {
+  const allowedSymbols=["BTCIRT"];
+  const create=await buildTabdealLimitOrderRequest({
+    ...credentials,...deterministic,symbol:"BTCIRT",side:"BUY",
+    quantity:"0.001",price:"100000000",clientOrderId:"irt-create-1",allowedSymbols
+  });
+  const createParams=new URLSearchParams(create.body);
+  const createSig=createParams.get("signature");
+  createParams.delete("signature");
+  assert.equal(createSig,createHmac("sha256","test-secret").update(createParams.toString()).digest("hex"));
+  assert.equal(createParams.get("symbol"),null);
+  assert.equal(createParams.get("tabdealSymbol"),"BTC_IRT");
+
+  const lookup=await buildTabdealGetOrderRequest({
+    ...credentials,...deterministic,symbol:"BTCIRT",orderId:123,allowedSymbols
+  });
+  assert.equal(new URL(lookup.url).searchParams.get("symbol"),null);
+  assert.equal(new URL(lookup.url).searchParams.get("tabdealSymbol"),"BTC_IRT");
+
+  const cancel=await buildTabdealCancelOrderRequest({
+    ...credentials,...deterministic,symbol:"BTCIRT",orderId:123,allowedSymbols
+  });
+  assert.equal(new URL(cancel.url).searchParams.get("symbol"),null);
+  assert.equal(new URL(cancel.url).searchParams.get("tabdealSymbol"),"BTC_IRT");
+
+  const oco=await buildTabdealOcoSellOrderRequest({
+    ...credentials,...deterministic,symbol:"BTCIRT",allowedSymbols,
+    quantity:"0.001",price:"110000000",stopPrice:"95000000",stopLimitPrice:"94000000",
+    listClientOrderId:"irt-oco-list",limitClientOrderId:"irt-oco-tp",stopClientOrderId:"irt-oco-sl"
+  });
+  const ocoParams=new URLSearchParams(oco.body);
+  assert.equal(ocoParams.get("symbol"),null);
+  assert.equal(ocoParams.get("tabdealSymbol"),"BTC_IRT");
+
+  const cancelOco=await buildTabdealCancelOcoOrderRequest({
+    ...credentials,...deterministic,symbol:"BTCIRT",orderListId:77,allowedSymbols
+  });
+  assert.equal(new URL(cancelOco.url).searchParams.get("symbol"),null);
+  assert.equal(new URL(cancelOco.url).searchParams.get("tabdealSymbol"),"BTC_IRT");
+});
+
 test("rejects unsupported symbols, non-LIMIT order types and invalid decimal values", async () => {
   await assert.rejects(buildTabdealLimitOrderRequest({
     ...credentials, ...deterministic, symbol: "ETHUSDT", side: "BUY",
