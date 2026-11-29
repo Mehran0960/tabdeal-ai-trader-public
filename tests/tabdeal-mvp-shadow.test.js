@@ -468,10 +468,10 @@ test("paper capture records the requested symbol independently",async()=>{
 });
 
 
-test("IRT capture canary is capped to one Toman symbol and remains separate from USDT Paper",()=>{
-  assert.deepEqual(TABDEAL_IRT_PAPER_WATCHLIST,["ETHIRT"]);
-  assert.deepEqual(normalizeTabdealSpotCaptureSymbols(["ETHIRT","BTCUSDT","USDTIRT","ETHIRT","BAD"]),[
-    "ETHIRT","BTCUSDT"
+test("IRT capture canaries are capped to two Toman symbols and remain separate from USDT Paper",()=>{
+  assert.deepEqual(TABDEAL_IRT_PAPER_WATCHLIST,["BTCIRT","ETHIRT"]);
+  assert.deepEqual(normalizeTabdealSpotCaptureSymbols(["ETHIRT","BTCIRT","BTCUSDT","USDTIRT","ETHIRT","BAD"]),[
+    "ETHIRT","BTCIRT","BTCUSDT"
   ]);
   assert.deepEqual(normalizeTabdealSpotCaptureSymbols(["BTCIRT","SOLIRT"]),["BTCIRT","SOLIRT"]);
 });
