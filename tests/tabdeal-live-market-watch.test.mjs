@@ -451,6 +451,22 @@ test("evaluates USDT and IRT markets in separate quote groups with native Toman 
   assert.equal(irtOnly.candidate.targetAsset,"ETH");
   assert.equal(irtOnly.observationOnlyCandidates.length,0);
   assert.equal(result.tradeAuthorized,false);
+
+  // The missing/stale USDTIRT bridge blocks IRT liquidity qualification,
+  // but must not erase raw IRT price-action discovery.
+  const noBridgeState=structuredClone(state);
+  delete noBridgeState.latestBooks.USDTIRT;
+  const noBridge=evaluateTabdealRelativeWatch({
+    state:noBridgeState,markets:markets.filter(row=>row.quoteAsset==="IRT"),nowMs:NOW
+  });
+  const retainedIrt=noBridge.discoveryCandidates.find(row=>row.quoteUnit==="IRT");
+  assert.ok(retainedIrt);
+  assert.equal(retainedIrt.executionReadiness.quoteBridgeReady,false);
+  assert.equal(retainedIrt.marketQualityStatus,"blocked_book_quality");
+  assert.ok(retainedIrt.executionReadiness.blockedReasons.includes(
+    "usdt_irt_bridge_unavailable_or_stale"
+  ));
+  assert.equal(noBridge.candidates.length,0);
 });
 
 test("captures the complete point-in-time Spot universe with real filters and local book evidence",()=>{
