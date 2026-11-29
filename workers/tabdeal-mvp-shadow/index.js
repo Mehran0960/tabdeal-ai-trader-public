@@ -375,6 +375,99 @@ async function runScan(env, fetchImpl = fetch, now = () => Date.now()) {
 
 const TRADE_STREAM_SYMBOL = "BTCUSDT";
 export const TABDEAL_PAPER_WATCHLIST = Object.freeze(["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "PAXGUSDT", "DOGEUSDT"]);
+export const TABDEAL_DYNAMIC_PAPER_WATCHLIST_LIMIT = 2;
+export const TABDEAL_DYNAMIC_WATCHLIST_URL =
+  "https://raw.githubusercontent.com/Mehran0960/tabdeal-ai-trader-public/signal-history/data/dynamic-tabdeal-rotation-universe/latest-watchlist.json";
+const DYNAMIC_WATCHLIST_CACHE_TTL_MS = 5 * 60_000;
+const DYNAMIC_WATCHLIST_MAX_AGE_MS = 8 * 60 * 60_000;
+let dynamicPaperWatchlistCache = {symbols: [], loadedAtMs: 0, validUntilMs: 0};
+
+export function validateTabdealDynamicPaperWatchlist(payload, nowMs = Date.now(), limit = TABDEAL_DYNAMIC_PAPER_WATCHLIST_LIMIT) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+      payload.schemaVersion !== 2 ||
+      payload.watchlistType !== "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH" ||
+      payload.status !== "ready" || payload.quoteAsset !== "USDT" ||
+      payload.source?.venue !== "Tabdeal" ||
+      payload.safety?.marketDataOnly !== true ||
+      payload.safety?.executionAllowed !== false ||
+      payload.safety?.liveTradingEnabled !== false ||
+      !Number.isSafeInteger(nowMs) || !Number.isSafeInteger(limit) ||
+      limit < 1 || limit > 4 || !Array.isArray(payload.symbols)) return [];
+
+  const generatedAtMs = Date.parse(payload.generatedAt);
+  const validUntilMs = Date.parse(payload.validUntil);
+  if (!Number.isFinite(generatedAtMs) || !Number.isFinite(validUntilMs) ||
+      generatedAtMs > nowMs + 30_000 ||
+      nowMs - generatedAtMs > DYNAMIC_WATCHLIST_MAX_AGE_MS ||
+      validUntilMs <= nowMs || validUntilMs <= generatedAtMs) return [];
+
+  const core = new Set(TABDEAL_PAPER_WATCHLIST);
+  const seen = new Set();
+  const selected = [];
+  for (const row of payload.symbols) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+    const symbol = String(row.symbol || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{2,20}USDT$/.test(symbol) || core.has(symbol) || seen.has(symbol)) continue;
+    seen.add(symbol);
+    const latestTradeAgeMs = Number(row.latestTradeAgeMs);
+    const bookAgeMs = Number(row.bookAgeMs);
+    const spreadBps = Number(row.spreadBps);
+    const twoSidedDepthUsdt = Number(row.twoSidedDepthUsdt);
+    const tradeCountLast5m = Number(row.tradeCountLast5m);
+    const quoteVolumeLast5mUsdt = Number(row.quoteVolumeLast5mUsdt);
+    if (row.quoteAsset !== "USDT" || row.marketRulesReady !== true ||
+        row.activityWindowComplete !== true ||
+        !Number.isFinite(latestTradeAgeMs) || latestTradeAgeMs < 0 || latestTradeAgeMs > 180_000 ||
+        !Number.isFinite(bookAgeMs) || bookAgeMs < 0 || bookAgeMs > 900_000 ||
+        !Number.isFinite(spreadBps) || spreadBps < 0 || spreadBps > 35 ||
+        !Number.isFinite(twoSidedDepthUsdt) || twoSidedDepthUsdt < 1_000 ||
+        !Number.isFinite(tradeCountLast5m) || tradeCountLast5m < 2 ||
+        !Number.isFinite(quoteVolumeLast5mUsdt) || quoteVolumeLast5mUsdt < 100) continue;
+    selected.push(symbol);
+    if (selected.length >= limit) break;
+  }
+  return selected;
+}
+
+export async function readTabdealDynamicPaperSymbols({
+  fetchImpl = fetch,
+  nowMs = Date.now(),
+  forceRefresh = false,
+  limit = TABDEAL_DYNAMIC_PAPER_WATCHLIST_LIMIT
+} = {}) {
+  if (!Number.isSafeInteger(nowMs) || typeof fetchImpl !== "function") return [];
+  const cachedValid = dynamicPaperWatchlistCache.validUntilMs > nowMs;
+  if (!forceRefresh && cachedValid &&
+      nowMs - dynamicPaperWatchlistCache.loadedAtMs < DYNAMIC_WATCHLIST_CACHE_TTL_MS) {
+    return [...dynamicPaperWatchlistCache.symbols].slice(0, limit);
+  }
+  try {
+    const response = await fetchImpl(TABDEAL_DYNAMIC_WATCHLIST_URL, {
+      method: "GET",
+      headers: {accept: "application/json"},
+      redirect: "follow",
+      cf: {cacheTtl: 60, cacheEverything: true},
+      signal: AbortSignal.timeout(6_000)
+    });
+    if (!response.ok) throw new Error("dynamic_watchlist_http_" + response.status);
+    const payload = await response.json();
+    const symbols = validateTabdealDynamicPaperWatchlist(payload, nowMs, limit);
+    const validUntilMs = Date.parse(payload?.validUntil);
+    if (!symbols.length) {
+      dynamicPaperWatchlistCache = {symbols: [], loadedAtMs: nowMs,
+        validUntilMs: Number.isFinite(validUntilMs) ? validUntilMs : nowMs};
+      return [];
+    }
+    dynamicPaperWatchlistCache = {symbols, loadedAtMs: nowMs, validUntilMs};
+    return [...symbols];
+  } catch {
+    return cachedValid ? [...dynamicPaperWatchlistCache.symbols].slice(0, limit) : [];
+  }
+}
+
+export function resetTabdealDynamicPaperWatchlistCacheForTests() {
+  dynamicPaperWatchlistCache = {symbols: [], loadedAtMs: 0, validUntilMs: 0};
+}
 const TRADE_STREAM_LIMIT = 1000;
 const TRADE_STREAM_MAX_AGE_MS = 180_000;
 const TRADE_STREAM_LEASE_MS = 45_000;
@@ -727,10 +820,11 @@ async function saveTradeCaptureState(env, values, lockToken, symbol = TRADE_STRE
 }
 
 export async function pollTabdealSpotTrades(env, {
-  symbol = TRADE_STREAM_SYMBOL, fetchImpl = fetch, now = () => Date.now(), apiBase = TABDEAL_API
+  symbol = TRADE_STREAM_SYMBOL, fetchImpl = fetch, now = () => Date.now(),
+  apiBase = TABDEAL_API, allowedSymbols = TABDEAL_PAPER_WATCHLIST
 } = {}) {
   symbol = String(symbol).trim().toUpperCase();
-  if (!TABDEAL_PAPER_WATCHLIST.includes(symbol)) {
+  if (!Array.isArray(allowedSymbols) || !allowedSymbols.includes(symbol)) {
     return {status: "symbol_not_allowlisted", symbol, ordersPlaced: 0};
   }
   const startedAtMs = now();
@@ -1010,9 +1104,12 @@ export function isTabdealFiveMinuteEvaluationDue(latestClosedMinuteOpenMs) {
     (minuteOpenMs + TRADE_CANDLE_MS) % (5 * TRADE_CANDLE_MS) === 0;
 }
 
-export async function runTabdealLocalPaperCapture(env, {nowMs = Date.now(), symbol = TRADE_STREAM_SYMBOL} = {}) {
+export async function runTabdealLocalPaperCapture(env, {
+  nowMs = Date.now(), symbol = TRADE_STREAM_SYMBOL,
+  allowedSymbols = TABDEAL_PAPER_WATCHLIST
+} = {}) {
   symbol = String(symbol).trim().toUpperCase();
-  if (!TABDEAL_PAPER_WATCHLIST.includes(symbol)) {
+  if (!Array.isArray(allowedSymbols) || !allowedSymbols.includes(symbol)) {
     return {status: "blocked", reason: "symbol_not_allowlisted", symbol, liveTradingEnabled: false};
   }
   const [state, latestCandle] = await Promise.all([
@@ -1182,7 +1279,17 @@ async function readLatestPaperBotSignal(env, symbol) {
   ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY).first();
 }
 
-export async function runTabdealPaperBot(env, {nowMs = Date.now(), fetchImpl = fetch} = {}) {
+export async function runTabdealPaperBot(env, {
+  nowMs = Date.now(), fetchImpl = fetch, symbols = TABDEAL_PAPER_WATCHLIST
+} = {}) {
+  const watchSymbols = Array.isArray(symbols)
+    ? [...new Set(symbols.map(symbol => String(symbol).trim().toUpperCase())
+      .filter(symbol => /^[A-Z0-9]{2,20}USDT$/.test(symbol)))]
+    : [...TABDEAL_PAPER_WATCHLIST];
+  if (!watchSymbols.length || watchSymbols.length > TABDEAL_PAPER_WATCHLIST.length + TABDEAL_DYNAMIC_PAPER_WATCHLIST_LIMIT) {
+    return {status:"blocked_invalid_watchlist",action:"WAIT",portfolioId:TABDEAL_PAPER_BOT_POLICY.portfolioId,
+      events:0,liveTradingEnabled:false,exchangeOrdersCreated:0,fundsMoved:false};
+  }
   const portfolioId = TABDEAL_PAPER_BOT_POLICY.portfolioId;
   const lockToken = crypto.randomUUID();
   const initialState = createTabdealPaperBotState({nowMs});
@@ -1211,7 +1318,7 @@ export async function runTabdealPaperBot(env, {nowMs = Date.now(), fetchImpl = f
     }
 
     const latestRows = await Promise.all(
-      TABDEAL_PAPER_WATCHLIST.map(symbol => readLatestPaperBotSignal(env, symbol))
+      watchSymbols.map(symbol => readLatestPaperBotSignal(env, symbol))
     );
     const bySymbol = new Map(latestRows.filter(Boolean).map(row => [String(row.symbol).toUpperCase(), row]));
     const needed = new Set();
@@ -1417,8 +1524,9 @@ async function readTabdealLocalPaperSummary(env, symbol = TRADE_STREAM_SYMBOL) {
   };
 }
 
-async function readTabdealWatchlistSummary(env) {
-  const assets = await Promise.all(TABDEAL_PAPER_WATCHLIST.map(async symbol => {
+async function readTabdealWatchlistSummary(env, symbols = TABDEAL_PAPER_WATCHLIST) {
+  const watchSymbols = [...new Set([...TABDEAL_PAPER_WATCHLIST, ...symbols])];
+  const assets = await Promise.all(watchSymbols.map(async symbol => {
     try {
       const [health, paper] = await Promise.all([
         readTabdealTradeCaptureHealth(env, symbol),
@@ -1433,7 +1541,7 @@ async function readTabdealWatchlistSummary(env) {
   return {
     provider: "TABDEAL", market: "SPOT",
     mode: "multi_asset_forward_paper_diagnostics",
-    watchlist: [...TABDEAL_PAPER_WATCHLIST],
+    watchlist: [...watchSymbols],
     assets, liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
   };
 }
@@ -1542,7 +1650,8 @@ export default {
     }
     if (url.pathname === "/market-data/health") {
       const symbol = String(url.searchParams.get("symbol") || TRADE_STREAM_SYMBOL).trim().toUpperCase();
-      if (!TABDEAL_PAPER_WATCHLIST.includes(symbol)) return json({error: "symbol_not_allowlisted"}, 400);
+      const dynamicSymbols = await readTabdealDynamicPaperSymbols();
+      if (![...TABDEAL_PAPER_WATCHLIST, ...dynamicSymbols].includes(symbol)) return json({error: "symbol_not_allowlisted"}, 400);
       try {
         return json({provider: "TABDEAL", market: "SPOT", ...await readTabdealTradeCaptureHealth(env, symbol)});
       } catch {
@@ -1551,7 +1660,8 @@ export default {
     }
     if (url.pathname === "/market-data/local-paper") {
       const symbol = String(url.searchParams.get("symbol") || TRADE_STREAM_SYMBOL).trim().toUpperCase();
-      if (!TABDEAL_PAPER_WATCHLIST.includes(symbol)) return json({error: "symbol_not_allowlisted"}, 400);
+      const dynamicSymbols = await readTabdealDynamicPaperSymbols();
+      if (![...TABDEAL_PAPER_WATCHLIST, ...dynamicSymbols].includes(symbol)) return json({error: "symbol_not_allowlisted"}, 400);
       try {
         return json(await readTabdealLocalPaperSummary(env, symbol));
       } catch {
@@ -1568,7 +1678,8 @@ export default {
     }
     if (url.pathname === "/market-data/watchlist") {
       try {
-        return json(await readTabdealWatchlistSummary(env));
+        const dynamicSymbols = await readTabdealDynamicPaperSymbols();
+        return json(await readTabdealWatchlistSummary(env, dynamicSymbols));
       } catch {
         return json({provider: "TABDEAL", market: "SPOT", status: "unavailable",
           watchlist: [...TABDEAL_PAPER_WATCHLIST], assets: [], liveTradingEnabled: false}, 503);
@@ -1595,41 +1706,51 @@ export default {
     return json({error: "not_found"}, 404);
   },
   async scheduled(event, env) {
-    const symbolTasks = TABDEAL_PAPER_WATCHLIST.map(async symbol => {
-      let poll;
-      try {
-        poll = await pollTabdealSpotTrades(env, {symbol});
-      } catch (error) {
-        console.error("tabdeal_spot_trade_poll_failed", JSON.stringify({
-          symbol, error: String(error?.message || error)
-        }));
-        return;
-      }
-      if (!["captured", "no_new_trades", "stale_latest_trade"].includes(poll.status)) {
-        console.warn("tabdeal_local_paper_skipped_after_poll", JSON.stringify({
-          symbol, pollStatus: poll.status
-        }));
-        return;
-      }
-      try {
-        const result = await runTabdealLocalPaperCapture(env, {symbol});
-        console.info("TABDEAL_LOCAL_PAPER_EVALUATION " + JSON.stringify({
-          symbol,
-          status: result.status,
-          signal: result.signal || "WAIT",
-          reason: result.reason || null,
-          candleCloseAt: result.indicators?.latestCandleCloseAt || null,
-          paperEntryRecorded: result.paper?.eligibleEntryRecorded === true,
-          evaluationCount: result.paper?.summary?.evaluation_count ?? null
-        }));
-      } catch (error) {
-        console.error("tabdeal_local_paper_capture_failed", JSON.stringify({
-          symbol, error: String(error?.message || error)
-        }));
-      }
-    });
-
-    await Promise.allSettled(symbolTasks);
+    const dynamicSymbols = await readTabdealDynamicPaperSymbols();
+    const activeSymbols = [...new Set([...TABDEAL_PAPER_WATCHLIST, ...dynamicSymbols])];
+    console.info("TABDEAL_DYNAMIC_PAPER_WATCHLIST " + JSON.stringify({
+      coreSymbols: TABDEAL_PAPER_WATCHLIST.length,
+      dynamicSymbols,
+      activeSymbolCount: activeSymbols.length,
+      dynamicLimit: TABDEAL_DYNAMIC_PAPER_WATCHLIST_LIMIT
+    }));
+    for (let offset = 0; offset < activeSymbols.length; offset += 6) {
+      const batch = activeSymbols.slice(offset, offset + 6);
+      const symbolTasks = batch.map(async symbol => {
+        let poll;
+        try {
+          poll = await pollTabdealSpotTrades(env, {symbol, allowedSymbols: activeSymbols});
+        } catch (error) {
+          console.error("tabdeal_spot_trade_poll_failed", JSON.stringify({
+            symbol, error: String(error?.message || error)
+          }));
+          return;
+        }
+        if (!["captured", "no_new_trades", "stale_latest_trade"].includes(poll.status)) {
+          console.warn("tabdeal_local_paper_skipped_after_poll", JSON.stringify({
+            symbol, pollStatus: poll.status
+          }));
+          return;
+        }
+        try {
+          const result = await runTabdealLocalPaperCapture(env, {symbol, allowedSymbols: activeSymbols});
+          console.info("TABDEAL_LOCAL_PAPER_EVALUATION " + JSON.stringify({
+            symbol,
+            status: result.status,
+            signal: result.signal || "WAIT",
+            reason: result.reason || null,
+            candleCloseAt: result.indicators?.latestCandleCloseAt || null,
+            paperEntryRecorded: result.paper?.eligibleEntryRecorded === true,
+            evaluationCount: result.paper?.summary?.evaluation_count ?? null
+          }));
+        } catch (error) {
+          console.error("tabdeal_local_paper_capture_failed", JSON.stringify({
+            symbol, error: String(error?.message || error)
+          }));
+        }
+      });
+      await Promise.allSettled(symbolTasks);
+    }
     if (shouldRunTabdealDailyRetention(event)) {
       try {
         const deleted = await runTabdealPaperRetention(env);
@@ -1640,7 +1761,7 @@ export default {
     }
     if (shouldRunTabdealPaperBot(event)) {
       try {
-        const paperBot = await runTabdealPaperBot(env);
+        const paperBot = await runTabdealPaperBot(env, {symbols: activeSymbols});
         console.info("TABDEAL_FORWARD_PAPER_BOT " + JSON.stringify(paperBot));
       } catch (error) {
         console.error("tabdeal_forward_paper_bot_failed", String(error?.message || error));
