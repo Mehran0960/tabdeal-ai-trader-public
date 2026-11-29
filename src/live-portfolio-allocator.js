@@ -181,7 +181,8 @@ export function allocateTabdealSpotEntry({
     const feeRate=Number(candidate.feeBpsPerSide)/10_000;
     const entrySlipRate=Number(candidate.entrySlippageBps)/10_000;
     const exitSlipRate=Number(candidate.exitSlippageBps)/10_000;
-    const entryPrice=Number(candidate.bestAsk)*(1+entrySlipRate);
+    // Size against the worst permitted BUY fill (the submitted LIMIT price), not the optimistic touch price.
+    const entryPrice=Number(candidate.limitPrice);
     const stopExitPrice=Number(candidate.stopPrice)*(1-exitSlipRate);
     const feePerUnit=entryPrice*feeRate+stopExitPrice*feeRate;
     const lossPerUnit=entryPrice-stopExitPrice+feePerUnit;
@@ -256,7 +257,8 @@ export function allocateTabdealSpotEntry({
     evaluatedCandidates:checked,
     standingAuthorizationConsumed:true,
     perOrderConfirmationRequired:false,
-    tradeAuthorized:true,
+    executionPreflightEligible:true,
+    tradeAuthorized:false,
     exchangeOrderSubmitted:false,
     fundsMoved:false,
     executionInstruction:"SIZING_ONLY_NO_EXCHANGE_ORDER_CREATED"
