@@ -4,7 +4,9 @@ import {
   readTabdealDynamicWatchlist,
   pollTabdealSpotTrades,
   runTabdealLocalPaperCapture,
-  TABDEAL_PAPER_WATCHLIST
+  TABDEAL_PAPER_WATCHLIST,
+  buildTabdealPaperWatchlist,
+  chunkTabdealPaperSymbols
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
 const NOW = Date.parse("2026-11-29T04:30:00.000Z");
@@ -79,6 +81,22 @@ function dynamicWatchlistDb() {
   };
   return {DB, calls, get row() { return row; }};
 }
+
+test("runtime canary caps dynamic symbols at two and prioritizes an open Paper position", () => {
+  const symbols = buildTabdealPaperWatchlist(["SUIUSDT", "AVAXUSDT", "ADAUSDT"], "MATICUSDT");
+  assert.deepEqual(symbols.slice(0, TABDEAL_PAPER_WATCHLIST.length), TABDEAL_PAPER_WATCHLIST);
+  assert.deepEqual(symbols.slice(TABDEAL_PAPER_WATCHLIST.length), ["MATICUSDT", "SUIUSDT"]);
+  assert.equal(symbols.length, TABDEAL_PAPER_WATCHLIST.length + 2);
+});
+
+test("symbol capture work is chunked into no more than six concurrent polls", () => {
+  const symbols = [...TABDEAL_PAPER_WATCHLIST, "SUIUSDT", "AVAXUSDT"];
+  const chunks = chunkTabdealPaperSymbols(symbols, 6);
+  assert.deepEqual(chunks.map(chunk => chunk.length), [6, 2]);
+  assert.deepEqual(chunks.flat(), symbols);
+  assert.ok(chunks.every(chunk => chunk.length <= 6));
+  assert.throws(() => chunkTabdealPaperSymbols(symbols, 7), /batch_invalid/);
+});
 
 test("refreshes and persists a validated dynamic list, then reuses the cached list during cooldown", async () => {
   const db = dynamicWatchlistDb();
