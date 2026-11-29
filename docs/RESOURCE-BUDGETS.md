@@ -69,3 +69,35 @@ No configuration can guarantee that quota limits will never be reached. Provider
 - D1 database size: 10,125,312 bytes (about 9.66 MiB). Daily D1 usage: 2,203,043 rows read (44.1% of the 5 million allowance) and 32,617 rows written (32.6% of the 100,000 allowance).
 - Observability usage: 4,170 events (2.1% of the 200,000 daily allowance); Free-plan status remains `normal`.
 - The 09:56/10:00 usage snapshot includes the earlier broad diagnostic scans used to isolate the candle defect; do not model those as recurring bot usage. Continue watching the 70% early-warning threshold rather than reducing the core one-minute market poll cadence.
+
+
+## Account-wide priority allocation audit — 2026-11-29 10:28 UTC
+
+The requested priority order is now the operating policy:
+
+1. **Highest: `tabdeal-ai-trader-public`**. Keep the one-minute market-capture trigger, full primary-worker diagnostics, D1 continuity, and scheduled validation. `nobitex-ai-trader` is a private secondary repository within this top-priority group and should only be used when it adds needed exchange coverage or research capacity.
+2. **Second: `Goushibaaz` / Filo**. Preserve native Filo dispatch and publication; reduce optional discovery work only if a real account-wide quota warning appears.
+3. **Third: `ai_news_bot` / OfferChin**. Preserve due-publication delivery and queue integrity; reduce optional catalog/discovery work before touching delivery.
+
+### GitHub compute allocation
+
+- `tabdeal-ai-trader-public`, `Goushibaaz`, and `ai_news_bot` are public repositories. GitHub's current policy says standard GitHub-hosted runners in public repositories are free and unlimited. Reducing their Actions schedules does **not** transfer included runner minutes to Tabdeal.
+- `nobitex-ai-trader` is private. Its standard hosted-runner usage draws from the account's included private-repository compute allowance. At this audit, it had zero in-progress Actions runs and no Cloudflare Cron Trigger. Do not start optional long-running Nobi jobs while the primary Tabdeal work remains the focus.
+- GitHub references: [public-repository runner policy](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) and [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+
+### Cloudflare account allocation snapshot
+
+At 2026-11-29 10:28 UTC:
+
+- Workers Free limits verified against current Cloudflare documentation: 100,000 requests/day, 10 ms CPU per invocation, and 5 Cron Triggers per account. D1 Free limits: 5 million rows read/day and 100,000 rows written/day. Workers Observability: 200,000 events/day.
+- Three Cron Triggers are in use: `tabdeal-mvp-shadow` every minute; `affilio-minute-dispatcher` on `*/2,3,13,23,33,43,53 * * * *` (shared OfferChin due-work checks and Filo dispatch); and `goushibaaz-trend-scout` hourly. Two Cron slots remain unused. `nobitex-research-ingest` currently has no Cron schedule.
+- Workers invocation analytics since 00:00 UTC showed 624 Tabdeal scheduled invocations, 194 Affilio dispatcher invocations, 21 Goushibaaz scout scheduled invocations, plus 10 OfferChin radar fetches and one Goushibaaz fetch. This is invocation telemetry, not a substitute for the provider's separate billing counter.
+- Observability usage was 4,265/200,000 events (2.1%), status `normal`. Breakdown: Tabdeal 3,421; Affilio dispatcher 819; Goushibaaz scout 16; OfferChin radar 9. Secondary Workers were already configured at 10% sampling with invocation logs disabled; Tabdeal remains at 100% sampling and full invocation logs. No reason currently exists to weaken Tabdeal diagnostics or reduce Filo/OfferChin reliability.
+- Account D1 insights listed `tabdeal-mvp-shadow` at 2,279,644 rows read and 36,341 rows written (45.6% and 36.3% of the daily limits), and `goushibaaz-trend-db` at 262 rows read and 834 rows written. No other D1 database reported usage in that window. The cumulative Tabdeal figure includes one-off broad diagnostic queries used during this audit; a separate 12-minute post-repair window showed 2,959 rows read and 329 rows written across 653 statements. Continue using the recent operational window to assess recurring load and avoid broad table scans.
+- The Tabdeal D1 file measured 9,437,184 bytes after removal of the redundant candle index. The primary key still serves the latest-candle and minute-range queries, confirmed by production `EXPLAIN QUERY PLAN`.
+- Do not interpret D1 limits as per-project quotas that can be transferred by stopping GitHub jobs. The meaningful shared Cloudflare resources are account-level; currently the non-primary Workers use very little D1 and Observability. The best low-risk allocation is to preserve Tabdeal's continuous capture and full diagnostics, keep the current Filo/OfferChin dispatcher, and avoid optional broad diagnostics.
+
+### Changes confirmed in production
+
+- Removed `idx_tabdeal_spot_candles_1m_time`, which duplicated the `(symbol, minute_open_ms)` primary-key index. Production query plans still use the primary-key index for both the latest 240-candle query and bounded minute-range lookup. Migration: `0010_drop_redundant_spot_candle_index.sql`.
+- Keep the 70% early-warning threshold for D1 reads, D1 writes, Observability events, and storage. At a warning, first reduce diagnostic scans and optional discovery/research work. Never reduce Tabdeal market-capture cadence or disable required due-publication delivery unless a provider limit forces a fail-safe response.
