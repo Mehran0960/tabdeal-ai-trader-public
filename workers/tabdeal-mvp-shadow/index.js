@@ -379,6 +379,7 @@ export const TABDEAL_DYNAMIC_PAPER_WATCHLIST_LIMIT = 2;
 export const TABDEAL_DYNAMIC_WATCHLIST_URL =
   "https://raw.githubusercontent.com/Mehran0960/tabdeal-ai-trader-public/signal-history/data/dynamic-tabdeal-rotation-universe/latest-watchlist.json";
 const DYNAMIC_WATCHLIST_CACHE_TTL_MS = 5 * 60_000;
+const DYNAMIC_WATCHLIST_MAX_CACHE_AGE_MS = 15 * 60_000;
 const DYNAMIC_WATCHLIST_MAX_AGE_MS = 8 * 60 * 60_000;
 let dynamicPaperWatchlistCache = {symbols: [], loadedAtMs: 0, validUntilMs: 0};
 
@@ -436,7 +437,8 @@ export async function readTabdealDynamicPaperSymbols({
   limit = TABDEAL_DYNAMIC_PAPER_WATCHLIST_LIMIT
 } = {}) {
   if (!Number.isSafeInteger(nowMs) || typeof fetchImpl !== "function") return [];
-  const cachedValid = dynamicPaperWatchlistCache.validUntilMs > nowMs;
+  const cachedValid = dynamicPaperWatchlistCache.validUntilMs > nowMs &&
+    nowMs - dynamicPaperWatchlistCache.loadedAtMs <= DYNAMIC_WATCHLIST_MAX_CACHE_AGE_MS;
   if (!forceRefresh && cachedValid &&
       nowMs - dynamicPaperWatchlistCache.loadedAtMs < DYNAMIC_WATCHLIST_CACHE_TTL_MS) {
     return [...dynamicPaperWatchlistCache.symbols].slice(0, limit);
