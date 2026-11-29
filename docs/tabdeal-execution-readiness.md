@@ -97,6 +97,40 @@ The virtual USDT portfolio has completed one BTCUSDT round trip:
 - Net realized Paper PnL: `-0.2249850756 USDT`; virtual cash after close: approximately `99.77501492 USDT`.
 - The portfolio was flat after the stop. This confirms one tested virtual BUY→SELL/stop cycle. It is a single losing observation, not a statistically meaningful strategy sample.
 
+### Updated forward signal-level cost evidence — 2026-11-29 19:07 UTC
+
+The production D1 database was queried read-only after the full-market-discovery change was merged. Keep these **signal-level local Paper observations** separate from the full position-ledger round trip above:
+
+| Symbol | Evaluations | BUY candidates | Signal-level Paper entries |
+|---|---:|---:|---:|
+| BTCUSDT | 1,217 | 26 | 7 |
+| ETHUSDT | 754 | 5 | 3 |
+| XRPUSDT | 790 | 4 | 3 |
+
+Across those 13 eligible signal references, nine had a timely, resolved 60-minute real-trade markout (the remainder were still pending or outside the strict timing window). The nine resolved observations produced:
+
+| 60-minute measure | Average |
+|---|---:|
+| Gross markout | -12.65 bps |
+| Net at 10 bps fee per side | -32.65 bps |
+| Net at 20 bps fee per side | -52.65 bps |
+| Net at the observed 40 bps fee per side | -92.65 bps |
+
+Only one of the nine timely 60-minute observations was positive under each fee scenario. Per-symbol averages at 40 bps per side were BTCUSDT -85.27 bps (6 observations), ETHUSDT -104.46 bps (2), and XRPUSDT -113.34 bps (1).
+
+**Decision:** do not enable live automation for this v1 signal family. This small, non-independent sample is not a robust estimate of future returns, but it is clearly not a basis for live promotion. Relaxing entry filters or increasing turnover would magnify fees and spread on a strategy whose observed gross markout is already negative. The next strategy work should test a lower-turnover, longer-horizon entry/exit family with a larger expected move, preserve a prospective holdout, and compare the same local trade-tape observations against the actual 40-bps-per-side cost baseline. A strategy may be promoted only after net-of-cost forward evidence and risk gates pass.
+
+### Updated IRT forward-Paper snapshot — 2026-11-29 19:07 UTC
+
+The latest IRT v2 recovery-strategy read showed:
+
+| Symbol | Evaluations | BUY candidates | Paper entries | Completed 60m markouts |
+|---|---:|---:|---:|---:|
+| BTCIRT | 11 | 5 | 0 | 0 |
+| ETHIRT | 15 | 5 | 0 | 0 |
+
+At 19:00 UTC, BTCIRT and ETHIRT both generated BUY candidates but were blocked by spreads of approximately 67.10 and 59.52 bps respectively, above the 30-bps IRT Paper cap. At 19:05 UTC both had reverted to WAIT. The IRT balance is currently absent by owner confirmation, so no IRT live BUY sizing is possible until a later top-up is read-only verified. Continue broad IRT discovery and the separate local Paper canary; do not lower spread/depth requirements or mix IRT values into the USDT ledger.
+
 ## Full-market discovery and simpler-filter policy
 
 The full-market Spot watcher includes separate IRT and USDT quote groups. The latest documented coverage probe received updates for all 1,017 active Spot symbols (507 IRT and 510 USDT). Candidate allocation is shared fairly across quote groups, so the larger USDT group cannot crowd all IRT watch candidates out. This is broad **discovery**, not an execution allowlist: the watcher still requires actual trade-tape confirmation and its book stream synchronization semantics are not yet verified.
