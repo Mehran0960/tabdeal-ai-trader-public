@@ -392,3 +392,11 @@ The signed read-only account audit confirmed Maker/Taker commissions are both 40
 - at least 20 bps net weighted target return after those costs.
 
 This invariant-based filter is deliberately applied to the complete weighted ladder, not to an arbitrary signal indicator. It prevents entries whose target structure cannot mathematically cover costs. It is not a forecast of the realized exit or an expectancy guarantee. Existing open-position management is unchanged; all of this remains Paper-only, and no exchange orders are submitted.
+
+
+## Confirmed-cost gate and refreshed dynamic-market evidence — 2026-11-29
+
+- Account Maker/Taker commissions are both 40 bps per side. The Paper entry planner now requires weighted TP-ladder proceeds to cover 80 bps round-trip fees, 5 bps exit-latency margin and at least 20 bps further net cushion. This rejects economically infeasible orders before a virtual position is opened.
+- Main CI: 470 tests passed, including explicit under-cost rejection and viable-ladder acceptance tests. Worker v32 deployed at 100% at 12:12:37 UTC; all bindings and 1-minute schedule verified.
+- Dynamic Spot rotation history refreshed from the exchange-local universe: 500 USDT Spot markets and 500 order books inspected; 60 activity candidates sampled; one symbol (MINAUSDT) passed the dynamic five-minute activity filter. Its 33.3976 bps spread exceeds the Paper engine's stricter 30 bps cap; do not lower that cap to force a candidate.
+- D1 usage at 12:14 UTC was 2,466,252 reads (49.33%), 43,711 writes (43.71%), 9,715,712 bytes. Read growth over the preceding three minutes was 1,893 rows. Continue monitoring; do not reduce market polling or 100% Tabdeal audit telemetry without evidence of approaching the actual daily cap.

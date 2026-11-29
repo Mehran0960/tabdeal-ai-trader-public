@@ -150,3 +150,13 @@ This verifies one full forward Paper lifecycle including market-book execution e
 - The signed, read-only Tabdeal account audit confirmed Maker and Taker fees of 40 bps per side. The Paper entry planner now requires the weighted gross proceeds across its three target tranches to cover 80 bps round-trip fees, a separate 5 bps target-exit latency buffer, and at least 20 bps net cushion.
 - Candidates whose current ATR-based target ladder cannot clear this arithmetic floor are rejected before a virtual position is opened. Rejection diagnostics record the modeled gross target return, round-trip fee, exit buffer and net result.
 - This is only a necessary economic feasibility check: it does not prove positive expectancy, fill probability or durable returns. Live trading remains disabled.
+
+
+## Confirmed-fee Paper entry economics — v32 — 2026-11-29
+
+The v32 entry planner checks the whole three-tranche take-profit ladder using the fill quantity and tick-rounded target prices. It refuses to open a virtual position unless weighted target proceeds exceed:
+- 80 bps round-trip account fees (40 bps Maker/Taker per side),
+- 5 bps additional exit-latency margin,
+- 20 bps minimum weighted net cushion after those costs.
+
+The rule is a necessary cost-feasibility test, not a prediction of realized returns or fill probability. It cannot replace prospective Paper performance, OOS testing or realistic execution validation. The 470-test CI suite passed; v32 was deployed at 100% with live trading still disabled.

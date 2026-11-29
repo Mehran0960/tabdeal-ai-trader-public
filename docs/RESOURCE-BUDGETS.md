@@ -170,3 +170,11 @@ At 2026-11-29 10:28 UTC:
 - First post-v31 scheduled Worker invocation: 1 request, 9 subrequests, 100,509 μs CPU, zero errors.
 - Nobitex D1 usage remained 234 reads / 0 writes; Goushibaaz D1 304 reads / 834 writes; affiliate-deal-radar D1 40 reads / 0 writes. No secondary project schedule or resource was removed.
 - Read consumption is near 49% around the day midpoint. Current v30/v31 query patterns are small and indexed, but keep a daily headroom alert and avoid broad diagnostic reads. No emergency sampling reduction is justified at this point.
+
+
+## v32 cost floor and dynamic universe refresh — 2026-11-29 12:14 UTC
+
+- Worker v32 deployed at 100%: release 12993a4e-f57a-45d9-8ff9-e207a8ca299e, version 1ecd091e-80f8-498a-8314-85989ff7ecc5. Minute Cron, D1, all three API/diagnostic secrets, 100% Observability sampling, persisted invocation logs and disabled traces were verified preserved.
+- CI on main completed successfully: 470 tests passed, zero failed.
+- New dynamic universe source snapshot was generated at 12:03:46 UTC. It inspected all 500 active USDT Spot markets and 500 local order books; 60 book candidates were checked for five-minute trade activity, and only MINAUSDT passed the dynamic activity filter. Its spread was 33.3976 bps, above the stricter 30 bps Paper execution limit, so it remains market-data discovery only and cannot generate a Paper entry.
+- Tabdeal D1 at 12:14 UTC: 2,466,252 rows read (49.33% of 5M), 43,711 written (43.71% of 100k), file size 9,715,712 bytes. Between 12:11 and 12:14, cumulative reads increased by only 1,893 rows; no resource quota was reduced and no secondary-project schedule was altered.
