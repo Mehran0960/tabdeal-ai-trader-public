@@ -364,6 +364,46 @@ test("rejects actual order notional above the cap even if supplied risk metadata
   assert.equal(calls, 0);
 });
 
+test("kill switch blocks new BUY entries but permits a position-backed risk-reducing SELL", async () => {
+  const calls=[];
+  const base={
+    ...credentials,liveTradingEnabled:true,killSwitch:true,
+    ownerAuthorization:{status:"granted",scope:["BUY","SELL"],perOrderConfirmationRequired:false},
+    maxOrderNotionalQuote:100,portfolioRiskChecksPassed:true
+  };
+  const buy=createTabdealSpotExecutionClient({
+    ...base,fetchImpl:async()=>{calls.push("BUY_NETWORK");throw new Error("must not be called");}
+  });
+  await assert.rejects(buy.submitLimitOrder({
+    symbol:"BTCUSDT",side:"BUY",quantity:"0.001",price:"65000",
+    clientOrderId:"buy-killswitch-1",
+    riskPlan:{approved:true,quantity:0.001,notional:65,assumptions:{leverage:false,shorting:false}}
+  }),/tabdeal_live_execution_gate_closed/);
+  const sell=createTabdealSpotExecutionClient({
+    ...base,
+    fetchImpl:async(_url,options)=>{
+      calls.push(options.method);
+      if(options.method==="GET")return new Response(JSON.stringify({code:1204,msg:"Order not found"}),{
+        status:404,headers:{"content-type":"application/json"}
+      });
+      return new Response(JSON.stringify({
+        orderId:77,clientOrderId:"risk-exit-1",symbol:"BTCUSDT",side:"SELL",type:"LIMIT",
+        status:"NEW",origQty:"0.001",executedQty:"0",price:"65000",updateTime:1_800_000_000_010
+      }),{status:200,headers:{"content-type":"application/json"}});
+    }
+  });
+  const result=await sell.submitLimitOrder({
+    symbol:"BTCUSDT",side:"SELL",quantity:"0.001",price:"65000",clientOrderId:"risk-exit-1",
+    riskPlan:{
+      approved:true,quantity:0.001,notional:65,riskReducingExit:true,
+      positionId:"position-btc-1",freeBaseQuantity:0.001,exitReason:"PORTFOLIO_KILL_SWITCH",
+      assumptions:{leverage:false,shorting:false,noNewExposure:true}
+    }
+  });
+  assert.equal(result.status,"accepted");
+  assert.deepEqual(calls,["GET","POST"]);
+});
+
 test("emergency cancellation remains available when the kill switch is active", async () => {
   const calls = [];
   const client = createTabdealSpotExecutionClient({
@@ -488,7 +528,7 @@ test("OCO submission stays closed by default and makes no network request", asyn
 test("OCO submission reconciles before posting and never repeats an uncertain POST", async () => {
   const calls = [];
   const client = createTabdealSpotExecutionClient({
-    ...credentials, liveTradingEnabled: true, killSwitch: false, ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
+    ...credentials, liveTradingEnabled: true, killSwitch: true, ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100, portfolioRiskChecksPassed: true,
     fetchImpl: async (url, options) => {
       calls.push({url: String(url), method: options.method});
