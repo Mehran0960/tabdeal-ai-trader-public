@@ -1121,9 +1121,10 @@ const LOCAL_PAPER_MARKOUTS = Object.freeze([
 export async function updateTabdealLocalPaperMarkouts(env, candles, nowMs, symbol = TRADE_STREAM_SYMBOL) {
   const pending = await env.DB.prepare(
     "SELECT symbol,strategy_version,candle_open_ms,entry_price,entry_spread_bps,entry_observed_at_ms " +
-    "FROM tabdeal_local_paper_signals WHERE symbol=? AND paper_eligible=1 AND markout_60m_net_bps_fee10 IS NULL " +
-    "AND candle_open_ms>=? ORDER BY candle_open_ms LIMIT 10"
-  ).bind(symbol, nowMs - 65 * 60_000).all();
+    "FROM tabdeal_local_paper_signals WHERE symbol=? AND strategy_version=? AND paper_eligible=1 " +
+    "AND markout_60m_net_bps_fee10 IS NULL AND candle_open_ms>=? " +
+    "ORDER BY candle_open_ms LIMIT 10"
+  ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY, nowMs - 65 * 60_000).all();
   const orderedCandles = [...candles].sort((a, b) => a.minuteOpenMs - b.minuteOpenMs);
   const statements = [];
   for (const row of pending.results || []) {
