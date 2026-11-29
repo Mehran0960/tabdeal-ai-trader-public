@@ -104,7 +104,7 @@ function exchangeInfo() {
     isSpotTradingAllowed:true,permissions:["SPOT"],
     filters:[
       {filterType:"LOT_SIZE",minQty:"0.00001",maxQty:"100",stepSize:"0.00001"},
-      {filterType:"MIN_NOTIONAL",minNotional:"5"},
+      {filterType:"MIN_NOTIONAL",minNotional:"1"},
       {filterType:"PRICE_FILTER",tickSize:"0.01"}
     ],
     baseAssetPrecision:8,quoteAssetPrecision:8
