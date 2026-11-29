@@ -283,7 +283,7 @@ function safeOco(data, fallbackListClientOrderId) {
 }
 
 function hasStandingOwnerAuthorization(ownerAuthorization, requiredSide = null) {
-  return isRecord(ownerAuthorization)&&ownerAuthorization.status==="granted"&&
+  return record(ownerAuthorization)&&ownerAuthorization.status==="granted"&&
     ownerAuthorization.perOrderConfirmationRequired===false&&
     Array.isArray(ownerAuthorization.scope)&&
     (requiredSide
