@@ -13,7 +13,7 @@ The official Tabdeal Spot API documents an unfiltered `exchangeInfo` call for ma
 
 ## Signal families
 
-The watcher retains 120 closed one-minute order-book-midpoint bars per symbol (up to two hours) and creates independent provisional observations for. Discovery thresholds have deliberately been loosened to surface more candidates: 15m momentum ≥60 bps, 60m trend ≥120 bps, 15m breakout ≥5 bps, volatility expansion ≥1.5×, relative underperformance ≥75 bps with robust z-score ≥1.5, provisional spread ≤50 bps and top-five depth ≥$500 equivalent. These are discovery thresholds only; they do not authorize Paper entries or real orders.
+The watcher retains 120 closed one-minute order-book-midpoint bars per symbol (up to two hours) and creates independent provisional observations for: Discovery thresholds have deliberately been loosened to surface more candidates: 15m momentum ≥60 bps, 60m trend ≥120 bps, 15m breakout ≥5 bps, volatility expansion ≥1.5×, relative underperformance ≥75 bps with robust z-score ≥1.5, provisional spread ≤50 bps and top-five depth ≥$500 equivalent. These are discovery thresholds only; they do not authorize Paper entries or real orders.
 
 - Existing cross-sectional relative-value reversal.
 - Cross-sectional momentum continuation.
