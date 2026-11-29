@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "watchlistType": "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH",
   "status": "ready",
-  "generatedAt": "2026-11-29T04:04:14.808Z",
-  "validUntil": "2026-11-29T12:04:14.808Z",
+  "generatedAt": "2026-11-29T12:03:46.684Z",
+  "validUntil": "2026-11-29T20:03:46.684Z",
   "quoteAsset": "USDT",
   "source": {
     "venue": "Tabdeal",
@@ -36,7 +36,7 @@
   "coverage": {
     "universeMarketCount": 500,
     "orderBookSnapshotCount": 500,
-    "qualifiedBookCandidateCount": 81,
+    "qualifiedBookCandidateCount": 64,
     "selectedBookCandidateCount": 60,
     "capped": false,
     "rejected": {
@@ -48,8 +48,8 @@
       "duplicateBook": 0,
       "missingOrInvalidBook": 0,
       "staleBook": 0,
-      "wideSpread": 411,
-      "shallowBidOrAsk": 2
+      "wideSpread": 426,
+      "shallowBidOrAsk": 4
     },
     "activityCandidateCount": 60,
     "activityQualifiedCount": 1,
@@ -57,34 +57,34 @@
     "activityRejected": {
       "missingActivity": 0,
       "duplicateActivity": 0,
-      "activityFetchOrParseFailure": 1,
+      "activityFetchOrParseFailure": 0,
       "truncatedActivityWindow": 0,
-      "staleLatestTrade": 57,
-      "insufficientTradeCount": 1,
-      "insufficientQuoteVolume": 0
+      "staleLatestTrade": 55,
+      "insufficientTradeCount": 3,
+      "insufficientQuoteVolume": 1
     }
   },
   "symbols": [
     {
-      "rank": 9,
-      "symbol": "SUIUSDT",
-      "baseAsset": "SUI",
+      "rank": 50,
+      "symbol": "MINAUSDT",
+      "baseAsset": "MINA",
       "quoteAsset": "USDT",
-      "rankScore": 45932.4925566,
-      "twoSidedDepthUsdt": 62069.68198407,
-      "bidDepthTop5Quote": 62069.68198407,
-      "askDepthTop5Quote": 248936.87262882,
-      "spreadBps": 12.296342,
-      "bookCapturedAtMs": 1795925002979,
-      "bookAgeMs": 51829,
+      "rankScore": 4579.35244175,
+      "twoSidedDepthUsdt": 8949.043734,
+      "bidDepthTop5Quote": 15106.025589,
+      "askDepthTop5Quote": 8949.043734,
+      "spreadBps": 33.397559,
+      "bookCapturedAtMs": 1795953721035,
+      "bookAgeMs": 105649,
       "marketRulesReady": true,
       "binanceHistoryAvailable": true,
-      "latestTradeAgeMs": 73360,
-      "activityObservationAgeMs": 25757,
-      "tradeCountLast5m": 8,
-      "quoteVolumeLast5mUsdt": 389.1790758,
+      "latestTradeAgeMs": 161324,
+      "activityObservationAgeMs": 7488,
+      "tradeCountLast5m": 2,
+      "quoteVolumeLast5mUsdt": 120.092333,
       "activityWindowComplete": true,
-      "activityCapturedAtMs": 1795925029051
+      "activityCapturedAtMs": 1795953819196
     }
   ],
   "safety": {
