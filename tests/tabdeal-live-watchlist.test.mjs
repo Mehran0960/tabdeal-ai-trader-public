@@ -234,6 +234,8 @@ test("collects recent local trade activity with rate-spaced public GET requests"
   });
   assert.equal(result.summary.completedSymbols, 2);
   assert.equal(result.summary.activeSymbols, 2);
+  assert.equal(result.activities[0].capturedAtMs, NOW);
+  assert.equal(result.activities[0].newestTradeAgeMs, 1_000);
   assert.equal(result.summary.requestCount, 2);
   assert.deepEqual(calls.map(x => x.value.searchParams.get("symbol")), ["AAAUSDT", "BBBUSDT"]);
   assert.ok(calls.every(x => x.init.method === "GET"));
