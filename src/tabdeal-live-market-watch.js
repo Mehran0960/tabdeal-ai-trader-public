@@ -431,6 +431,54 @@ function alignedPriceRows(symbol,market,barsBySymbol,btcUsdtBars) {
   return {comparisonQuoteAsset:null,priceRows:[]};
 }
 
+/**
+ * Allocate the global discovery-candidate budget fairly across quote groups.
+ * A noisy/high-count USDT group must not crowd every IRT candidate out of the
+ * bounded rolling snapshot. Spare slots are filled by the global rank.
+ */
+export function allocateTabdealDiscoveryCandidatesByQuoteAsset(candidates,{
+  maximumCandidates=TABDEAL_LIVE_WATCH_POLICY.maximumDiscoveryCandidates
+}={}) {
+  if(!Array.isArray(candidates)||!Number.isSafeInteger(maximumCandidates)||
+     maximumCandidates<1||maximumCandidates>1000)fail("tabdeal_discovery_candidate_allocation_invalid");
+  const ranked=[...candidates].filter(row=>isRecord(row)&&typeof row.quoteUnit==="string"&&row.quoteUnit.trim())
+    .sort((a,b)=>
+      Number(b.recentMoveToCostRatioHistoricalOnly)-Number(a.recentMoveToCostRatioHistoricalOnly)||
+      String(a.symbol||"").localeCompare(String(b.symbol||""))||
+      String(a.family||"").localeCompare(String(b.family||""))
+    );
+  const groups=new Map();
+  for(const row of ranked){
+    const quote=row.quoteUnit.trim().toUpperCase();
+    if(!groups.has(quote))groups.set(quote,[]);
+    groups.get(quote).push(row);
+  }
+  if(!groups.size)return [];
+  const perQuoteBudget=Math.max(1,Math.floor(maximumCandidates/groups.size));
+  const selected=[];
+  const selectedRows=new Set();
+  for(const quote of [...groups.keys()].sort()){
+    for(const row of groups.get(quote).slice(0,perQuoteBudget)){
+      if(selected.length>=maximumCandidates)break;
+      selected.push(row);
+      selectedRows.add(row);
+    }
+  }
+  if(selected.length<maximumCandidates){
+    for(const row of ranked){
+      if(selected.length>=maximumCandidates)break;
+      if(selectedRows.has(row))continue;
+      selected.push(row);
+      selectedRows.add(row);
+    }
+  }
+  return selected.sort((a,b)=>
+    Number(b.recentMoveToCostRatioHistoricalOnly)-Number(a.recentMoveToCostRatioHistoricalOnly)||
+    String(a.symbol||"").localeCompare(String(b.symbol||""))||
+    String(a.family||"").localeCompare(String(b.family||""))
+  );
+}
+
 export function evaluateTabdealRelativeWatch({
   state,markets,nowMs=Date.now(),feeBpsPerOrder=TABDEAL_LIVE_WATCH_POLICY.provisionalFeeBpsPerOrder,
   slippageBpsPerOrder=TABDEAL_LIVE_WATCH_POLICY.provisionalSlippageBpsPerOrder
@@ -705,9 +753,15 @@ export function evaluateTabdealRelativeWatch({
     b.recentMoveToCostRatioHistoricalOnly-a.recentMoveToCostRatioHistoricalOnly||
     a.symbol.localeCompare(b.symbol)||a.family.localeCompare(b.family)
   );
-  const boundedDiscovery=discoveryCandidates.slice(0,TABDEAL_LIVE_WATCH_POLICY.maximumDiscoveryCandidates);
-  const boundedObservationOnlyDiscovery=observationOnlyDiscoveryCandidates
-    .slice(0,TABDEAL_LIVE_WATCH_POLICY.maximumDiscoveryCandidates);
+  const boundedDiscovery=allocateTabdealDiscoveryCandidatesByQuoteAsset(
+    discoveryCandidates,{maximumCandidates:TABDEAL_LIVE_WATCH_POLICY.maximumDiscoveryCandidates});
+  const boundedObservationOnlyDiscovery=allocateTabdealDiscoveryCandidatesByQuoteAsset(
+    observationOnlyDiscoveryCandidates,{maximumCandidates:TABDEAL_LIVE_WATCH_POLICY.maximumDiscoveryCandidates});
+  const discoveryCandidateQuoteCounts=boundedDiscovery.reduce((counts,row)=>{
+    const quote=String(row.quoteUnit||"UNKNOWN").toUpperCase();
+    counts[quote]=(counts[quote]||0)+1;
+    return counts;
+  },{});
   const primary=candidates[0]||null;
   const anyWarm=groupResults.length>0;
   return {
@@ -723,6 +777,7 @@ export function evaluateTabdealRelativeWatch({
     candidates,
     observationOnlyCandidates,
     discoveryCandidateCount:boundedDiscovery.length,
+    discoveryCandidateQuoteCounts,
     observationOnlyDiscoveryCandidateCount:boundedObservationOnlyDiscovery.length,
     discoveryCandidates:boundedDiscovery,
     observationOnlyDiscoveryCandidates:boundedObservationOnlyDiscovery,
@@ -872,6 +927,8 @@ export function buildTabdealPointInTimeMarketSnapshot({
         ?evaluation.observationOnlyDiscoveryCandidates.length:0,
       discoveryCandidates:Array.isArray(evaluation.discoveryCandidates)
         ?evaluation.discoveryCandidates.map(cleanDiscoveryCandidate):[],
+      discoveryCandidateQuoteCounts:isRecord(evaluation.discoveryCandidateQuoteCounts)
+        ?evaluation.discoveryCandidateQuoteCounts:{},
       observationOnlyDiscoveryCandidates:Array.isArray(evaluation.observationOnlyDiscoveryCandidates)
         ?evaluation.observationOnlyDiscoveryCandidates.map(cleanDiscoveryCandidate):[],
       historyReadiness:evaluation.historyReadiness??null,
