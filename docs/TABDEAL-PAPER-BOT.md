@@ -72,7 +72,7 @@ The Paper portfolio uses a 100 USDT virtual starting balance, not the user's rea
 
 ## Dynamic market Paper canary — 2026-11-29
 
-The Worker source now includes a fail-closed consumer for the dynamic Tabdeal local-liquidity and actual-trade watchlist. It can add at most two additional Spot USDT symbols to the existing six-symbol Paper list. The consumer requires a fresh, unexpired schema-v2 Tabdeal feed, current per-symbol activity/book gates, and explicit research-only safety flags. It uses a five-minute cache with a 15-minute maximum stale-cache fallback and batches concurrent polling in groups of six.
+The Worker source now includes a fail-closed consumer for the dynamic Tabdeal local-liquidity and actual-trade watchlist. It can add at most two additional Spot USDT symbols to the existing six-symbol Paper list. The consumer requires a fresh, unexpired schema-v2 Tabdeal feed, current per-symbol activity/book gates, and explicit research-only safety flags. It uses a five-minute cache with a 15-minute maximum stale-cache fallback and batches concurrent polling in groups of six. Any currently held Paper position in a dynamic symbol is prioritized in the two-symbol extra allowance, so dropping out of the discovery feed does not strand a Paper position without fresh exit monitoring.
 
 The latest actual collector run selected only SUIUSDT from 60 book-qualified candidates (8 local trades in the last five minutes, 389.18 USDT turnover, 12.30 bps spread, ~62,070 USDT two-sided top-five depth). A selected watchlist symbol is not automatically a BUY signal; local candles, strategy indicators, Paper validation and current local-book execution diagnostics remain mandatory.
 
