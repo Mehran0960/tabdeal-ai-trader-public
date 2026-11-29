@@ -9,6 +9,7 @@ on:
       - "src/tabdeal-account-read-auth.js"
       - "scripts/tabdeal-account-readonly-audit.mjs"
       - "tests/tabdeal-account-readonly-audit.test.mjs"
+# Safe read-only recheck of the signed account fee tier; no POST/DELETE methods are used.
   workflow_dispatch:
     inputs:
       confirm_read_only:
