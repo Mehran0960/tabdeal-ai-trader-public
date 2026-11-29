@@ -2,7 +2,8 @@ export const TABDEAL_LIVE_WATCH_POLICY = Object.freeze({
   apiBase: "https://api1.tabdeal.org/r/api/v1",
   websocketUrl: "wss://api1.tabdeal.org/stream/",
   allowedQuoteAssets: Object.freeze(["USDT", "BTC", "IRT"]),
-  unverifiedQuoteAssets: Object.freeze(["IRT"]),
+  // Tabdeal IRT markets are quoted in Iranian Toman; see the verified USDTIRT bridge policy below.
+  unverifiedQuoteAssets: Object.freeze([]),
   excludedBaseAssets: Object.freeze(["IRT"]),
   maximumMarkets: 1200,
   subscriptionBatchSize: 25,
@@ -383,9 +384,26 @@ export function evaluateTabdealRelativeWatch({
     const bidDepth=Number(latestBook.bidDepthTop5Quote)*quoteScale;
     const askDepth=Number(latestBook.askDepthTop5Quote)*quoteScale;
     const minNotional=item.minNotional*quoteScale;
-    const minimumDepth=item.comparisonQuoteAsset==="IRT"
-      ?minNotional*10
-      :TABDEAL_LIVE_WATCH_POLICY.minimumTopFiveDepthUsdt;
+    const minimumDepthUsdt=TABDEAL_LIVE_WATCH_POLICY.minimumTopFiveDepthUsdt;
+    let quoteToUsdtRate=1;
+    let fxBridgeBookAgeMs=null;
+    let fxBridgeSpreadBps=null;
+    if(item.comparisonQuoteAsset==="IRT"){
+      // Tabdeal IRT order-book prices and quote notional are in Toman.
+      // Convert only the liquidity threshold via the live USDTIRT midpoint;
+      // never rescale IRT prices or compare IRT returns with USDT returns.
+      const fxBook=currentBooks.USDTIRT;
+      fxBridgeBookAgeMs=nowMs-Number(fxBook?.receivedAtMs);
+      fxBridgeSpreadBps=Number(fxBook?.spreadBps);
+      quoteToUsdtRate=Number(fxBook?.midPrice);
+      if(!fxBook||!positive(quoteToUsdtRate)||!Number.isFinite(fxBridgeBookAgeMs)||
+         fxBridgeBookAgeMs<0||fxBridgeBookAgeMs>TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs||
+         !Number.isFinite(fxBridgeSpreadBps)||
+         fxBridgeSpreadBps>TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps)continue;
+    }
+    const bidDepthEquivalentUsdt=bidDepth/quoteToUsdtRate;
+    const askDepthEquivalentUsdt=askDepth/quoteToUsdtRate;
+    const minimumDepthTop5Quote=minimumDepthUsdt*quoteToUsdtRate;
     const oneMinuteReturnBps=(last.price/at1.price-1)*10_000;
     const fiveMinuteReturnBps=(last.price/at5.price-1)*10_000;
     const fifteenMinuteReturnBps=(last.price/at15.price-1)*10_000;
@@ -400,8 +418,11 @@ export function evaluateTabdealRelativeWatch({
       ?realizedVolatilityBps(item.priceRows.slice(lastIndex-30,lastIndex-5+1)):null;
     const volatilityExpansionRatio=positive(baseline25mBps)
       ?volatility5mBps/(baseline25mBps*Math.sqrt(5/25)):null;
-    if(![spreadBps,bidDepth,askDepth,minNotional,minimumDepth,
-      oneMinuteReturnBps,fiveMinuteReturnBps,fifteenMinuteReturnBps].every(Number.isFinite))continue;
+    if(![spreadBps,bidDepth,askDepth,bidDepthEquivalentUsdt,askDepthEquivalentUsdt,
+      minNotional,minimumDepthTop5Quote,oneMinuteReturnBps,fiveMinuteReturnBps,
+      fifteenMinuteReturnBps].every(Number.isFinite))continue;
+    if(bidDepthEquivalentUsdt<minimumDepthUsdt||
+       askDepthEquivalentUsdt<minimumDepthUsdt)continue;
     latestRows.push({
       asset:item.asset,symbol:item.symbol,quoteAsset:item.quoteAsset,
       comparisonQuoteAsset:item.comparisonQuoteAsset,
@@ -409,7 +430,9 @@ export function evaluateTabdealRelativeWatch({
       latestPrice:last.price,bookAgeMs:bookAge,latestBarAgeMs:latestBarAge,
       marketRulesReady:item.marketRulesReady,spreadBps,
       bidDepthTop5Quote:bidDepth,askDepthTop5Quote:askDepth,
-      minimumDepthTop5Quote:minimumDepth,
+      bidDepthEquivalentUsdt,askDepthEquivalentUsdt,
+      minimumDepthTop5Quote,
+      quoteToUsdtRate,fxBridgeBookAgeMs,fxBridgeSpreadBps,
       oneMinuteReturnBps,fiveMinuteReturnBps,fifteenMinuteReturnBps,
       thirtyMinuteReturnBps,sixtyMinuteReturnBps,
       breakoutAbove15mHighBps,volatility5mBps,baseline25mBps,volatilityExpansionRatio
@@ -597,7 +620,8 @@ export function evaluateTabdealRelativeWatch({
     statusLimitations:[
       "This is a watch candidate, not an expected-profit forecast.",
       "Relative performance is compared only within a common quote-asset group; IRT is never joined to USDT or BTC prices.",
-      "IRT quote units and account settlement denomination are not verified; IRT candidates are observation-only.",
+      "Tabdeal IRT quote prices are Iranian Toman; the live USDTIRT midpoint is used only to normalize IRT order-book depth to USDT-equivalent liquidity.",
+      "The IRT quote unit is verified for public market analysis; account balance denomination and funding settlement still require a separate read-only account verification.",
       "The Spot depth stream snapshot/delta semantics have not been independently confirmed by Tabdeal.",
       "Fees and slippage are provisional assumptions, not account-specific verified costs.",
       "Multi-family candidates are based on one-minute order-book midpoint bars, not executed trades; their move-to-cost ratios are historical window diagnostics, not expected returns.",
