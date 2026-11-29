@@ -26,13 +26,16 @@ function safeIrtBalancePresence(data) {
   if(!Array.isArray(data?.balances)) {
     return {balancesSchemaValid:false,irtAssetListed:null,irtFreePositive:null,irtLockedPositive:null};
   }
-  const irt=data.balances.filter(row=>row&&typeof row==="object"&&!Array.isArray(row)&&
-    String(row.asset??"").trim().toUpperCase()==="IRT");
+  const assetRows=asset=>data.balances.filter(row=>row&&typeof row==="object"&&!Array.isArray(row)&&
+    String(row.asset??"").trim().toUpperCase()===asset);
+  const irt=assetRows("IRT"),usdt=assetRows("USDT"),btc=assetRows("BTC");
   return {
     balancesSchemaValid:true,
     irtAssetListed:irt.length>0,
     irtFreePositive:irt.some(row=>positiveBalanceFlag(row.free)),
-    irtLockedPositive:irt.some(row=>positiveBalanceFlag(row.locked??row.freeze))
+    irtLockedPositive:irt.some(row=>positiveBalanceFlag(row.locked??row.freeze)),
+    usdtFreePositive:usdt.some(row=>positiveBalanceFlag(row.free)),
+    btcFreePositive:btc.some(row=>positiveBalanceFlag(row.free))
   };
 }
 
