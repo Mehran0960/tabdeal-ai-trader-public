@@ -15,6 +15,27 @@ function safeCommissionBps(value) {
   return Number.isSafeInteger(number)&&number>=0&&number<=10_000?number:null;
 }
 
+function positiveBalanceFlag(value) {
+  if(typeof value!=="string"&&typeof value!=="number")return false;
+  const text=String(value).trim();
+  if(!/^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(text))return false;
+  return /[1-9]/.test(text);
+}
+
+function safeIrtBalancePresence(data) {
+  if(!Array.isArray(data?.balances)) {
+    return {balancesSchemaValid:false,irtAssetListed:null,irtFreePositive:null,irtLockedPositive:null};
+  }
+  const irt=data.balances.filter(row=>row&&typeof row==="object"&&!Array.isArray(row)&&
+    String(row.asset??"").trim().toUpperCase()==="IRT");
+  return {
+    balancesSchemaValid:true,
+    irtAssetListed:irt.length>0,
+    irtFreePositive:irt.some(row=>positiveBalanceFlag(row.free)),
+    irtLockedPositive:irt.some(row=>positiveBalanceFlag(row.locked??row.freeze))
+  };
+}
+
 async function readOnlyGet({apiKey,apiSecret,path,params,fetchImpl}) {
   try {
     const request=buildTabdealSignedReadRequest({apiKey,apiSecret,path,params});
@@ -52,7 +73,8 @@ async function readOnlyGet({apiKey,apiSecret,path,params,fetchImpl}) {
         canTrade:typeof data.canTrade==="boolean"?data.canTrade:null,
         makerCommissionBps,
         takerCommissionBps,
-        commissionFieldsAvailable:makerCommissionBps!==null&&takerCommissionBps!==null
+        commissionFieldsAvailable:makerCommissionBps!==null&&takerCommissionBps!==null,
+        ...safeIrtBalancePresence(data)
       };
     }
     if(path==="/openOrders") {
@@ -140,7 +162,7 @@ export function safeAuditSummary(report) {
     ordersSubmitted:false,cancelAttempted:false,fundsMoved:false,
     balancesExtracted:false,balancesLogged:false,
     orderDetailsLogged:false,credentialsLogged:false,
-    note:"Only signed GET requests were sent. The account response can contain balance fields; this audit extracts only accountType, canTrade and maker/taker commission rates and does not persist or log balance values. Commission rates are reported in basis points. GET access does not prove POST /order permission."
+    note:"Only signed GET requests were sent. IRT balance reporting is limited to asset-record presence and positive free/locked flags; balance amounts, other assets, orders and credentials are never logged or persisted. Commission rates are reported in basis points. GET access does not prove POST /order permission."
   };
 }
 
