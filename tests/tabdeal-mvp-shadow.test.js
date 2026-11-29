@@ -4,7 +4,7 @@ import {
   evaluateTabdealMvpShadow, buildShadowHealth, runTabdealLocalPaperCapture,
   updateTabdealLocalPaperMarkouts, aggregateTabdealTradeCandles,
   buildTabdealRecentTradeCandles, TABDEAL_PAPER_WATCHLIST,
-  pollTabdealSpotTrades, shouldRunTabdealDailyRetention,
+  pollTabdealSpotTrades, fillTabdealNoTradeMinutesSinceLastPoll, shouldRunTabdealDailyRetention,
   shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue,
   TABDEAL_TRADE_STREAM_RETENTION_DAYS
 } from "../workers/tabdeal-mvp-shadow/index.js";
@@ -461,6 +461,67 @@ test("no-new-trades polling updates only the selected symbol state",async()=>{
   assert.equal(stateWrite.params.at(-2),"ETHUSDT");
 });
 
+
+test("successful short-gap polls fill only completed quiet minutes from a contiguous candle anchor",async()=>{
+  const base=Date.parse("2026-11-27T12:00:00.000Z");
+  const priorPoll=base+10_000;
+  const capturedAt=base+70_000;
+  const batchWrites=[];
+  const prior={minute_open_ms:base-60_000,close_price:"100.25",
+    continuity_epoch:3,coverage_status:"complete",is_closed:1};
+  const DB={
+    prepare(sql){
+      const statement={
+        params:[],
+        bind(...params){this.params=params;return this;},
+        async first(){return prior;},
+        async all(){return {results:[]};}
+      };
+      statement.sql=sql;
+      return statement;
+    },
+    async batch(statements){batchWrites.push(...statements);return [];}
+  };
+  const result=await fillTabdealNoTradeMinutesSinceLastPoll({DB},{
+    symbol:"ETHUSDT",
+    state:{last_successful_poll_at_ms:priorPoll,last_trade_time_ms:base-30_000},
+    capturedAtMs:capturedAt,continuityEpoch:3,latestTradeTimeMs:base-30_000
+  });
+  assert.equal(result.status,"reconciled");
+  assert.equal(result.barsAdded,1);
+  assert.equal(result.barsClosed,0);
+  assert.equal(batchWrites.length,1);
+  assert.match(batchWrites[0].sql,/INSERT OR IGNORE INTO tabdeal_spot_candles_1m/);
+  assert.equal(batchWrites[0].params[0],"ETHUSDT");
+  assert.equal(batchWrites[0].params[1],base);
+  assert.equal(batchWrites[0].params[2],"100.25");
+  assert.equal(batchWrites[0].params[5],"100.25");
+  assert.equal(batchWrites[0].params[13],3);
+  assert.equal(batchWrites[0].params[14],"no_trade");
+  assert.equal(batchWrites[0].params[15],1);
+});
+
+test("quiet-minute repair refuses long poll gaps or a missing prior candle anchor",async()=>{
+  const base=Date.parse("2026-11-27T12:00:00.000Z");
+  let reads=0;
+  const DB={prepare(sql){
+    const statement={bind(){return statement;},async first(){reads++;return null;},async all(){reads++;return {results:[]};}};
+    return statement;
+  },async batch(){throw new Error("unsafe_quiet_gap_must_not_write");}};
+  const longGap=await fillTabdealNoTradeMinutesSinceLastPoll({DB},{
+    symbol:"BTCUSDT",state:{last_successful_poll_at_ms:base,last_trade_time_ms:base-10_000},
+    capturedAtMs:base+91_000,continuityEpoch:0,latestTradeTimeMs:base-10_000
+  });
+  assert.equal(longGap.status,"skipped");
+  assert.equal(reads,0);
+
+  const missingAnchor=await fillTabdealNoTradeMinutesSinceLastPoll({DB},{
+    symbol:"BTCUSDT",state:{last_successful_poll_at_ms:base+10_000,last_trade_time_ms:base-10_000},
+    capturedAtMs:base+70_000,continuityEpoch:0,latestTradeTimeMs:base-10_000
+  });
+  assert.equal(missingAnchor.status,"blocked_no_contiguous_anchor");
+  assert.equal(reads,1);
+});
 
 test("quiet recent-trade windows keep explicit no-trade bars without loosening signal freshness",()=>{
   const windowStart=1_800_000_000_000;
