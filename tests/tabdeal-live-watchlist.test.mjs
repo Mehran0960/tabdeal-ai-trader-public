@@ -178,7 +178,8 @@ test("rejects markets with stale trades, too few trades, low quote volume or a t
     activity("STALEUSDT", {newestTradeAgeMs: 181_000}),
     activity("QUIETUSDT", {tradeCountLast5m: 1}),
     activity("LOWVOLUSDT", {quoteVolumeLast5mUsdt: 99.99}),
-    activity("TRUNCATEDUSDT", {activityWindowComplete: false})
+    activity("TRUNCATEDUSDT", {activityWindowComplete: false}),
+    activity("DELAYEDUSDT", {capturedAtMs: NOW - 180_000})
   ];
   const universe = {coverageComplete: true, markets: cases.map(row => market(row.symbol))};
   const books = cases.map(row => book(row.symbol, 9_000, 9_000, 5));
@@ -190,6 +191,7 @@ test("rejects markets with stale trades, too few trades, low quote volume or a t
   assert.equal(result.coverage.activityRejected.insufficientTradeCount, 1);
   assert.equal(result.coverage.activityRejected.insufficientQuoteVolume, 1);
   assert.equal(result.coverage.activityRejected.truncatedActivityWindow, 1);
+  assert.equal(result.coverage.activityRejected.staleLatestTrade, 2);
 });
 
 test("summarizes only recent trades and rejects duplicate or future trade rows", () => {
