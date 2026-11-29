@@ -503,6 +503,108 @@ export function evaluateTabdealRelativeWatch({
   };
 }
 
+export function buildTabdealPointInTimeMarketSnapshot({
+  universe,markets,stats,state,evaluation=null,nowMs=Date.now(),captureId,
+  maxBookAgeMs=8_000
+}={}) {
+  if(!isRecord(universe)||!Array.isArray(markets)||!isRecord(stats)||!isRecord(state)||
+     !Number.isSafeInteger(nowMs)||nowMs<=0||
+     typeof captureId!=="string"||!captureId.trim()||captureId.length>200||
+     !Number.isSafeInteger(maxBookAgeMs)||maxBookAgeMs<1) {
+    fail("tabdeal_point_in_time_snapshot_input_invalid");
+  }
+  const bySymbol=stats.bySymbol||{};
+  const finiteOrNull=value=>value!==null&&value!==undefined&&value!==""&&Number.isFinite(Number(value))
+    ?Number(value):null;
+  const snapshotMarkets=markets.map(market=>{
+    if(!isRecord(market)||typeof market.symbol!=="string")fail("tabdeal_point_in_time_market_invalid");
+    const symbol=market.symbol.toUpperCase();
+    const book=state.latestBooks?.[symbol]||null;
+    const observed=finiteOrNull(book?.receivedAtMs);
+    const ageMs=observed!==null?nowMs-observed:null;
+    const bookFresh=book!==null&&Number.isFinite(ageMs)&&ageMs>=0&&ageMs<=maxBookAgeMs;
+    const symbolStats=bySymbol[symbol]||{};
+    const sequenceFields=[...new Set(Array.isArray(symbolStats.sequenceFields)?symbolStats.sequenceFields:[])].sort();
+    return {
+      symbol,baseAsset:market.baseAsset,quoteAsset:market.quoteAsset,
+      marketStatus:market.status,
+      isSpotTradingAllowed:market.isSpotTradingAllowed===true,
+      quoteUnitVerified:market.quoteUnitVerified===true,
+      minQty:market.minQty??null,maxQty:market.maxQty??null,
+      stepSize:market.stepSize??null,minNotional:market.minNotional??null,
+      tickSize:market.tickSize??null,
+      marketRulesReady:market.marketRulesReady===true,
+      selectedForWatch:true,
+      bookEvidence:book?{
+        eventTimeMs:book.eventTimeMs!==null&&book.eventTimeMs!==undefined&&Number.isSafeInteger(Number(book.eventTimeMs))?Number(book.eventTimeMs):null,
+        receivedAtMs:book.receivedAtMs!==null&&book.receivedAtMs!==undefined&&Number.isSafeInteger(Number(book.receivedAtMs))?Number(book.receivedAtMs):null,
+        ageMs,bookFresh,
+        bestBid:finiteOrNull(book.bestBid),
+        bestAsk:finiteOrNull(book.bestAsk),
+        midPrice:finiteOrNull(book.midPrice),
+        spreadBps:finiteOrNull(book.spreadBps),
+        bidDepthTop5Quote:finiteOrNull(book.bidDepthTop5Quote),
+        askDepthTop5Quote:finiteOrNull(book.askDepthTop5Quote),
+        bidLevelCount:Number.isSafeInteger(Number(book.bidLevelCount))?Number(book.bidLevelCount):null,
+        askLevelCount:Number.isSafeInteger(Number(book.askLevelCount))?Number(book.askLevelCount):null,
+        eventLagMs:finiteOrNull(book.eventLagMs),
+        sequenceFieldsObserved:sequenceFields,
+        sequenceSemanticsVerified:false,
+        executionGrade:false
+      }:null,
+      updatesObserved:Number(symbolStats.updateCount)||0,
+      lastEventAtMs:symbolStats.lastEventAtMs!==null&&symbolStats.lastEventAtMs!==undefined&&Number.isSafeInteger(Number(symbolStats.lastEventAtMs))?Number(symbolStats.lastEventAtMs):null
+    };
+  });
+  const cleanCandidate=row=>({
+    sourceSymbol:row.sourceSymbol??null,sourceAsset:row.sourceAsset??null,
+    targetSymbol:row.targetSymbol??null,targetAsset:row.targetAsset??null,
+    quoteUnit:row.quoteUnit??null,quoteUnitVerified:row.quoteUnitVerified===true,
+    classification:row.classification??null,tradeAuthorized:false,
+    relativeUnderperformanceBps:finite(row.relativeUnderperformanceBps)?Number(row.relativeUnderperformanceBps):null,
+    relativeZScore:finite(row.relativeZScore)?Number(row.relativeZScore):null,
+    estimatedSwitchFrictionBps:finite(row.estimatedSwitchFrictionBps)?Number(row.estimatedSwitchFrictionBps):null,
+    spreadBps:row.spreadBps??null,topFiveDepth:row.topFiveDepth??null
+  });
+  return {
+    schemaVersion:1,
+    snapshotType:"TABDEAL_POINT_IN_TIME_SPOT_UNIVERSE",
+    captureId,
+    capturedAt:new Date(nowMs).toISOString(),
+    source:{
+      venue:"tabdeal",endpoint:"/r/api/v1/exchangeInfo",
+      bookStream:TABDEAL_LIVE_WATCH_POLICY.websocketUrl,
+      bookTopic:"symbol@depth@2000ms",
+      sourceTermsReviewRequiredForReuse:true,
+      orderBookSequenceSemanticsVerified:false
+    },
+    coverage:{
+      totalExchangeInfoMarkets:Number(universe.totalExchangeInfoMarkets)||0,
+      activeSupportedSpotMarkets:Number(universe.activeSupportedSpotMarkets)||0,
+      selectedMarketCount:Number(universe.selectedMarketCount)||markets.length,
+      omittedBySafetyCap:Number(universe.omittedBySafetyCap)||0,
+      completeSelectedUniverse:Number(universe.omittedBySafetyCap||0)===0&&
+        markets.length===Number(universe.selectedMarketCount),
+      quoteAssets:Array.isArray(universe.quoteAssets)?universe.quoteAssets:[],
+      unverifiedQuoteAssets:Array.isArray(universe.unverifiedQuoteAssets)?universe.unverifiedQuoteAssets:[],
+      excluded:universe.excluded??{}
+    },
+    evaluation:evaluation?{
+      status:evaluation.status??"unknown",
+      availableAssets:Number(evaluation.availableAssets)||0,
+      candidateCount:Array.isArray(evaluation.candidates)?evaluation.candidates.length:0,
+      observationOnlyCandidateCount:Array.isArray(evaluation.observationOnlyCandidates)
+        ?evaluation.observationOnlyCandidates.length:0,
+      candidates:Array.isArray(evaluation.candidates)?evaluation.candidates.map(cleanCandidate):[],
+      observationOnlyCandidates:Array.isArray(evaluation.observationOnlyCandidates)
+        ?evaluation.observationOnlyCandidates.map(cleanCandidate):[],
+      tradeAuthorized:false
+    }:null,
+    marketCount:snapshotMarkets.length,
+    markets:snapshotMarkets
+  };
+}
+
 export function summarizeTabdealLiveWatch({
   universe,stats,state,nowMs=Date.now(),durationMs=0,mode="probe"
 }={}) {

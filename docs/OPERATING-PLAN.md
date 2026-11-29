@@ -236,3 +236,13 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - It checks freshness, local book semantics, quote-unit verification, data rights, point-in-time universe, exchange Spot rules, spread, signal age, fee/slippage-adjusted edge and open-order state. It rounds quantities down and blocks rather than rounding up below MIN_NOTIONAL.
 - The standing BUY authorization is consumed without per-order confirmation, but the mandate's `automaticLiveTradingEnabled` flag remains required. It remains false until the strategy and execution activation gates pass.
 - The module returns a sizing proposal only. It has no network access and makes no live exchange order. Its tests are included in CI. See [Dynamic live portfolio allocator](DYNAMIC-LIVE-PORTFOLIO-ALLOCATOR.md).
+
+
+## Point-in-time Tabdeal market-universe history — 2026-11-29
+
+- The continuous full-Spot watcher now builds one timestamped snapshot at each configured rolling-state checkpoint (the workflow currently configures 60 minutes) and at the end of each run.
+- Daily JSONL files are stored under `data/tabdeal-market-universe/YYYY-MM-DD.jsonl` on `signal-history`, alongside but separate from the rolling candle state.
+- Every snapshot preserves the contemporaneous supported active Spot universe, quote units, trading and Spot permissions, venue lot/minimum/tick rules, current spread/depth evidence, per-symbol update counts, book freshness, observed sequence fields and provisional candidate summary. Missing/stale book values remain missing/stale.
+- Capture IDs make append writes idempotent. Daily file size is bounded to 96 snapshots; corrupt history, conflicting duplicate IDs and path traversal fail closed. Shared-branch publication uses pull/rebase/retry and never force-pushes.
+- All rows are explicitly non-execution-grade because book snapshot/delta semantics remain unverified. IRT remains unverified/observation-only. Snapshots do not contain private account data or credentials and do not place orders.
+- This is prospective-only. It does not repair the retrospective market-universe bias in the already-run tournaments. The new point-in-time dataset must accumulate before a future OOS re-run can claim time-correct universe selection. See [Point-in-time Tabdeal market history](POINT-IN-TIME-MARKET-HISTORY.md).

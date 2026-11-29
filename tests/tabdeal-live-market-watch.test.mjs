@@ -1,5 +1,5 @@
 import test from "node:test";
-import {pushSignalHistoryWithRetry} from "../scripts/tabdeal-live-market-watch.mjs";
+import {pushSignalHistoryWithRetry,appendPointInTimeMarketSnapshot} from "../scripts/tabdeal-live-market-watch.mjs";
 import assert from "node:assert/strict";
 import {
   TABDEAL_LIVE_WATCH_POLICY,
@@ -10,7 +10,8 @@ import {
   updateTabdealLiveMinuteBar,
   evaluateTabdealRelativeWatch,
   summarizeTabdealLiveWatch,
-  resolveTabdealSocketAckWaiters
+  resolveTabdealSocketAckWaiters,
+  buildTabdealPointInTimeMarketSnapshot
 } from "../src/tabdeal-live-market-watch.js";
 
 const NOW=Date.parse("2026-11-27T18:00:00.000Z");
@@ -326,6 +327,99 @@ test("evaluates USDT and IRT markets in separate quote groups without converting
   assert.equal(irtOnly.observationOnlyCandidates.length,1);
   assert.equal(result.tradeAuthorized,false);
   assert.ok(result.statusLimitations.some(row=>row.includes("IRT")));
+});
+
+test("captures the complete point-in-time Spot universe with real filters and local book evidence",()=>{
+  const capturedAt=NOW;
+  const universe=discoverTabdealSpotUniverse([
+    market("BTCUSDT","BTC","USDT"),
+    market("ETHUSDT","ETH","USDT"),
+    market("XRPIRT","XRP","IRT")
+  ]);
+  const state=createTabdealLiveWatchState(null,{nowMs:NOW});
+  updateTabdealLiveMinuteBar(state,{
+    symbol:"BTCUSDT",eventTimeMs:NOW-500,receivedAtMs:NOW-250,
+    midPrice:50_000,bestBid:49_999,bestAsk:50_001,spreadBps:0.4,
+    bidDepthTop5Quote:12_000,askDepthTop5Quote:13_000,
+    imbalance:0.1,bidLevelCount:5,askLevelCount:5,eventLagMs:20
+  });
+  const stats={bySymbol:{
+    BTCUSDT:{updateCount:8,lastEventAtMs:NOW-500,sequenceFields:["u","U"]},
+    ETHUSDT:{updateCount:0,lastEventAtMs:null,sequenceFields:[]},
+    XRPIRT:{updateCount:0,lastEventAtMs:null,sequenceFields:[]}
+  }};
+  const evaluation={
+    status:"provisional_relative_value_watch_candidate",availableAssets:2,
+    candidates:[{sourceSymbol:"BTCUSDT",sourceAsset:"BTC",targetSymbol:"ETHUSDT",
+      targetAsset:"ETH",quoteUnit:"USDT",quoteUnitVerified:true,relativeUnderperformanceBps:-180,
+      relativeZScore:-2.2,estimatedSwitchFrictionBps:95,tradeAuthorized:false}],
+    observationOnlyCandidates:[{sourceSymbol:"BTCIRT",sourceAsset:"BTC",targetSymbol:"XRPIRT",
+      targetAsset:"XRP",quoteUnit:"IRT",quoteUnitVerified:false,classification:"observation_only_unverified_quote_unit"}],
+    tradeAuthorized:false
+  };
+  const snapshot=buildTabdealPointInTimeMarketSnapshot({
+    universe:universe.universe,markets:universe.markets,stats,state,evaluation,
+    nowMs:capturedAt,captureId:"run-1:1:minute-1"
+  });
+  assert.equal(snapshot.snapshotType,"TABDEAL_POINT_IN_TIME_SPOT_UNIVERSE");
+  assert.equal(snapshot.captureId,"run-1:1:minute-1");
+  assert.equal(snapshot.marketCount,3);
+  assert.equal(snapshot.coverage.completeSelectedUniverse,true);
+  const btc=snapshot.markets.find(row=>row.symbol==="BTCUSDT");
+  const eth=snapshot.markets.find(row=>row.symbol==="ETHUSDT");
+  const xrp=snapshot.markets.find(row=>row.symbol==="XRPIRT");
+  assert.equal(btc.marketRulesReady,true);
+  assert.equal(btc.bookEvidence.bookFresh,true);
+  assert.equal(btc.bookEvidence.bestBid,49_999);
+  assert.deepEqual(btc.bookEvidence.sequenceFieldsObserved,["U","u"]);
+  assert.equal(btc.bookEvidence.sequenceSemanticsVerified,false);
+  assert.equal(btc.bookEvidence.executionGrade,false);
+  assert.equal(eth.bookEvidence,null);
+  assert.equal(xrp.quoteUnitVerified,false);
+  assert.equal(snapshot.evaluation.candidates[0].tradeAuthorized,false);
+  assert.equal(snapshot.evaluation.observationOnlyCandidates[0].quoteUnitVerified,false);
+  assert.equal(snapshot.source.orderBookSequenceSemanticsVerified,false);
+});
+
+test("marks old or future books stale and never promotes them into execution-grade evidence",()=>{
+  const universe=discoverTabdealSpotUniverse([market("BTCUSDT","BTC")]);
+  for(const receivedAtMs of [NOW-20_000,NOW+1_000]) {
+    const state=createTabdealLiveWatchState(null,{nowMs:NOW});
+    updateTabdealLiveMinuteBar(state,{
+      symbol:"BTCUSDT",eventTimeMs:NOW-500,receivedAtMs,
+      midPrice:50_000,bestBid:49_999,bestAsk:50_001,spreadBps:0.4,
+      bidDepthTop5Quote:10_000,askDepthTop5Quote:10_000,
+      imbalance:0,bidLevelCount:5,askLevelCount:5,eventLagMs:20
+    });
+    const snapshot=buildTabdealPointInTimeMarketSnapshot({
+      universe:universe.universe,markets:universe.markets,stats:{bySymbol:{}},
+      state,nowMs:NOW,captureId:"stale-"+receivedAtMs
+    });
+    assert.equal(snapshot.markets[0].bookEvidence.bookFresh,false);
+    assert.equal(snapshot.markets[0].bookEvidence.executionGrade,false);
+  }
+});
+
+test("appends point-in-time snapshots once per capture ID and rejects corrupted history",()=>{
+  const sample={
+    schemaVersion:1,snapshotType:"TABDEAL_POINT_IN_TIME_SPOT_UNIVERSE",
+    captureId:"run-42:1:minute-100",capturedAt:new Date(NOW).toISOString(),
+    markets:[{symbol:"BTCUSDT"}]
+  };
+  const first=appendPointInTimeMarketSnapshot("",sample);
+  assert.equal(first.appended,true);
+  assert.equal(first.content.trim().split("\n").length,1);
+  const duplicate=appendPointInTimeMarketSnapshot(first.content,sample);
+  assert.equal(duplicate.appended,false);
+  assert.equal(duplicate.reason,"capture_already_persisted");
+  assert.equal(duplicate.content,first.content);
+  assert.throws(()=>appendPointInTimeMarketSnapshot(first.content,{...sample,markets:[{symbol:"ETHUSDT"}]}),/point_in_time_snapshot_capture_id_conflict/);
+  assert.throws(()=>appendPointInTimeMarketSnapshot("{bad json}\\n",{
+    ...sample,captureId:"another-capture"
+  }),/point_in_time_snapshot_history_corrupt/);
+  assert.throws(()=>appendPointInTimeMarketSnapshot(first.content,{
+    ...sample,captureId:"run-42:1:minute-101"
+  },{maxSnapshotsPerDay:1}),/point_in_time_snapshot_daily_limit_reached/);
 });
 
 test("retries shared history publication with fetch and rebase after a push race",()=>{

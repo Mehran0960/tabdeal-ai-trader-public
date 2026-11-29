@@ -12,7 +12,8 @@ import {
   updateTabdealLiveMinuteBar,
   evaluateTabdealRelativeWatch,
   summarizeTabdealLiveWatch,
-  resolveTabdealSocketAckWaiters
+  resolveTabdealSocketAckWaiters,
+  buildTabdealPointInTimeMarketSnapshot
 } from "../src/tabdeal-live-market-watch.js";
 
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -38,6 +39,34 @@ async function loadRollingState(filePath,nowMs){
     throw error;
   }
 }
+export function appendPointInTimeMarketSnapshot(existingContent,snapshot,{maxSnapshotsPerDay=96}={}){
+  if(typeof existingContent!=="string"||!snapshot||typeof snapshot!=="object"||
+     snapshot.schemaVersion!==1||snapshot.snapshotType!=="TABDEAL_POINT_IN_TIME_SPOT_UNIVERSE"||
+     typeof snapshot.captureId!=="string"||!snapshot.captureId.trim()||
+     typeof snapshot.capturedAt!=="string"||!Number.isFinite(Date.parse(snapshot.capturedAt))||
+     !Array.isArray(snapshot.markets)||!Number.isSafeInteger(maxSnapshotsPerDay)||
+     maxSnapshotsPerDay<1||maxSnapshotsPerDay>240){
+    fail("point_in_time_market_snapshot_invalid");
+  }
+  const lines=existingContent.split("\n").filter(line=>line.trim());
+  let duplicate=false;
+  for(const line of lines){
+    let prior;
+    try{prior=JSON.parse(line);}catch{fail("point_in_time_snapshot_history_corrupt");}
+    if(!prior||prior.schemaVersion!==1||prior.snapshotType!=="TABDEAL_POINT_IN_TIME_SPOT_UNIVERSE"||
+       typeof prior.captureId!=="string")fail("point_in_time_snapshot_history_schema_invalid");
+    if(prior.captureId===snapshot.captureId){
+      if(JSON.stringify(prior)!==JSON.stringify(snapshot))fail("point_in_time_snapshot_capture_id_conflict");
+      duplicate=true;
+    }
+  }
+  if(duplicate)return {appended:false,reason:"capture_already_persisted",content:existingContent};
+  if(lines.length>=maxSnapshotsPerDay)fail("point_in_time_snapshot_daily_limit_reached");
+  const content=(existingContent&& !existingContent.endsWith("\n")?existingContent+"\n":existingContent)+
+    JSON.stringify(snapshot)+"\n";
+  return {appended:true,reason:"point_in_time_snapshot_appended",content};
+}
+
 export function pushSignalHistoryWithRetry(git,{maxAttempts=4}={}){
   if(typeof git!=="function"||!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>8){
     fail("signal_history_retry_policy_invalid");
@@ -66,11 +95,18 @@ export function pushSignalHistoryWithRetry(git,{maxAttempts=4}={}){
   throw failure;
 }
 
-async function persistStateToSignalHistory({state,historyRepo,stateRelativePath,nowMs}){
+async function persistStateToSignalHistory({state,historyRepo,stateRelativePath,nowMs,marketSnapshot=null,marketSnapshotRelativePath=null}){
   if(!historyRepo)return {persisted:false,reason:"history_repo_not_configured"};
   const absolute=path.join(historyRepo,stateRelativePath);
   const relative=path.relative(historyRepo,absolute);
   if(relative.startsWith("..")||path.isAbsolute(relative))fail("live_watch_state_path_invalid");
+  let snapshotAbsolute=null,snapshotRelative=null;
+  if(marketSnapshot){
+    if(typeof marketSnapshotRelativePath!=="string"||!marketSnapshotRelativePath)fail("point_in_time_snapshot_path_missing");
+    snapshotAbsolute=path.join(historyRepo,marketSnapshotRelativePath);
+    snapshotRelative=path.relative(historyRepo,snapshotAbsolute);
+    if(snapshotRelative.startsWith("..")||path.isAbsolute(snapshotRelative))fail("point_in_time_snapshot_path_invalid");
+  }
   const persisted={
     schemaVersion:TABDEAL_LIVE_WATCH_POLICY.stateSchemaVersion,
     updatedAt:new Date(nowMs).toISOString(),
@@ -82,7 +118,21 @@ async function persistStateToSignalHistory({state,historyRepo,stateRelativePath,
   git(["pull","--rebase","origin","signal-history"]);
   await mkdir(path.dirname(absolute),{recursive:true});
   await writeFile(absolute,JSON.stringify(persisted)+"\n","utf8");
-  git(["add",relative]);
+  const stagedPaths=[relative];
+  let snapshotPersisted=false;
+  if(marketSnapshot&&snapshotAbsolute&&snapshotRelative){
+    let existing="";
+    try{existing=await readFile(snapshotAbsolute,"utf8");}
+    catch(error){if(error?.code!=="ENOENT")throw error;}
+    const append=appendPointInTimeMarketSnapshot(existing,marketSnapshot);
+    if(append.appended){
+      await mkdir(path.dirname(snapshotAbsolute),{recursive:true});
+      await writeFile(snapshotAbsolute,append.content,"utf8");
+      stagedPaths.push(snapshotRelative);
+      snapshotPersisted=true;
+    }
+  }
+  git(["add",...stagedPaths]);
   const staged=spawnSync("git",["-C",historyRepo,"diff","--cached","--quiet"],{stdio:"pipe"});
   if(staged.status===0)return {persisted:false,reason:"state_unchanged"};
   if(staged.status!==1)throw new Error("live_watch_git_diff_failed");
@@ -90,7 +140,7 @@ async function persistStateToSignalHistory({state,historyRepo,stateRelativePath,
   git(["config","user.email","41898282+github-actions[bot]@users.noreply.github.com"]);
   git(["commit","-m","data: checkpoint continuous Tabdeal live market watch"]);
   const publish=pushSignalHistoryWithRetry(git);
-  return {persisted:true,reason:"rolling_minute_history_checkpointed",relativePath:relative,pushAttempts:publish.attempts};
+  return {persisted:true,reason:"rolling_minute_history_checkpointed",relativePath:relative,pointInTimeSnapshotPersisted:snapshotPersisted,pointInTimeSnapshotPath:snapshotPersisted?snapshotRelative:null,pushAttempts:publish.attempts};
 }
 
 async function main(){
@@ -100,6 +150,7 @@ async function main(){
   const batchSize=Number(arg("--batch-size",process.env.TABDEAL_LIVE_WATCH_BATCH_SIZE||String(TABDEAL_LIVE_WATCH_POLICY.subscriptionBatchSize)));
   const historyRepo=arg("--history-repo",process.env.TABDEAL_LIVE_WATCH_HISTORY_REPO||"");
   const stateRelativePath=arg("--state-file","data/tabdeal-live-market-watch/rolling-state.json");
+  const snapshotDirectory=arg("--snapshot-dir","data/tabdeal-market-universe");
   const outputPath=arg("--output",path.join("artifacts","tabdeal-live-market-watch","latest.json"));
   const persistEveryMinutes=Number(arg("--persist-every-minutes","15"));
   if(!["probe","continuous"].includes(mode))fail("tabdeal_live_watch_mode_invalid");
@@ -132,6 +183,7 @@ async function main(){
   };
   const observations=[];
   const persistResults=[];
+  let latestEvaluation=null,checkpointSequence=0;
   const ackWaiters=new Map();
   let nextSubscriptionRequestId=1000;
   let activeSocket=null,stopping=false,connectionTimer=null,reconnectTimer=null;
@@ -323,8 +375,23 @@ async function main(){
   async function persistCheckpoint(){
     if(!historyRepo)return;
     try{
+      const checkpointAtMs=Date.now();
+      let marketSnapshot=null,marketSnapshotRelativePath=null;
+      if(latestEvaluation){
+        const runId=String(process.env.GITHUB_RUN_ID||"local-watch");
+        const runAttempt=String(process.env.GITHUB_RUN_ATTEMPT||"1");
+        const captureId=runId+":"+runAttempt+":"+(checkpointSequence++)+":"+Math.floor(checkpointAtMs/60_000);
+        marketSnapshot=buildTabdealPointInTimeMarketSnapshot({
+          universe:universe.universe,markets:universe.markets,stats,state,
+          evaluation:latestEvaluation,nowMs:checkpointAtMs,captureId,
+          maxBookAgeMs:TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs
+        });
+        marketSnapshotRelativePath=path.join(snapshotDirectory,
+          new Date(checkpointAtMs).toISOString().slice(0,10)+".jsonl");
+      }
       const result=await persistStateToSignalHistory({
-        state,historyRepo,stateRelativePath,nowMs:Date.now()
+        state,historyRepo,stateRelativePath,nowMs:checkpointAtMs,
+        marketSnapshot,marketSnapshotRelativePath
       });
       persistResults.push({at:new Date().toISOString(),...result});
       lastPersistAtMs=Date.now();
@@ -351,6 +418,7 @@ async function main(){
       try{evaluation=evaluateTabdealRelativeWatch({state,markets:universe.markets,nowMs:now});}
       catch(error){evaluation={status:"evaluation_error",reason:String(error?.message||error).slice(0,120),tradeAuthorized:false};}
       const item={observedAt:new Date(now).toISOString(),...evaluation};
+      latestEvaluation=item;
       observations.push(item);
       if(observations.length>120)observations.shift();
       console.log("TABDEAL_LIVE_RELATIVE_WATCH",JSON.stringify({
