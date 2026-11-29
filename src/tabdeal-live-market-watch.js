@@ -836,12 +836,13 @@ export function evaluateTabdealRelativeWatch({
       "This is a watch candidate, not an expected-profit forecast.",
       "Relative performance is compared only within a common quote-asset group; IRT is never joined to USDT or BTC prices.",
       "Tabdeal IRT quote prices are Iranian Toman; the live USDTIRT midpoint is used only to normalize IRT order-book depth to USDT-equivalent liquidity.",
-      "Public market discovery never reads or publishes account balances. Private account funding and per-symbol POST permissions must be checked in the owner's separate execution preflight.",
+      "Public market discovery never reads or publishes account balances. The owner has confirmed successful real BUY and SELL on the previously used Spot order path; available IRT funding and pair-specific order filters remain separate checks.",
       "The configured commission assumption is 40 bps per side; symbol-specific fee overrides, spread, partial fills and slippage remain additional costs that must be measured.",
       "The Spot depth stream snapshot/delta semantics have not been independently confirmed by Tabdeal; therefore streamed books are discovery evidence, not execution-grade order books.",
       "The deployed Worker Paper ledger is still USDT-only. IRT candidates must remain out of that ledger until an independent Toman-denominated Paper ledger and execution-grade capture path are deployed.",
       "Multi-family candidates are based on one-minute order-book midpoint bars, not executed trades; their move-to-cost ratios are historical window diagnostics, not expected returns.",
       "Each multi-family candidate requires a fresh Tabdeal trade-tape confirmation and execution-grade local book reconciliation before any Paper or live qualification.",
+      "Wide spreads, thin two-sided depth and a missing/stale USDTIRT bridge are retained as explicit discovery blockers; they prevent liquidity qualification and never authorize an order.",
       "The 60-minute and breakout families require sufficient uninterrupted rolling history; they remain unavailable during warm-up.",
       "A live switch requires a separate two-leg execution preflight and order reconciliation."
     ]
