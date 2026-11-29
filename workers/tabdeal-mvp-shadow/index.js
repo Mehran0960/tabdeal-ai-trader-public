@@ -1112,7 +1112,22 @@ export async function pollTabdealSpotTrades(env, {
       const backfilledBars = await persistTabdealRecentTradeBackfill(
         env, trades, capturedAtMs, values.continuity_epoch, lockToken, state, symbol
       );
-      return {status: values.last_poll_status, newTradeCount: 0, barsUpdated: backfilledBars, recentBackfillBars: backfilledBars, ordersPlaced: 0};
+      // A successful poll that returns only already-seen trades is still evidence
+      // that the feed was reachable. Fill only the bounded quiet minutes since the
+      // prior successful poll; the independent last-actual-trade freshness gate
+      // remains unchanged and can still block Paper eligibility.
+      const quietBars = await fillTabdealNoTradeMinutesSinceLastPoll(env, {
+        symbol, state, capturedAtMs, continuityEpoch: values.continuity_epoch,
+        latestTradeTimeMs: Number(state.last_trade_time_ms)
+      });
+      return {
+        status: values.last_poll_status, newTradeCount: 0,
+        barsUpdated: backfilledBars + quietBars.barsAdded + quietBars.barsClosed,
+        recentBackfillBars: backfilledBars,
+        noTradeBarsAdded: quietBars.barsAdded,
+        noTradeBarsClosed: quietBars.barsClosed,
+        ordersPlaced: 0
+      };
     }
 
     const age = capturedAtMs - latest.timeMs;
