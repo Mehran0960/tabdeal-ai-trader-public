@@ -567,7 +567,7 @@ test("IRT local markouts use the separate IRT table and actual trade-time exits"
         async all(){return {results:[{
           symbol:"ETHIRT",strategy_version:"ema9-21-5m-rsi14-macd-recovery-irt-v2",
           candle_open_ms:base,entry_price:500_000_000,entry_spread_bps:2,
-          entry_observed_at_ms:base+90_000,reference_notional_irt:15_000_000
+          entry_observed_at_ms:base+90_000,reference_notional_irt:1_500_000
         }]};}
       };
       return statement;
