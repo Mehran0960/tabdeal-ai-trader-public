@@ -13,7 +13,7 @@ The official Tabdeal Spot API documents an unfiltered `exchangeInfo` call for ma
 
 ## Signal families
 
-The watcher retains 120 closed one-minute order-book-midpoint bars per symbol (up to two hours) and creates independent provisional observations for:
+The watcher retains 120 closed one-minute order-book-midpoint bars per symbol (up to two hours) and creates independent provisional observations for. The 100-item discovery-candidate snapshot budget is allocated across quote-asset groups before unused slots are refilled by global rank, so USDT candidates cannot silently crowd IRT out of the bounded history artifact.
 
 - Existing cross-sectional relative-value reversal.
 - Cross-sectional momentum continuation.
