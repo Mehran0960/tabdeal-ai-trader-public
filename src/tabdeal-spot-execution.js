@@ -1,6 +1,19 @@
 const API_BASE = "https://api1.tabdeal.org";
 const MAX_RECEIVE_WINDOW_MS = 10_000;
 const CLIENT_ORDER_ID = /^[A-Za-z0-9._-]{1,36}$/;
+const RISK_REDUCING_EXIT_REASONS = new Set([
+  "STOP_LOSS","TAKE_PROFIT","STRATEGY_EXIT","ROTATION",
+  "PORTFOLIO_KILL_SWITCH","MANUAL_RISK_REDUCTION"
+]);
+function positionBackedSellPlan(plan,quantity) {
+  return record(plan)&&plan.riskReducingExit===true&&
+    typeof plan.positionId==="string"&&plan.positionId.length>0&&
+    Number.isFinite(Number(plan.freeBaseQuantity))&&Number(plan.freeBaseQuantity)>0&&
+    Number(quantity)<=Number(plan.freeBaseQuantity)+1e-12&&
+    RISK_REDUCING_EXIT_REASONS.has(String(plan.exitReason??""))&&
+    plan.assumptions?.leverage===false&&plan.assumptions?.shorting===false&&
+    plan.assumptions?.noNewExposure===true;
+}
 const DECIMAL = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 
 function fail(code) {
@@ -384,15 +397,8 @@ export function createTabdealSpotExecutionClient({
           intent.riskPlan.assumptions?.shorting !== false) {
         fail("tabdeal_risk_plan_invalid_or_over_cap");
       }
-      if(riskReducingExit&&(
-          typeof intent.riskPlan.positionId!=="string"||!intent.riskPlan.positionId||
-          !Number.isFinite(Number(intent.riskPlan.freeBaseQuantity))||
-          Number(intent.riskPlan.freeBaseQuantity)<=0||
-          Number(intent.quantity)>Number(intent.riskPlan.freeBaseQuantity)+1e-12||
-          !["STOP_LOSS","TAKE_PROFIT","STRATEGY_EXIT","ROTATION","PORTFOLIO_KILL_SWITCH","MANUAL_RISK_REDUCTION"].includes(intent.riskPlan.exitReason)||
-          intent.riskPlan.assumptions?.noNewExposure!==true
-      )){
-        fail("tabdeal_risk_reducing_sell_plan_invalid");
+      if(side==="SELL"&&!positionBackedSellPlan(intent.riskPlan,intent.quantity)) {
+        fail("tabdeal_spot_sell_requires_position_backed_exit");
       }
       const actualOrderNotional = Number(intent.quantity) * Number(intent.price);
       if (!Number.isFinite(actualOrderNotional) || actualOrderNotional <= 0 ||
@@ -496,6 +502,9 @@ export function createTabdealSpotExecutionClient({
           intent.riskPlan.assumptions?.leverage !== false ||
           intent.riskPlan.assumptions?.shorting !== false) {
         fail("tabdeal_oco_risk_plan_invalid_or_over_cap");
+      }
+      if(!positionBackedSellPlan(intent.riskPlan,intent.quantity)) {
+        fail("tabdeal_oco_requires_position_backed_risk_reducing_exit");
       }
       const actualNotional = Number(intent.quantity) * Number(intent.price);
       if (!Number.isFinite(actualNotional) || actualNotional <= 0 ||
