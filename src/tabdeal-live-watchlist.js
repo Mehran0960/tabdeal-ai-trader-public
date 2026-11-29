@@ -470,10 +470,11 @@ export async function collectTabdealRecentTradeActivity({
         throw new Error("tabdeal_trade_activity_http_" + status);
       }
       if (!accepted || !Array.isArray(payload)) throw new Error("tabdeal_trade_activity_payload_invalid");
+      const capturedAtMs = now();
       const summary = summarizeTabdealTradeActivity(payload, {
-        capturedAtMs: now(), tradeLimit
+        capturedAtMs, tradeLimit
       });
-      activities.push({symbol, capturedAtMs: now(), ...summary});
+      activities.push({symbol, capturedAtMs, ...summary});
     } catch (error) {
       activities.push({
         symbol, status: "fetch_error", errorCode: String(error?.message || error).slice(0, 100),
