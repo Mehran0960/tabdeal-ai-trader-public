@@ -46,13 +46,19 @@ async function readOnlyGet({apiKey,apiSecret,path,params,fetchImpl}) {
       }
       const makerCommissionBps=safeCommissionBps(data.makerCommission);
       const takerCommissionBps=safeCommissionBps(data.takerCommission);
+      const balancesAvailable=Array.isArray(data.balances);
+      const irtBalance=data.balances?.find(row=>row&&typeof row==="object"&&row.asset==="IRT");
+      const freeIrtText=String(irtBalance?.free??"0");
+      const freeIrtBalanceAvailable=/^(?:0|[0-9]+)(?:\\.[0-9]+)?$/.test(freeIrtText)&&/[1-9]/.test(freeIrtText);
       return {
         ok:true,httpStatus:response.status,
         accountType:typeof data.accountType==="string"?data.accountType:null,
         canTrade:typeof data.canTrade==="boolean"?data.canTrade:null,
         makerCommissionBps,
         takerCommissionBps,
-        commissionFieldsAvailable:makerCommissionBps!==null&&takerCommissionBps!==null
+        commissionFieldsAvailable:makerCommissionBps!==null&&takerCommissionBps!==null,
+        irtBalanceRowPresent:balancesAvailable?!!irtBalance:null,
+        freeIrtBalanceAvailable:balancesAvailable?freeIrtBalanceAvailable:null
       };
     }
     if(path==="/openOrders") {
@@ -87,7 +93,7 @@ export async function runTabdealTradeReadAudit({
     return {
       status:"CREDENTIAL_VARIABLES_MISSING",checkedAt,credentialsPresent,
       accountRead:noCall,openOrdersRead:noCall,orderLookupRead:noCall,
-      symbolChecked:"PAXGUSDT",securityClass:"TRADE",
+      symbolChecked:"PAXGUSDT",tabdealSymbolChecked:"PAXG_USDT",securityClass:"TRADE",
       ordersSubmitted:false,cancelAttempted:false,fundsMoved:false
     };
   }
@@ -96,11 +102,11 @@ export async function runTabdealTradeReadAudit({
     apiKey,apiSecret,path:"/account",params:{},fetchImpl
   });
   const openOrdersRead=await readOnlyGet({
-    apiKey,apiSecret,path:"/openOrders",params:{symbol:"PAXGUSDT"},fetchImpl
+    apiKey,apiSecret,path:"/openOrders",params:{tabdealSymbol:"PAXG_USDT"},fetchImpl
   });
   const orderLookupRead=await readOnlyGet({
     apiKey,apiSecret,path:"/order",
-    params:{symbol:"PAXGUSDT",origClientOrderId:AUDIT_CLIENT_ORDER_ID},fetchImpl
+    params:{tabdealSymbol:"PAXG_USDT",origClientOrderId:AUDIT_CLIENT_ORDER_ID},fetchImpl
   });
   const commissionScheduleAvailable=accountRead.ok&&
     accountRead.commissionFieldsAvailable===true;
@@ -119,9 +125,9 @@ export async function runTabdealTradeReadAudit({
   return {
     status,checkedAt,credentialsPresent,accountRead,openOrdersRead,orderLookupRead,
     commissionScheduleAvailable,
-    symbolChecked:"PAXGUSDT",orderLookupUsedSyntheticClientOrderId:true,
+    symbolChecked:"PAXGUSDT",tabdealSymbolChecked:"PAXG_USDT",orderLookupUsedSyntheticClientOrderId:true,
     securityClass:"TRADE",ordersSubmitted:false,cancelAttempted:false,fundsMoved:false,
-    balancesExtracted:false,balancesLogged:false,orderDetailsLogged:false,credentialsLogged:false
+    balancesExtracted:false,balancesLogged:false,irtBalanceAmountLogged:false,orderDetailsLogged:false,credentialsLogged:false
   };
 }
 
@@ -131,14 +137,16 @@ export function safeAuditSummary(report) {
     apiKeyVariablePresent:report.credentialsPresent.apiKey,
     apiSecretVariablePresent:report.credentialsPresent.apiSecret,
     accountRead:report.accountRead,openOrdersRead:report.openOrdersRead,
-    orderLookupRead:report.orderLookupRead,symbolChecked:report.symbolChecked,
+    orderLookupRead:report.orderLookupRead,symbolChecked:report.symbolChecked,tabdealSymbolChecked:report.tabdealSymbolChecked,
     orderLookupUsedSyntheticClientOrderId:report.orderLookupUsedSyntheticClientOrderId,
     commissionScheduleAvailable:report.commissionScheduleAvailable===true,
     makerCommissionBps:report.accountRead?.makerCommissionBps??null,
     takerCommissionBps:report.accountRead?.takerCommissionBps??null,
+    irtBalanceRowPresent:report.accountRead?.irtBalanceRowPresent??null,
+    freeIrtBalanceAvailable:report.accountRead?.freeIrtBalanceAvailable??null,
     securityClass:report.securityClass,
     ordersSubmitted:false,cancelAttempted:false,fundsMoved:false,
-    balancesExtracted:false,balancesLogged:false,
+    balancesExtracted:false,balancesLogged:false,irtBalanceAmountLogged:false,
     orderDetailsLogged:false,credentialsLogged:false,
     note:"Only signed GET requests were sent. The account response can contain balance fields; this audit extracts only accountType, canTrade and maker/taker commission rates and does not persist or log balance values. Commission rates are reported in basis points. GET access does not prove POST /order permission."
   };
