@@ -204,7 +204,7 @@ export function computeTabdealLocalIndicators(rows, {
   const atrPct = atr14 / last.close * 100;
   const dataUsable = trades60 >= 10 && trades15 >= 3 &&
     noTradeRatio60 <= 0.75 && noTradeRatio240 <= 0.75 &&
-    last.coverageStatus === "complete" && fiveMinute.length >= 26;
+    ["complete", "no_trade"].includes(last.coverageStatus) && fiveMinute.length >= 26;
 
   const indicators = {
     candleInterval: "1m",
