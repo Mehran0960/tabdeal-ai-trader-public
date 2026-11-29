@@ -35,7 +35,7 @@ export function buildTabdealDynamicSpotWatchlist({
   validityMs = TABDEAL_DYNAMIC_WATCHLIST_POLICY.defaultValidityMs,
   coreSymbols = TABDEAL_DYNAMIC_WATCHLIST_POLICY.coreSymbols
 } = {}) {
-  if (!isRecord(universe) || !Array.isArray(universe.markets) ||
+  if (!isRecord(universe) || universe.coverageComplete !== true || !Array.isArray(universe.markets) ||
       !Array.isArray(books) || !Number.isSafeInteger(capturedAtMs) || capturedAtMs <= 0 ||
       !Number.isSafeInteger(maxSymbols) || maxSymbols < 1 || maxSymbols > 100 ||
       !Number.isSafeInteger(maxBookAgeMs) || maxBookAgeMs < 1 ||
@@ -60,6 +60,7 @@ export function buildTabdealDynamicSpotWatchlist({
   const candidates = [];
   const rejected = {
     coreSymbol: 0,
+    duplicateMarket: 0,
     nonUsdtOrUnverifiedQuote: 0,
     inactiveOrSpotNotAllowed: 0,
     marketRulesNotReady: 0,
@@ -70,10 +71,16 @@ export function buildTabdealDynamicSpotWatchlist({
     shallowBidOrAsk: 0
   };
 
+  const seenMarketSymbols = new Set();
   for (const market of universe.markets) {
     if (!isRecord(market) || typeof market.symbol !== "string") continue;
     const symbol = market.symbol.trim().toUpperCase();
     if (!symbol) continue;
+    if (seenMarketSymbols.has(symbol)) {
+      rejected.duplicateMarket++;
+      continue;
+    }
+    seenMarketSymbols.add(symbol);
     if (core.has(symbol)) {
       rejected.coreSymbol++;
       continue;
@@ -84,8 +91,7 @@ export function buildTabdealDynamicSpotWatchlist({
       rejected.nonUsdtOrUnverifiedQuote++;
       continue;
     }
-    if ((market.tabdealMarketStatus ?? market.status) !== "TRADING" ||
-        market.isSpotTradingAllowed === false || market.marketDataEligible === false) {
+    if (market.tabdealMarketStatus !== "TRADING" || market.marketDataEligible !== true) {
       rejected.inactiveOrSpotNotAllowed++;
       continue;
     }
