@@ -608,7 +608,7 @@ export function evaluateTabdealRelativeWatch({
       quoteUnitVerified:item.quoteUnitVerified,
       latestPrice:last.price,bookAgeMs:bookAge,latestBarAgeMs:latestBarAge,
       marketRulesReady:item.marketRulesReady,spreadBps,
-      bidDepthTop5Quote:bidDepth,askDepthTop5Quote,
+      bidDepthTop5Quote:bidDepth,askDepthTop5Quote:askDepth,
       bidDepthEquivalentUsdt,askDepthEquivalentUsdt,
       minimumDepthTop5Quote,quoteBridgeReady,
       quoteToUsdtRate,fxBridgeBookAgeMs,fxBridgeSpreadBps,
