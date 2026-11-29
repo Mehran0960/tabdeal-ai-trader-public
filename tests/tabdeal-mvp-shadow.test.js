@@ -6,6 +6,7 @@ import {
   buildTabdealRecentTradeCandles, TABDEAL_PAPER_WATCHLIST,
   pollTabdealSpotTrades, fillTabdealNoTradeMinutesSinceLastPoll, shouldRunTabdealDailyRetention,
   shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue,
+  latestTabdealFiveMinuteEvaluationCandleOpenMs,
   TABDEAL_TRADE_STREAM_RETENTION_DAYS
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
@@ -19,6 +20,25 @@ test("persistent Paper portfolio runs only on five-minute UTC boundaries", () =>
   assert.equal(shouldRunTabdealPaperBot({scheduledTime: boundary + 60_000}), false);
   assert.equal(shouldRunTabdealPaperBot({}, boundary + 60_000), false);
 });
+
+test("latest closed five-minute evaluation candle remains discoverable after a delayed poll", () => {
+  const atMinuteBeforeBoundary = Date.parse("2026-11-28T19:49:59.999Z");
+  const atBoundary = Date.parse("2026-11-28T19:50:00.000Z");
+  const oneMinuteAfter = Date.parse("2026-11-28T19:51:00.000Z");
+  const nextBoundary = Date.parse("2026-11-28T19:55:00.000Z");
+  const priorCandle = Date.parse("2026-11-28T19:44:00.000Z");
+  const boundaryCandle = Date.parse("2026-11-28T19:49:00.000Z");
+  const nextCandle = Date.parse("2026-11-28T19:54:00.000Z");
+
+  assert.equal(latestTabdealFiveMinuteEvaluationCandleOpenMs(atMinuteBeforeBoundary), priorCandle);
+  assert.equal(latestTabdealFiveMinuteEvaluationCandleOpenMs(atBoundary), boundaryCandle);
+  assert.equal(latestTabdealFiveMinuteEvaluationCandleOpenMs(oneMinuteAfter), boundaryCandle);
+  assert.equal(latestTabdealFiveMinuteEvaluationCandleOpenMs(nextBoundary), nextCandle);
+  assert.equal(isTabdealFiveMinuteEvaluationDue(boundaryCandle), true);
+  assert.equal(latestTabdealFiveMinuteEvaluationCandleOpenMs(0), null);
+  assert.equal(latestTabdealFiveMinuteEvaluationCandleOpenMs(Number.NaN), null);
+});
+
 
 function krakenCandles(count = 100, trend = "up") {
   const rows = [];
