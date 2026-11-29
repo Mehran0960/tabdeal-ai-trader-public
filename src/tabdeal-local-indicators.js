@@ -280,22 +280,24 @@ export function assessTabdealLocalPaperBook(book, {
 
 export function calculateLocalPaperMarkout({
   entryPrice, exitClose, entrySpreadBps, notionalUsdt = TABDEAL_LOCAL_PAPER_NOTIONAL_USDT,
+  notionalQuote = null,
   latencyBufferBps = TABDEAL_LOCAL_PAPER_LATENCY_BUFFER_BPS,
   feeBpsPerSide = 10
 } = {}) {
-  if (![entryPrice, exitClose, notionalUsdt, latencyBufferBps, feeBpsPerSide].every(Number.isFinite) ||
-      entryPrice <= 0 || exitClose <= 0 || notionalUsdt <= 0 ||
+  const quoteNotional = notionalQuote === null ? notionalUsdt : notionalQuote;
+  if (![entryPrice, exitClose, quoteNotional, latencyBufferBps, feeBpsPerSide].every(Number.isFinite) ||
+      entryPrice <= 0 || exitClose <= 0 || quoteNotional <= 0 ||
       !Number.isFinite(entrySpreadBps) || entrySpreadBps < 0) {
     throw new Error("tabdeal_local_paper_markout_input_invalid");
   }
-  const quantity = notionalUsdt / entryPrice;
+  const quantity = quoteNotional / entryPrice;
   const assumedExitCostBps = entrySpreadBps / 2 + latencyBufferBps;
   const modeledExitPrice = exitClose * (1 - assumedExitCostBps / 10_000);
   const grossReturnBps = (modeledExitPrice / entryPrice - 1) * 10_000;
   const netReturnBps = grossReturnBps - 2 * feeBpsPerSide;
   return {
-    notionalUsdt, quantity, modeledExitPrice,
-    grossReturnBps, feeBpsPerSide, netReturnBps,
+    ...(notionalQuote === null ? {notionalUsdt:quoteNotional} : {notionalQuote:quoteNotional}),
+    quantity, modeledExitPrice, grossReturnBps, feeBpsPerSide, netReturnBps,
     netReturnPct: netReturnBps / 100
   };
 }
