@@ -12,8 +12,16 @@ This is a discovery feed that bridges the full Tabdeal USDT Spot market universe
 - The six existing core Paper symbols remain in the existing capture lane. IRT is excluded from this USDT shortlist. Binance turnover and external prices are not used in candidate scoring or eligibility.
 - The generated list is capped at 20 additional symbols and expires after eight hours. The file is stored as `data/dynamic-tabdeal-rotation-universe/latest-watchlist.json` on `signal-history`, with per-symbol evidence and rejection counts.
 
+## Worker integration and rollout
+
+The Worker integration is implemented on branch `codex/dynamic-watchlist-worker-integration-2026-11-29` and is pending CI review, D1 migration and deployment. Once deployed, the scheduled Worker refreshes the public watchlist no more than once every 15 minutes and persists the validated payload in D1. A refresh is accepted only when the schema, eight-hour expiry, USDT quote unit, market rules, spread, two-sided depth, recent-trade coverage/activity and explicit no-trade-authority safety flags all pass.
+
+The Worker combines the six core symbols with up to 20 accepted dynamic symbols. It polls local Tabdeal trades each scheduled minute, evaluates local Paper signals on the existing five-minute close boundary, and includes the active Paper position even when that symbol drops out of a later shortlist. The five-minute Paper portfolio scan receives the same operational symbol set. A stale, invalid, unavailable or unsafe upstream list falls back to the six core symbols; a D1 storage/read failure also fails closed to the core list. Failed list refreshes are backed off for 15 minutes.
+
+Migration `0008_tabdeal_dynamic_watchlist_state.sql` must be applied before the updated Worker is deployed. The Worker has no new order-submission path: the new list expands market-data capture and forward Paper only. It does not activate the live executor or relax strategy, account, order-book, risk or operational gates.
+
 ## Runtime boundary
 
-The list is for selecting additional markets to observe and evaluate in forward Paper. It is not a trade signal, does not establish a profitable strategy, and cannot authorize an order. The deployed Worker still uses the six-symbol static candle/Paper allowlist; consuming this list will require a separately tested and deployed dynamic-capture integration.
+The dynamic list is market discovery, not a trade signal, expected-profit forecast or order authorization. The Worker rechecks current local trade activity through its own trade capture and applies the registered Paper signal and book gates. The watchlist's book is only a selection-time sample; it is not an execution-grade synchronized order book.
 
-Current Tabdeal order-book sequence semantics are not verified; book snapshots are market-selection evidence, not execution-grade order-book state. A worker must still re-fetch fresh local book data at entry/exit. Live execution remains disabled until its strategy, data, risk and operational gates pass.
+Current Tabdeal order-book sequence semantics, account-specific fill behavior and verified fee/slippage assumptions remain outstanding. Live execution remains disabled until an untouched out-of-sample strategy passes after-cost profitability and drawdown gates and the complete live preflight is independently verified.
