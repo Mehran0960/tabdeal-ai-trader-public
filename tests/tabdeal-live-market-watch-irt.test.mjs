@@ -115,7 +115,8 @@ test("scans IRT and USDT as separate quote groups and gates IRT depth through fr
   assert.equal(irtEth.bidDepthEquivalentUsdt,500_000_000/300_000);
   assert.equal(irtEth.fxBridgeBookAgeMs,500);
   assert.ok(result.statusLimitations.some(row=>row.includes("Iranian Toman")));
-  assert.ok(result.statusLimitations.some(row=>row.includes("account balance denomination")));
+  assert.ok(result.statusLimitations.some(row=>row.includes("positive free balance")));
+  assert.ok(result.statusLimitations.some(row=>row.includes("40 bps per side")));
   assert.equal(result.tradeAuthorized,false);
 });
 
