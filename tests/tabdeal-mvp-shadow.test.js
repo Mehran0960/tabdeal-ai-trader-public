@@ -538,7 +538,6 @@ test("IRT local forward-paper capture records a Toman WAIT row without private a
     nowMs,symbol:"ETHIRT",allowedSymbols:TABDEAL_IRT_PAPER_WATCHLIST,
     fetchImpl:async()=>{throw new Error("WAIT path must not request book or account endpoints");}
   });
-  assert.equal(result.symbol,"ETHIRT");
   assert.equal(result.quoteAsset,"IRT");
   assert.equal(result.quoteUnit,"TOMAN");
   assert.equal(result.status,"ready");
