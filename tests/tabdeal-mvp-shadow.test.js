@@ -4,7 +4,7 @@ import {
   evaluateTabdealMvpShadow, buildShadowHealth, runTabdealLocalPaperCapture,
   runTabdealLocalIrtPaperCapture, updateTabdealLocalPaperMarkouts, updateTabdealIrtLocalPaperMarkouts,
   aggregateTabdealTradeCandles, buildTabdealRecentTradeCandles, TABDEAL_PAPER_WATCHLIST,
-  TABDEAL_IRT_PAPER_WATCHLIST, normalizeTabdealSpotCaptureSymbols, getTabdealIrtDepthFloor,
+  TABDEAL_IRT_PAPER_WATCHLIST, TABDEAL_IRT_MIN_SIDE_DEPTH_USDT, normalizeTabdealSpotCaptureSymbols, getTabdealIrtDepthFloor,
   pollTabdealSpotTrades, fillTabdealNoTradeMinutesSinceLastPoll, shouldRunTabdealDailyRetention,
   shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue,
   latestTabdealFiveMinuteEvaluationCandleOpenMs,
@@ -478,14 +478,15 @@ test("IRT capture canary is capped to one Toman symbol and remains separate from
 
 test("IRT depth threshold is converted from USDT using the fresh USDTIRT midpoint without x10 scaling",()=>{
   const bridge={bids:[["299950","10"]],asks:[["299951","10"]]};
-  const floor=getTabdealIrtDepthFloor(bridge,1_000,5);
+  assert.equal(TABDEAL_IRT_MIN_SIDE_DEPTH_USDT,250);
+  const floor=getTabdealIrtDepthFloor(bridge);
   assert.equal(floor.usable,true);
   assert.equal(floor.midPriceIrt,299950.5);
-  assert.equal(floor.minSideDepthQuoteIrt,299950500);
-  assert.ok(floor.minSideDepthQuoteIrt<400_000_000);
+  assert.equal(floor.minSideDepthQuoteIrt,74987625);
+  assert.ok(floor.minSideDepthQuoteIrt<80_000_000);
   assert.equal(getTabdealIrtDepthFloor({
     bids:[["299000","10"]],asks:[["301000","10"]]
-  },1_000,5).usable,false);
+  },250,5).usable,false);
   assert.equal(getTabdealIrtDepthFloor({bids:[],asks:[]}).usable,false);
 });
 
