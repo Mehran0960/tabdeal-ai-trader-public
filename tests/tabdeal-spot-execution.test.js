@@ -505,7 +505,7 @@ test("halts before OCO POST on an unrelated 404; only code 1205 means OCO list n
     symbol: "BTCUSDT", quantity: "0.001", price: "68000", stopPrice: "63000",
     stopLimitPrice: "62900", listClientOrderId: "oco-unrelated-404",
     limitClientOrderId: "oco-unrelated-limit", stopClientOrderId: "oco-unrelated-stop",
-    riskPlan: {approved: true, quantity: 0.001, notional: 68, assumptions: {leverage: false, shorting: false}}
+    riskPlan: {approved: true, quantity: 0.001, notional: 68, riskReducingExit: true, positionId: "position-btc-test", freeBaseQuantity: 0.001, exitReason: "STOP_LOSS", assumptions: {leverage: false, shorting: false, noNewExposure: true}}
   });
   assert.equal(result.status, "pre_submit_oco_lookup_failed_halt");
   assert.deepEqual(calls, ["GET"]);
@@ -520,7 +520,7 @@ test("OCO submission stays closed by default and makes no network request", asyn
     symbol: "BTCUSDT", quantity: "0.001", price: "68000", stopPrice: "63000",
     stopLimitPrice: "62900", listClientOrderId: "oco-list-1",
     limitClientOrderId: "oco-limit-1", stopClientOrderId: "oco-stop-1",
-    riskPlan: {approved: true, quantity: 0.001, notional: 68, assumptions: {leverage: false, shorting: false}}
+    riskPlan: {approved: true, quantity: 0.001, notional: 68, riskReducingExit: true, positionId: "position-btc-test", freeBaseQuantity: 0.001, exitReason: "STOP_LOSS", assumptions: {leverage: false, shorting: false, noNewExposure: true}}
   }), /live_execution_gate_closed/);
   assert.equal(calls, 0);
 });
@@ -541,7 +541,7 @@ test("OCO submission reconciles before posting and never repeats an uncertain PO
     symbol: "BTCUSDT", quantity: "0.001", price: "68000", stopPrice: "63000",
     stopLimitPrice: "62900", listClientOrderId: "oco-list-2",
     limitClientOrderId: "oco-limit-2", stopClientOrderId: "oco-stop-2",
-    riskPlan: {approved: true, quantity: 0.001, notional: 68, assumptions: {leverage: false, shorting: false}}
+    riskPlan: {approved: true, quantity: 0.001, notional: 68, riskReducingExit: true, positionId: "position-btc-test", freeBaseQuantity: 0.001, exitReason: "STOP_LOSS", assumptions: {leverage: false, shorting: false, noNewExposure: true}}
   });
   assert.equal(result.status, "unknown_oco_submission_state_halt");
   assert.deepEqual(calls.map(call => call.method), ["GET", "POST", "GET"]);
@@ -611,7 +611,7 @@ test("OCO response is reconciled from the exchange's two child-order records", a
     symbol: "BTCUSDT", quantity: "0.001", price: "68000", stopPrice: "63000",
     stopLimitPrice: "62900", listClientOrderId: "oco-list-success",
     limitClientOrderId: "oco-limit-success", stopClientOrderId: "oco-stop-success",
-    riskPlan: {approved: true, quantity: 0.001, notional: 68, assumptions: {leverage: false, shorting: false}}
+    riskPlan: {approved: true, quantity: 0.001, notional: 68, riskReducingExit: true, positionId: "position-btc-test", freeBaseQuantity: 0.001, exitReason: "STOP_LOSS", assumptions: {leverage: false, shorting: false, noNewExposure: true}}
   });
   assert.equal(result.status, "accepted");
   assert.equal(result.order.orderListId, "20");
