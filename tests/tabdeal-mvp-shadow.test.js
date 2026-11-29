@@ -483,6 +483,7 @@ test("stale latest-trade polls still fill bounded quiet minutes after a successf
     prepare(sql){
       let params=[];
       const q={
+        sql,
         bind(...values){params=values;return q;},
         async first(){
           if(sql.includes("SELECT * FROM tabdeal_spot_trade_state")) return state;
