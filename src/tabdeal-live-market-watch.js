@@ -514,12 +514,14 @@ export function buildTabdealPointInTimeMarketSnapshot({
     fail("tabdeal_point_in_time_snapshot_input_invalid");
   }
   const bySymbol=stats.bySymbol||{};
+  const finiteOrNull=value=>value!==null&&value!==undefined&&value!==""&&Number.isFinite(Number(value))
+    ?Number(value):null;
   const snapshotMarkets=markets.map(market=>{
     if(!isRecord(market)||typeof market.symbol!=="string")fail("tabdeal_point_in_time_market_invalid");
     const symbol=market.symbol.toUpperCase();
     const book=state.latestBooks?.[symbol]||null;
-    const observed=Number(book?.receivedAtMs);
-    const ageMs=Number.isFinite(observed)?nowMs-observed:null;
+    const observed=finiteOrNull(book?.receivedAtMs);
+    const ageMs=observed!==null?nowMs-observed:null;
     const bookFresh=book!==null&&Number.isFinite(ageMs)&&ageMs>=0&&ageMs<=maxBookAgeMs;
     const symbolStats=bySymbol[symbol]||{};
     const sequenceFields=[...new Set(Array.isArray(symbolStats.sequenceFields)?symbolStats.sequenceFields:[])].sort();
@@ -537,15 +539,15 @@ export function buildTabdealPointInTimeMarketSnapshot({
         eventTimeMs:book.eventTimeMs!==null&&book.eventTimeMs!==undefined&&Number.isSafeInteger(Number(book.eventTimeMs))?Number(book.eventTimeMs):null,
         receivedAtMs:book.receivedAtMs!==null&&book.receivedAtMs!==undefined&&Number.isSafeInteger(Number(book.receivedAtMs))?Number(book.receivedAtMs):null,
         ageMs,bookFresh,
-        bestBid:finite(book.bestBid)?Number(book.bestBid):null,
-        bestAsk:finite(book.bestAsk)?Number(book.bestAsk):null,
-        midPrice:finite(book.midPrice)?Number(book.midPrice):null,
-        spreadBps:finite(book.spreadBps)?Number(book.spreadBps):null,
-        bidDepthTop5Quote:finite(book.bidDepthTop5Quote)?Number(book.bidDepthTop5Quote):null,
-        askDepthTop5Quote:finite(book.askDepthTop5Quote)?Number(book.askDepthTop5Quote):null,
+        bestBid:finiteOrNull(book.bestBid),
+        bestAsk:finiteOrNull(book.bestAsk),
+        midPrice:finiteOrNull(book.midPrice),
+        spreadBps:finiteOrNull(book.spreadBps),
+        bidDepthTop5Quote:finiteOrNull(book.bidDepthTop5Quote),
+        askDepthTop5Quote:finiteOrNull(book.askDepthTop5Quote),
         bidLevelCount:Number.isSafeInteger(Number(book.bidLevelCount))?Number(book.bidLevelCount):null,
         askLevelCount:Number.isSafeInteger(Number(book.askLevelCount))?Number(book.askLevelCount):null,
-        eventLagMs:finite(book.eventLagMs)?Number(book.eventLagMs):null,
+        eventLagMs:finiteOrNull(book.eventLagMs),
         sequenceFieldsObserved:sequenceFields,
         sequenceSemanticsVerified:false,
         executionGrade:false
