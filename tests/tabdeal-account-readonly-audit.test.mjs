@@ -23,24 +23,24 @@ test("builds signed GET /account with no network side effect",()=>{
 test("builds signed GET /openOrders only for PAXGUSDT",()=>{
   const req=buildTabdealSignedReadRequest({
     apiKey:"test-key",apiSecret:"test-secret",path:"/openOrders",
-    params:{symbol:"PAXGUSDT"},...fixed
+    params:{tabdealSymbol:"PAXG_USDT"},...fixed
   });
   const url=new URL(req.url);
   assert.equal(req.method,"GET");
   assert.equal(url.pathname,"/r/api/v1/openOrders");
-  assert.equal(url.searchParams.get("symbol"),"PAXGUSDT");
+  assert.equal(url.searchParams.get("tabdealSymbol"),"PAXG_USDT");
   assert.ok(url.searchParams.get("signature"));
 });
 
 test("builds GET /order only for the fixed synthetic ID",()=>{
   const req=buildTabdealSignedReadRequest({
     apiKey:"test-key",apiSecret:"test-secret",path:"/order",
-    params:{symbol:"PAXGUSDT",origClientOrderId:fakeId},...fixed
+    params:{tabdealSymbol:"PAXG_USDT",origClientOrderId:fakeId},...fixed
   });
   const url=new URL(req.url);
   assert.equal(req.method,"GET");
   assert.equal(url.pathname,"/r/api/v1/order");
-  assert.equal(url.searchParams.get("symbol"),"PAXGUSDT");
+  assert.equal(url.searchParams.get("tabdealSymbol"),"PAXG_USDT");
   assert.equal(url.searchParams.get("origClientOrderId"),fakeId);
   assert.ok(url.searchParams.get("signature"));
 });
@@ -52,14 +52,14 @@ test("rejects every write route and every unapproved read parameter",()=>{
     }),/tabdeal_read_path_not_allowlisted/);
   }
   assert.throws(()=>buildTabdealSignedReadRequest({
-    apiKey:"key",apiSecret:"secret",path:"/openOrders",params:{symbol:"BTCUSDT"},...fixed
+    apiKey:"key",apiSecret:"secret",path:"/openOrders",params:{tabdealSymbol:"BTC_USDT"},...fixed
   }),/tabdeal_open_orders_symbol_not_allowlisted/);
   assert.throws(()=>buildTabdealSignedReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/account",params:{limit:1},...fixed
   }),/tabdeal_account_params_not_allowed/);
   assert.throws(()=>buildTabdealSignedReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/order",
-    params:{symbol:"PAXGUSDT",origClientOrderId:"someone-elses-order"},...fixed
+    params:{tabdealSymbol:"PAXG_USDT",origClientOrderId:"someone-elses-order"},...fixed
   }),/tabdeal_order_lookup_not_allowlisted/);
 });
 
@@ -102,7 +102,8 @@ test("performs only three signed GETs and discards all sensitive response fields
   assert.deepEqual(calls.map(c=>new URL(c.url).pathname),[
     "/r/api/v1/account","/r/api/v1/openOrders","/r/api/v1/order"
   ]);
-  assert.equal(new URL(calls[1].url).searchParams.get("symbol"),"PAXGUSDT");
+  assert.equal(new URL(calls[1].url).searchParams.get("tabdealSymbol"),"PAXG_USDT");
+  assert.equal(new URL(calls[2].url).searchParams.get("tabdealSymbol"),"PAXG_USDT");
   assert.equal(new URL(calls[2].url).searchParams.get("origClientOrderId"),fakeId);
   assert.ok(calls.every(c=>c.options.headers["X-MBX-APIKEY"]==="test-key"));
   assert.equal(report.status,"SIGNED_ACCOUNT_OPEN_ORDERS_ORDER_LOOKUP_AND_FEES_CONFIRMED");
