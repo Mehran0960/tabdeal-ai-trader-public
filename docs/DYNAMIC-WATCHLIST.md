@@ -25,3 +25,20 @@ Migration `0008_tabdeal_dynamic_watchlist_state.sql` must be applied before the 
 The dynamic list is market discovery, not a trade signal, expected-profit forecast or order authorization. The Worker rechecks current local trade activity through its own trade capture and applies the registered Paper signal and book gates. The watchlist's book is only a selection-time sample; it is not an execution-grade synchronized order book.
 
 Current Tabdeal order-book sequence semantics, account-specific fill behavior and verified fee/slippage assumptions remain outstanding. Live execution remains disabled until an untouched out-of-sample strategy passes after-cost profitability and drawdown gates and the complete live preflight is independently verified.
+
+## D1 row-read budget guard
+
+Production telemetry exposed the D1 free-tier daily row-read ceiling. The Worker therefore
+keeps one-minute local trade polling, but avoids rescanning the same 240-candle window on
+every minute:
+
+- Recent candle backfill runs only for a new continuity epoch or after a poll gap longer
+  than 90 seconds; healthy consecutive polls continue incrementally.
+- Local indicator/Paper evaluation runs on five-minute schedule boundaries only.
+- An already-evaluated five-minute candle is not rescanned.
+- The initial dynamic Paper canary remains capped at two extra markets (six core + at most
+  two dynamic), with six concurrent poll connections maximum.
+
+This is a row-read reduction, not a relaxation of trade-quality gates. If a poll is delayed
+or continuity changes, the recovery backfill remains enabled. Live order execution stays
+disabled.
