@@ -428,8 +428,10 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
 
     // Stale or degraded analysis must never suppress stop monitoring, but it
     // cannot authorize trend-based or candle-high take-profit decisions.
+    let targetExitReason = null;
     if (signalCheck.ok && gate.ok) {
       const targetExit = tryPaperTargetExits(current, input, gate, nowMs);
+      targetExitReason = targetExit.reason;
       if (targetExit.changed) {
         events.push(...targetExit.events);
         current.tradeCount += targetExit.events.length;
@@ -458,7 +460,9 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
     current.lastRunAtMs = nowMs;
     const holdReason = !signalCheck.ok
       ? "paper_bot_position_monitor_only_" + signalCheck.reason
-      : !gate.ok ? gate.reason : "paper_bot_position_within_exit_rules";
+      : !gate.ok ? gate.reason
+      : targetExitReason === "paper_bot_target_touched_but_no_executable_bid_at_limit"
+        ? targetExitReason : "paper_bot_position_within_exit_rules";
     return {
       state: current, events, changed: true, action: "HOLD",
       reason: holdReason, risk,
