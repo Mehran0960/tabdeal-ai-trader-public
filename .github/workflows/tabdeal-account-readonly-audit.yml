@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_read_only:
-        description: "Confirm GET /account (commission fields only), GET /openOrders?symbol=PAXGUSDT, and GET /order using a synthetic ID only"
+        description: "Confirm GET /account (commission fields only), GET /openOrders?tabdealSymbol=PAXG_USDT, and GET /order?tabdealSymbol=PAXG_USDT using a synthetic ID only"
         required: true
         type: boolean
         default: false
