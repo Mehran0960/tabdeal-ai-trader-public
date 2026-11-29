@@ -1,4 +1,4 @@
-import {allocateTabdealSpotEntry} from "./live-portfolio-allocator.js";
+import {allocateTabdealSpotEntry,LIVE_PORTFOLIO_ALLOCATOR_POLICY} from "./live-portfolio-allocator.js";
 
 const DECIMAL=/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 const CLIENT_ORDER_ID=/^[A-Za-z0-9._-]{1,36}$/;
@@ -77,9 +77,9 @@ function clientIdValid(value) {
  * on a per-order owner confirmation.
  */
 export function buildTabdealSpotExitPlan({
-  mandate,portfolio,position,exitCandidate,nowMs=Date.now(),killSwitch=false,
-  policy=TABDEAL_PORTFOLIO_CYCLE_POLICY
+  mandate,portfolio,position,exitCandidate,nowMs=Date.now(),killSwitch=false
 }={}) {
+  const policy=TABDEAL_PORTFOLIO_CYCLE_POLICY;
   if(!Number.isSafeInteger(nowMs)||nowMs<=0)return reject("portfolio_cycle_clock_invalid");
   if(!standingAuthorization(mandate,"SELL"))return reject("standing_sell_authorization_missing");
   if(!record(portfolio)||!record(position)||!record(exitCandidate))return reject("exit_snapshot_invalid");
@@ -93,6 +93,13 @@ export function buildTabdealSpotExitPlan({
      Number(position.freeQuantity)>Number(position.quantity)+1e-12) {
     return reject("position_free_quantity_invalid");
   }
+  if(!record(portfolio.freeBalancesByAsset)||
+     !positive(portfolio.freeBalancesByAsset[position.baseAsset])) {
+    return reject("exchange_free_base_balance_missing_or_invalid");
+  }
+  const exchangeFreeBase=Number(portfolio.freeBalancesByAsset[position.baseAsset]);
+  const verifiedFreeBase=Math.min(exchangeFreeBase,Number(position.freeQuantity));
+  if(!positive(verifiedFreeBase))return reject("no_verified_free_base_balance_for_exit");
   if(exitCandidate.exitTriggered!==true)return reject("no_qualified_exit_trigger");
   const exitReason=String(exitCandidate.exitReason??"");
   if(!policy.allowedExitReasons.includes(exitReason))return reject("exit_reason_not_allowlisted");
@@ -132,8 +139,8 @@ export function buildTabdealSpotExitPlan({
   const bestBid=Number(exitCandidate.bestBid),bestAsk=Number(exitCandidate.bestAsk);
   const limitPrice=Number(exitCandidate.limitPrice);
   const spread=Number(exitCandidate.spreadBps);
-  const maxSpread=Number(exitCandidate.maximumSpreadBps??policy.maxSpreadBps);
-  const maxSlippage=Number(exitCandidate.maxExitSlippageBps??policy.maxExitSlippageBps);
+  const maxSpread=Math.min(Number(exitCandidate.maximumSpreadBps??policy.maxSpreadBps),policy.maxSpreadBps);
+  const maxSlippage=Math.min(Number(exitCandidate.maxExitSlippageBps??policy.maxExitSlippageBps),policy.maxExitSlippageBps);
   if(![bestBid,bestAsk,limitPrice,spread,maxSpread,maxSlippage].every(Number.isFinite)||
      bestBid<=0||bestAsk<=bestBid||limitPrice<=0||spread<0||maxSpread<0||
      maxSlippage<0||spread>maxSpread)return reject("exit_book_or_price_invalid");
@@ -153,14 +160,14 @@ export function buildTabdealSpotExitPlan({
   if(!positive(maxOrderQuote))return reject("exit_dynamic_order_cap_missing");
   if(!isMultiple(String(exitCandidate.limitPrice),tickSize))return reject("exit_price_not_aligned_to_tick");
   const requested=exitCandidate.requestedQuantity===undefined||exitCandidate.requestedQuantity===null
-    ?Number(position.freeQuantity):Number(exitCandidate.requestedQuantity);
-  if(!positive(requested)||requested>Number(position.freeQuantity)+1e-12) {
+    ?verifiedFreeBase:Number(exitCandidate.requestedQuantity);
+  if(!positive(requested)||requested>verifiedFreeBase+1e-12) {
     return reject("exit_requested_quantity_exceeds_free_balance");
   }
   let quantity;
   try {
     const capQty=maxOrderQuote/limitPrice;
-    quantity=floorToStep(String(Math.min(requested,Number(position.freeQuantity),maxQty,capQty)),stepSize);
+    quantity=floorToStep(String(Math.min(requested,verifiedFreeBase,maxQty,capQty)),stepSize);
   } catch(error) {
     return reject(String(error?.message||error).slice(0,120));
   }
@@ -170,7 +177,7 @@ export function buildTabdealSpotExitPlan({
   if(!Number.isFinite(notional)||notional+1e-10<minNotional) {
     return reject("exit_notional_below_exchange_minimum",{quantity,notionalUsdt:notional,minNotionalUsdt:minNotional});
   }
-  if(qty>Number(position.freeQuantity)+1e-12||notional>maxOrderQuote+1e-9) {
+  if(qty>verifiedFreeBase+1e-12||notional>maxOrderQuote+1e-9) {
     return reject("exit_order_exceeds_free_balance_or_dynamic_order_cap");
   }
   if(!clientIdValid(exitCandidate.clientOrderId))return reject("exit_client_order_id_invalid");
@@ -186,11 +193,11 @@ export function buildTabdealSpotExitPlan({
       quantity,limitPrice:String(exitCandidate.limitPrice),
       quoteNotionalUsdt:notional,estimatedFeeUsdt:notional*feeRate,
       estimatedNetProceedsUsdt:notional*(1-feeRate),
-      exitReason,positionId:String(position.id),freeBaseQuantity:String(position.freeQuantity),
+      exitReason,positionId:String(position.id),freeBaseQuantity:String(verifiedFreeBase),exchangeFreeBaseQuantity:String(exchangeFreeBase),
       clientOrderId:exitCandidate.clientOrderId,
       riskPlan:{
         approved:true,quantity:qty,notional,riskReducingExit:true,
-        positionId:String(position.id),freeBaseQuantity:Number(position.freeQuantity),
+        positionId:String(position.id),freeBaseQuantity:verifiedFreeBase,
         exitReason,
         assumptions:{leverage:false,shorting:false,noNewExposure:true}
       }
@@ -210,8 +217,7 @@ export function buildTabdealSpotExitPlan({
  */
 export async function runTabdealAutonomousPortfolioCycle({
   mandate,portfolio,buyCandidates=[],exitCandidate=null,nowMs=Date.now(),
-  liveTradingEnabled=false,killSwitch=true,executionClient=null,decisionId=null,
-  policy
+  liveTradingEnabled=false,killSwitch=true,executionClient=null,decisionId=null
 }={}) {
   if(!record(portfolio)||!Array.isArray(portfolio.openPositions)||!Array.isArray(portfolio.openOrders)) {
     return reject("portfolio_cycle_snapshot_invalid");
@@ -234,7 +240,7 @@ export async function runTabdealAutonomousPortfolioCycle({
     }
     const result=buildTabdealSpotExitPlan({
       mandate,portfolio,position:portfolio.openPositions[0],exitCandidate,
-      nowMs,killSwitch,policy:policy?.exit
+      nowMs,killSwitch
     });
     if(result.status!=="exit_plan_ready")return result;
     if(liveTradingEnabled!==true||!executionClient||
@@ -261,7 +267,7 @@ export async function runTabdealAutonomousPortfolioCycle({
   }
   const allocation=allocateTabdealSpotEntry({
     mandate,portfolio,candidates:buyCandidates,nowMs,
-    killSwitch:killSwitch===true,policy:policy?.entry
+    killSwitch:killSwitch===true,policy:LIVE_PORTFOLIO_ALLOCATOR_POLICY
   });
   if(allocation.status!=="sizing_plan_ready")return {
     ...allocation,cycleAction:"NO_BUY",perOrderConfirmationRequired:false,
@@ -282,6 +288,12 @@ export async function runTabdealAutonomousPortfolioCycle({
     approved:true,
     quantity:Number(allocation.plan.quantity),
     notional:Number(allocation.plan.quoteNotionalUsdt),
+    riskBudgetUsdt:Number(allocation.plan.riskBudgetUsdt),
+    plannedLossAtStopUsdt:Number(allocation.plan.plannedLossAtStopUsdt),
+    portfolioEquityUsdt:Number(allocation.plan.portfolioEquityUsdt),
+    exposureAfterUsdt:Number(allocation.plan.exposureAfterUsdt),
+    maxPlannedLossPerEntryPctEquity:LIVE_PORTFOLIO_ALLOCATOR_POLICY.maxPlannedLossPerEntryPctEquity,
+    maxGrossExposurePctEquity:LIVE_PORTFOLIO_ALLOCATOR_POLICY.maxGrossExposurePctEquity,
     assumptions:{leverage:false,shorting:false,noNewExposure:false}
   };
   const intent={
