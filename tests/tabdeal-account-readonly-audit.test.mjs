@@ -82,7 +82,10 @@ test("performs only three signed GETs and discards all sensitive response fields
       if(path.endsWith("/account")) return {
         ok:true,status:200,text:async()=>JSON.stringify({
           accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40,
-          balances:[{asset:"USDT",free:"98765.43",freeze:"0"}]
+          balances:[
+            {asset:"USDT",free:"98765.43",freeze:"0"},
+            {asset:"IRT",free:"123456789.12",freeze:"0"}
+          ]
         })
       };
       if(path.endsWith("/openOrders")) return {
@@ -109,17 +112,24 @@ test("performs only three signed GETs and discards all sensitive response fields
   assert.equal(report.accountRead.canTrade,true);
   assert.equal(report.accountRead.makerCommissionBps,40);
   assert.equal(report.accountRead.takerCommissionBps,40);
+  assert.equal(report.accountRead.irtBalanceAssetCodeStatus,"present");
+  assert.equal(report.accountRead.irtFreeBalanceStatus,"positive");
   assert.equal(report.commissionScheduleAvailable,true);
   assert.equal(report.openOrdersRead.openOrderCount,1);
   assert.equal(report.orderLookupRead.found,false);
   assert.equal(Number(report.orderLookupRead.apiErrorCode),1204);
   assert.equal(safeAuditSummary(report).makerCommissionBps,40);
   assert.equal(safeAuditSummary(report).takerCommissionBps,40);
+  assert.equal(safeAuditSummary(report).irtBalanceVerified,true);
+  assert.equal(safeAuditSummary(report).irtBalanceAssetCodeStatus,"present");
   const safe=JSON.stringify(safeAuditSummary(report));
-  for(const privateValue of ["98765.43","3658.12","private-order-id","test-secret","Order does not exist"]) {
+  for(const privateValue of ["98765.43","123456789.12","3658.12","private-order-id","test-secret","Order does not exist"]) {
     assert.equal(safe.includes(privateValue),false);
   }
-  assert.equal(report.balancesExtracted,false);
+  assert.equal(report.balanceStatusExtracted,true);
+  assert.equal(report.balanceAmountDisclosed,false);
+  assert.equal(report.balanceAmountPersisted,false);
+  assert.equal(report.balanceAmountLogged,false);
   assert.equal(report.ordersSubmitted,false);
   assert.equal(report.cancelAttempted,false);
   assert.equal(report.fundsMoved,false);
@@ -140,6 +150,35 @@ test("only classifies the documented Tabdeal code 1204 as order-not-found",async
   assert.equal(report.orderLookupRead.ok,false);
   assert.equal(report.orderLookupRead.result,"unclassified_order_lookup_404");
   assert.equal(report.orderLookupRead.apiErrorCode,1217);
+});
+
+test("does not mark IRT available when the asset is absent or its free amount is zero",async()=>{
+  for(const balances of [
+    [{asset:"USDT",free:"123.45"}],
+    [{asset:"IRT",free:"0",freeze:"1"}]
+  ]) {
+    let calls=0;
+    const report=await runTabdealTradeReadAudit({
+      apiKey:"key",apiSecret:"secret",
+      fetchImpl:async url=>{
+        calls++;
+        if(new URL(url).pathname.endsWith("/account")) {
+          return {ok:true,status:200,text:async()=>JSON.stringify({
+            accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40,balances
+          })};
+        }
+        if(new URL(url).pathname.endsWith("/openOrders"))return {
+          ok:true,status:200,text:async()=>JSON.stringify([])
+        };
+        return {ok:false,status:404,text:async()=>JSON.stringify({code:1204,msg:"Order not found"})};
+      }
+    });
+    const safe=JSON.stringify(safeAuditSummary(report));
+    assert.equal(report.accountRead.irtBalanceAssetCodeStatus,balances[0].asset==="IRT"?"present":"absent");
+    assert.equal(report.accountRead.irtFreeBalanceStatus,balances[0].asset==="IRT"?"zero":"not_applicable");
+    assert.equal(safeAuditSummary(report).irtBalanceVerified,false);
+    if(balances[0].free!=="0")assert.equal(safe.includes(balances[0].free),false);
+  }
 });
 
 test("treats missing account commission fields as unverified, never as zero fee",async()=>{

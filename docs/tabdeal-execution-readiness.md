@@ -129,3 +129,12 @@ The poll state for all six symbols was current to approximately 12:34 UTC, with 
 A two-minute public-only WebSocket capability probe is now scheduled every six hours for BTCUSDT's experimental trade topics. It is diagnostic only; its output is not merged into the Paper candles. If it observes live trade events, the next engineering step is to verify event ordering, deduplication, gap recovery, and deployment feasibility before using the stream as a second collection source. If it does not, that short result alone is not proof that the topics are unsupported.
 
 A separate guarded POST negative-payload probe is isolated from the Paper Worker. It first confirms that its deliberately invalid symbol is absent from public exchange metadata, then sends at most one HMAC-signed request with an invalid side, invalid order type, zero quantity, and zero price. It has no retries and never uses a real market symbol or valid order intent. Any client-side validation response is **not** proof that a valid order can be placed. No live trading is enabled by this probe.
+
+
+## IRT clarification and read-only account check — 2026-11-29
+
+- The venue's Spot market metadata uses quoteAsset=IRT; the project's native IRT convention is Toman. No ×10 conversion is applied to Tabdeal IRT prices, order notionals, order-book depth, or PnL. The USDTIRT book is used only to translate USDT-equivalent depth thresholds into IRT.
+- The public compact pair BTCIRT is translated to the official private-order field tabdealSymbol=BTC_IRT. The official Tabdeal SDK and Postman examples show this underscore form. IRT MARKET orders use a base-asset quantity; the tested market metadata says quoteOrderQtyMarketAllowed=false.
+- The production Worker already has a separate IRT Paper table and currently captures BTCIRT/ETHIRT independently from USDT. A new read-only audit checks the exact account balance asset code IRT and whether its free balance is positive, zero, absent or unreadable. It never outputs or stores the numeric amount.
+- This account asset check is not yet run on the new revision. Until it reports assetCodeStatus=present and freeBalanceStatus=positive, IRT live funding is not considered verified.
+- A positive balance would still not clear the remaining live blockers: valid-order POST permission, trusted server-side risk calculation, durable position/order ledger, partial-fill and uncertain-POST recovery, and a strategy with positive prospective after-cost expectancy.

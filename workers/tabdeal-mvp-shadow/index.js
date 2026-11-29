@@ -385,6 +385,7 @@ export const TABDEAL_IRT_PAPER_WATCHLIST = Object.freeze(["BTCIRT", "ETHIRT"]);
 export const TABDEAL_IRT_LOCAL_PAPER_STRATEGY = "ema9-21-5m-rsi14-macd-recovery-irt-v2";
 export const TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT = 1_500_000;
 export const TABDEAL_IRT_MIN_SIDE_DEPTH_USDT = 25;
+export const TABDEAL_IRT_MIN_SIDE_DEPTH_MULTIPLE = 5;
 export const TABDEAL_IRT_MAX_USDTIRT_SPREAD_BPS = 5;
 
 const DYNAMIC_WATCHLIST_REFRESH_MS = 15 * 60_000;
@@ -1464,6 +1465,41 @@ function ceilIrtPriceToTick(price,tickSize){
   return Number((Math.ceil(price/tickSize-1e-10)*tickSize).toFixed(decimals));
 }
 
+/**
+ * Size an IRT Paper observation at the larger of the reference ticket and
+ * the exchange's minimum base quantity / quote notional. The result remains
+ * virtual and is never an instruction to submit a live order.
+ */
+export function calculateTabdealIrtPaperTicket({
+  price,
+  referenceNotionalIrt=TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT,
+  minQty,
+  stepSize,
+  minNotional
+}={}) {
+  const values=[price,referenceNotionalIrt,minQty,stepSize,minNotional].map(Number);
+  if(!values.every(positive))return {usable:false,reason:"irt_paper_ticket_rules_invalid"};
+  const [p,reference,minQ,step,minimumNotional]=values;
+  const requiredQuantity=Math.max(reference/p,minQ,minimumNotional/p);
+  const decimals=Math.min(12,(String(stepSize).split(".")[1]||"").length);
+  const units=Math.ceil(requiredQuantity/step-1e-10);
+  const quantity=Number((units*step).toFixed(decimals));
+  const notionalIrt=p*quantity;
+  if(!positive(quantity)||quantity+step*1e-8<minQ||
+     notionalIrt+Math.max(1e-7,minimumNotional*1e-10)<minimumNotional) {
+    return {usable:false,reason:"irt_paper_ticket_cannot_meet_exchange_minimums"};
+  }
+  return {
+    usable:true,
+    quantity,
+    notionalIrt,
+    referenceNotionalIrt:reference,
+    minimumQuantity:minQ,
+    minimumNotionalIrt:minimumNotional,
+    expandedForExchangeMinimum:notionalIrt>reference+Math.max(1e-7,reference*1e-10)
+  };
+}
+
 export async function runTabdealLocalIrtPaperCapture(env,{
   nowMs=Date.now(),symbol=TABDEAL_IRT_PAPER_WATCHLIST[0],
   allowedSymbols=TABDEAL_IRT_PAPER_WATCHLIST,fetchImpl=fetch,apiBase=TABDEAL_API
@@ -1537,48 +1573,80 @@ export async function runTabdealLocalIrtPaperCapture(env,{
       }else if(!bridge.usable){
         decisionReason+="|paper_bridge_block:"+bridge.reason;
       }else{
-        const gate=assessTabdealLocalPaperBook(book,{
-          maxSpreadBps:MAX_SPREAD_BPS,minSideDepthQuote:bridge.minSideDepthQuoteIrt
+        // Validate spread first; depth is then scaled to the actual virtual
+        // ticket after applying the exchange LOT_SIZE and MIN_NOTIONAL floors.
+        const priceGate=assessTabdealLocalPaperBook(book,{
+          maxSpreadBps:MAX_SPREAD_BPS,minSideDepthQuote:0
         });
-        bookJson=JSON.stringify({
-          ...gate,quoteAsset:"IRT",quoteUnit:"TOMAN",usdtIrtMid:bridge.midPriceIrt,
-          usdtIrtSpreadBps:bridge.spreadBps,minSideDepthQuoteIrt:bridge.minSideDepthQuoteIrt,
-          observedAt:new Date(nowMs).toISOString(),source:"Tabdeal public Spot REST depth",
-          sourceTimestampProvided:false
-        });
-        if(!gate.usable){
-          decisionReason+="|paper_book_block:"+gate.reason;
+        if(!priceGate.usable){
+          bookJson=JSON.stringify({
+            ...priceGate,quoteAsset:"IRT",quoteUnit:"TOMAN",usdtIrtMid:bridge.midPriceIrt,
+            usdtIrtSpreadBps:bridge.spreadBps,minSideDepthQuoteIrt:bridge.minSideDepthQuoteIrt,
+            observedAt:new Date(nowMs).toISOString(),source:"Tabdeal public Spot REST depth",
+            sourceTimestampProvided:false
+          });
+          decisionReason+="|paper_book_block:"+priceGate.reason;
         }else{
           const tickSize=Number(marketInfo.rules.tickSize);
-          const stepSize=Number(marketInfo.rules.stepSize);
-          const minQty=Number(marketInfo.rules.minQty);
-          const minNotional=Number(marketInfo.rules.minNotional);
           const proposedPrice=ceilIrtPriceToTick(
-            gate.ask*(1+TABDEAL_LOCAL_PAPER_LATENCY_BUFFER_BPS/10_000),tickSize
+            priceGate.ask*(1+TABDEAL_LOCAL_PAPER_LATENCY_BUFFER_BPS/10_000),tickSize
           );
-          const proposedQuantity=floorIrtQuantityToStep(
-            TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT/proposedPrice,stepSize
-          );
-          const proposedNotional=proposedPrice*(proposedQuantity||0);
-          if(!positive(proposedPrice)||!positive(proposedQuantity)||proposedQuantity<minQty||
-             proposedNotional<minNotional){
+          const ticket=calculateTabdealIrtPaperTicket({
+            price:proposedPrice,
+            referenceNotionalIrt:TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT,
+            minQty:marketInfo.rules.minQty,
+            stepSize:marketInfo.rules.stepSize,
+            minNotional:marketInfo.rules.minNotional
+          });
+          if(!positive(proposedPrice)||!ticket.usable){
+            bookJson=JSON.stringify({
+              ...priceGate,quoteAsset:"IRT",quoteUnit:"TOMAN",usdtIrtMid:bridge.midPriceIrt,
+              usdtIrtSpreadBps:bridge.spreadBps,observedAt:new Date(nowMs).toISOString(),
+              source:"Tabdeal public Spot REST depth",sourceTimestampProvided:false,
+              marketMinimums:{minQty:marketInfo.rules.minQty,stepSize:marketInfo.rules.stepSize,
+                minNotional:marketInfo.rules.minNotional}
+            });
             decisionReason+="|paper_lot_or_min_notional_block";
           }else{
-            const active=await env.DB.prepare(
-              "SELECT candle_open_ms FROM tabdeal_irt_local_paper_signals WHERE symbol=? "+
-              "AND strategy_version=? AND paper_eligible=1 AND markout_60m_close_price IS NULL "+
-              "AND candle_open_ms>=? ORDER BY candle_open_ms DESC LIMIT 1"
-            ).bind(symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY,
-              nowMs-LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS).first();
-            if(active?.candle_open_ms!==undefined){
-              decisionReason+="|paper_block:prior_60m_observation_pending";
+            const minSideDepthQuoteIrt=Math.max(
+              bridge.minSideDepthQuoteIrt,
+              ticket.notionalIrt*TABDEAL_IRT_MIN_SIDE_DEPTH_MULTIPLE
+            );
+            const gate=assessTabdealLocalPaperBook(book,{
+              maxSpreadBps:MAX_SPREAD_BPS,minSideDepthQuote:minSideDepthQuoteIrt
+            });
+            bookJson=JSON.stringify({
+              ...gate,quoteAsset:"IRT",quoteUnit:"TOMAN",usdtIrtMid:bridge.midPriceIrt,
+              usdtIrtSpreadBps:bridge.spreadBps,minSideDepthQuoteIrt,
+              minSideDepthUsdtEquivalent:minSideDepthQuoteIrt/bridge.midPriceIrt,
+              virtualTicketNotionalIrt:ticket.notionalIrt,
+              virtualTicketExpandedForExchangeMinimum:ticket.expandedForExchangeMinimum,
+              marketMinimums:{minQty:ticket.minimumQuantity,stepSize:marketInfo.rules.stepSize,
+                minNotional:ticket.minimumNotionalIrt},
+              observedAt:new Date(nowMs).toISOString(),source:"Tabdeal public Spot REST depth",
+              sourceTimestampProvided:false
+            });
+            if(!gate.usable){
+              decisionReason+="|paper_book_block:"+gate.reason;
             }else{
-              entryPrice=proposedPrice;
-              entryQuantity=proposedQuantity;
-              referenceNotionalIrt=proposedNotional;
-              entrySpreadBps=gate.spreadBps;
-              paperEligible=1;
-              decisionReason+="|forward_irt_paper_entry_reference_recorded";
+              const active=await env.DB.prepare(
+                "SELECT candle_open_ms FROM tabdeal_irt_local_paper_signals WHERE symbol=? "+
+                "AND strategy_version=? AND paper_eligible=1 AND markout_60m_close_price IS NULL "+
+                "AND candle_open_ms>=? ORDER BY candle_open_ms DESC LIMIT 1"
+              ).bind(symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY,
+                nowMs-LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS).first();
+              if(active?.candle_open_ms!==undefined){
+                decisionReason+="|paper_block:prior_60m_observation_pending";
+              }else{
+                entryPrice=proposedPrice;
+                entryQuantity=ticket.quantity;
+                referenceNotionalIrt=ticket.notionalIrt;
+                entrySpreadBps=gate.spreadBps;
+                paperEligible=1;
+                decisionReason+=ticket.expandedForExchangeMinimum
+                  ?"|forward_irt_paper_entry_recorded_exchange_minimum_adjusted"
+                  :"|forward_irt_paper_entry_reference_recorded";
+              }
             }
           }
         }

@@ -1,18 +1,21 @@
-name: Tabdeal read-only account, fees, open-orders and documented order-lookup checks
+name: Tabdeal read-only account, IRT asset, fees and order-lookup checks
 
 on:
   push:
     branches:
+      - main
       - ops/tabdeal-order-lookup-1204-20261127
     paths:
       - ".github/workflows/tabdeal-account-readonly-audit.yml"
       - "src/tabdeal-account-read-auth.js"
       - "scripts/tabdeal-account-readonly-audit.mjs"
       - "tests/tabdeal-account-readonly-audit.test.mjs"
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
     inputs:
       confirm_read_only:
-        description: "Confirm GET /account (commission fields only), GET /openOrders?symbol=PAXGUSDT, and GET /order using a synthetic ID only"
+        description: "Confirm signed read-only GET /account (commission + IRT asset status only), GET /openOrders, and synthetic GET /order lookup"
         required: true
         type: boolean
         default: false
@@ -26,7 +29,7 @@ concurrency:
 
 jobs:
   read-only-account-audit:
-    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && (github.event_name == 'push' || inputs.confirm_read_only == true)
+    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.confirm_read_only == true)
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -36,7 +39,7 @@ jobs:
           node-version: 22
       - name: Verify strict read-only audit guard tests
         run: node --test tests/tabdeal-account-readonly-audit.test.mjs
-      - name: Check account commission rates, open orders and documented order-not-found response
+      - name: Check account commission rates, native IRT asset availability status, open orders and documented order-not-found response
         env:
           TABDEAL_API_KEY: ${{ secrets.TABDEAL_API_KEY }}
           TABDEAL_API_SECRET: ${{ secrets.TABDEAL_API_SECRET }}
