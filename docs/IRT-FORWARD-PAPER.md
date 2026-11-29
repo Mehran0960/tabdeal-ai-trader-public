@@ -21,7 +21,10 @@ The reference amount is virtual measurement size, not a live allocation and not 
 
 ## Forward measurement
 
-- Signal strategy: `ema9-21-50-rsi14-macd-5m-irt-v1`.
+- The alpha trigger is intentionally broader than the first EMA alignment: it accepts either EMA9 above EMA21 with a bullish 5m trend, or a rising EMA9 / price recovery above EMA9 while the 5m trend is bullish and the MACD histogram is improving. RSI range is 45–72 and the ATR band is 0.015%–1.0%.
+- This relaxes signal selection only. The 240-minute history, 15m/60m trade-count floors, 75% maximum no-trade share, 5-minute evaluation freshness, ≤5 bps USDTIRT bridge spread, ≤30 bps IRT book spread, two-sided depth, exchange lot/tick/min-notional checks, and 40 bps/side baseline fee accounting remain enforced.
+- The previous v1 observations remain in the table for historical comparison; this new signal version is separately keyed and will not rewrite the old results.
+- Signal strategy: `ema9-21-5m-rsi14-macd-recovery-irt-v2`.
 - Markout horizons: 5, 15 and 60 minutes from actual observation time, using the first complete real-trade candle after the target, with no-trade bars excluded.
 - Fee scenarios: 10, 20 and 40 bps per side. The 40 bps scenario matches the currently observed account fee schedule; it is the relevant baseline until a different IRT fee is verified.
 - Entry latency and exit-side spread/latency buffers are modeled conservatively. All reported returns are net of round-trip fees and these modeled costs.
