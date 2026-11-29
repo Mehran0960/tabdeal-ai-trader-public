@@ -5,11 +5,78 @@ import {
   updateTabdealLocalPaperMarkouts, aggregateTabdealTradeCandles,
   buildTabdealRecentTradeCandles, TABDEAL_PAPER_WATCHLIST,
   pollTabdealSpotTrades, shouldRunTabdealDailyRetention,
-  shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue
+  shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue,
+  readTabdealDynamicPaperSymbols, validateTabdealDynamicPaperWatchlist,
+  resetTabdealDynamicPaperWatchlistCacheForTests
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
 const interval = 4 * 60 * 60 * 1000;
 const nowMs = Date.parse("2026-11-27T08:00:00.000Z");
+
+
+
+function dynamicWatchlistPayload(nowMs = Date.parse("2026-11-29T04:05:00.000Z")) {
+  const generatedAt = new Date(nowMs - 20_000).toISOString();
+  const validUntil = new Date(nowMs + 8 * 60 * 60_000).toISOString();
+  const symbolRow = (symbol, overrides = {}) => ({
+    rank: 1, symbol, baseAsset: symbol.replace(/USDT$/, ""), quoteAsset: "USDT",
+    latestTradeAgeMs: 60_000, bookAgeMs: 60_000,
+    spreadBps: 12, twoSidedDepthUsdt: 62_000, tradeCountLast5m: 8,
+    quoteVolumeLast5mUsdt: 389, activityWindowComplete: true,
+    marketRulesReady: true, ...overrides
+  });
+  return {
+    schemaVersion: 2,
+    watchlistType: "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH",
+    status: "ready", generatedAt, validUntil, quoteAsset: "USDT",
+    source: {venue: "Tabdeal"},
+    safety: {marketDataOnly: true, executionAllowed: false, liveTradingEnabled: false},
+    symbols: [
+      symbolRow("SUIUSDT"),
+      symbolRow("AVAXUSDT", {rank: 2}),
+      symbolRow("BADUSDT", {rank: 3, spreadBps: 80}),
+      symbolRow("OLDUSDT", {rank: 4, latestTradeAgeMs: 240_000}),
+      symbolRow("BTCUSDT", {rank: 5})
+    ]
+  };
+}
+
+test("dynamic Paper watchlist accepts only fresh Tabdeal local USDT candidates and caps at two", () => {
+  const nowMs = Date.parse("2026-11-29T04:05:00.000Z");
+  const payload = dynamicWatchlistPayload(nowMs);
+  assert.deepEqual(validateTabdealDynamicPaperWatchlist(payload, nowMs), ["SUIUSDT", "AVAXUSDT"]);
+  assert.deepEqual(validateTabdealDynamicPaperWatchlist(payload, nowMs, 1), ["SUIUSDT"]);
+});
+
+test("dynamic Paper watchlist fails closed on expired, untrusted or incomplete feeds", () => {
+  const nowMs = Date.parse("2026-11-29T04:05:00.000Z");
+  const good = dynamicWatchlistPayload(nowMs);
+  assert.deepEqual(validateTabdealDynamicPaperWatchlist({...good, status: "no_market_passed_book_and_activity_gates"}, nowMs), []);
+  assert.deepEqual(validateTabdealDynamicPaperWatchlist({...good, source: {venue: "other"}}, nowMs), []);
+  assert.deepEqual(validateTabdealDynamicPaperWatchlist({...good, safety: {...good.safety, executionAllowed: true}}, nowMs), []);
+  assert.deepEqual(validateTabdealDynamicPaperWatchlist({...good, validUntil: new Date(nowMs - 1).toISOString()}, nowMs), []);
+  assert.deepEqual(validateTabdealDynamicPaperWatchlist({...good, generatedAt: new Date(nowMs - 9 * 60 * 60_000).toISOString()}, nowMs), []);
+});
+
+test("dynamic Paper watchlist loader caches valid entries and falls back to fresh cached symbols on fetch failure", async () => {
+  const nowMs = Date.parse("2026-11-29T04:05:00.000Z");
+  resetTabdealDynamicPaperWatchlistCacheForTests();
+  let requests = 0;
+  const fetchImpl = async () => {
+    requests++;
+    return {ok: true, status: 200, json: async () => dynamicWatchlistPayload(nowMs)};
+  };
+  const first = await readTabdealDynamicPaperSymbols({fetchImpl, nowMs, forceRefresh: true});
+  const cached = await readTabdealDynamicPaperSymbols({fetchImpl, nowMs: nowMs + 60_000});
+  const fallback = await readTabdealDynamicPaperSymbols({
+    fetchImpl: async () => { throw new Error("network_down"); },
+    nowMs: nowMs + 7 * 60_000, forceRefresh: true
+  });
+  assert.deepEqual(first, ["SUIUSDT", "AVAXUSDT"]);
+  assert.deepEqual(cached, first);
+  assert.deepEqual(fallback, first);
+  assert.equal(requests, 1);
+});
 
 test("persistent Paper portfolio runs only on five-minute UTC boundaries", () => {
   const boundary = Date.parse("2026-11-28T19:10:00.000Z");
@@ -424,11 +491,11 @@ test("paper capture records the requested symbol independently",async()=>{
     },
     async run(){writes.push({sql,params});return {meta:{changes:1}};}
   };return q;},async batch(){throw new Error("unexpected_batch");}};
-  const result=await runTabdealLocalPaperCapture({DB:db},{nowMs,symbol:"ETHUSDT"});
-  assert.equal(result.symbol,"ETHUSDT");
+  const result=await runTabdealLocalPaperCapture({DB:db},{nowMs,symbol:"SUIUSDT",allowedSymbols:["SUIUSDT"]});
+  assert.equal(result.symbol,"SUIUSDT");
   const insert=writes.find(row=>row.sql.startsWith("INSERT OR IGNORE INTO tabdeal_local_paper_signals"));
   assert.ok(insert);
-  assert.equal(insert.params[0],"ETHUSDT");
+  assert.equal(insert.params[0],"SUIUSDT");
 });
 
 
@@ -455,7 +522,7 @@ test("no-new-trades polling updates only the selected symbol state",async()=>{
   assert.equal(result.status,"no_new_trades");
   const stateWrite=writes.find(row=>row.sql.includes("SET last_successful_poll_at_ms"));
   assert.ok(stateWrite);
-  assert.equal(stateWrite.params.at(-2),"ETHUSDT");
+  assert.equal(stateWrite.params.at(-2),"SUIUSDT");
 });
 
 
