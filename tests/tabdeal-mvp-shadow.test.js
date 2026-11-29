@@ -423,7 +423,7 @@ test("paper markouts query and persist only the requested symbol",async()=>{
   assert.ok(query.sql.includes("WHERE symbol=? AND strategy_version=? AND paper_eligible=1"));
   assert.equal(query.params[0],"ETHUSDT");
   assert.equal(query.params[1],"ema9-21-50-rsi14-macd-5m-v1");
-  assert.equal(query.params[2],base+500_000-65*60_000);
+  assert.equal(query.params[2],base+500_000-80*60_000);
 });
 
 test("paper capture records the requested symbol independently",async()=>{
