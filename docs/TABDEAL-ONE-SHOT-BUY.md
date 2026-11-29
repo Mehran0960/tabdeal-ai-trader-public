@@ -1,4 +1,4 @@
-# Tabdeal one-shot Spot buy — 1 USDT quote input
+# Tabdeal one-shot Spot buy — 1.5 USDT maximum quote input
 
 This is an isolated, user-authorized, one-time execution path. It is not the automatic trading strategy and does not change the main live-trading defaults.
 
@@ -7,13 +7,14 @@ This is an isolated, user-authorized, one-time execution path. It is not the aut
 - Venue/account: Tabdeal Spot only.
 - Pair: `BTCUSDT` only.
 - Side: BUY only.
-- Quote amount entered by the strategy: exactly `1.00000000 USDT`, matching the exchange form's "total order amount" input.
-- The exchange API's Spot LIMIT order requires a base-asset `quantity` and `price`, not the UI's quote-amount field. The runner reproduces the UI conversion by calculating BTC quantity from the current limit price, then rounding the quantity **up** to the next valid `LOT_SIZE.stepSize` so the requested quote amount and exchange minimum are met.
-- As a result, the resulting quote notional can be slightly greater than 1 USDT. This is intentional and was explicitly authorized by the user. It is never allowed to exceed the account's live free USDT after reserving the higher of the account's Maker/Taker commission rates.
+- Maximum quote notional per order: `1.50000000 USDT`; the exchange commission is reserved separately.
+- The exchange API's Spot LIMIT order requires a base-asset `quantity` and `price`, not the UI's quote-amount field. The runner converts the 1.5 USDT cap into BTC quantity at the current limit price and rounds the quantity **down** to the venue's `LOT_SIZE.stepSize`.
+- The resulting LIMIT notional can be slightly below 1.5 USDT. It must still meet the exchange minimum; otherwise the order is blocked. The quote notional can never exceed 1.5 USDT.
+- Estimated commission is reserved separately using the higher of the account's Maker/Taker rates. Free USDT must cover the 1.5 USDT quote cap plus this fee reserve.
 - The limit price is capped at no more than 5 bps above the current best ask, rounded down to `PRICE_FILTER.tickSize`. The current spread must be no more than 30 bps.
 - The runner requires current `MIN_NOTIONAL`, `LOT_SIZE`, `PRICE_FILTER`, account Spot trading permission, current free USDT, commission values, zero existing BTCUSDT open orders and sufficient visible ask depth.
-- If the rounded quantity plus estimated commission cannot be paid from the live free quote balance, no order is submitted. The script never increases the order size beyond the amount supported by the actual available balance.
-- Stable client order ID: `t1shot-btcusdt-20261127`. Permanent execution lock: `refs/tags/tabdeal-one-shot-1usdt-20261127`. A second order is blocked.
+- If the 1.5 USDT quote cap plus estimated commission cannot be covered by free USDT, no order is submitted. If rounding down makes the LIMIT notional smaller than MIN_NOTIONAL, no order is submitted.
+- Each workflow run receives a unique client order ID and permanent execution lock derived from its GitHub Actions run ID. A replay of the same run is blocked.
 - Credentials remain in GitHub Actions secrets only.
 
 ## Pre-submit hard stops
@@ -39,4 +40,4 @@ Tabdeal's documented Spot LIMIT order interface defaults to the exchange's GTC b
 
 ## Strategy context
 
-The strategy research has not produced a candidate that passed all out-of-sample and risk gates. This is a discretionary one-time execution test, not a strategy-approved entry or evidence of profitability. No return is guaranteed.
+The strategy research has not produced a candidate that passed all out-of-sample and risk gates. This manual one-shot buy path is not a strategy-approved entry, does not create an automatic signal loop, and is not evidence of profitability. No return is guaranteed.

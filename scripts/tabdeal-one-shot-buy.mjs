@@ -6,7 +6,7 @@ import {pathToFileURL} from "node:url";
 const API_BASE = "https://api1.tabdeal.org";
 export const ONE_SHOT_SYMBOL = "BTCUSDT";
 export const ONE_SHOT_QUOTE_ASSET = "USDT";
-export const ONE_SHOT_QUOTE_AMOUNT = "1.00000000";
+export const ONE_SHOT_QUOTE_AMOUNT = "1.50000000";
 export const ONE_SHOT_CLIENT_ID_PREFIX = "t1shot-btcusdt-";
 const ONE_SHOT_LOCK_TAG_PREFIX = "tabdeal-one-shot-buy-";
 const MAX_SPREAD_BPS = 30;
@@ -105,9 +105,8 @@ function unitsDecimal(value, precision) {
   const fraction = (value % base).toString().padStart(precision, "0");
   return precision ? whole.toString() + "." + fraction : whole.toString();
 }
-function limitBuyForOneUsdt({
-  symbolInfo, asks, bestAskText, quoteBudget, maxQuoteBudget,
-  maxTotalDebitQuote, commissionBps
+function limitBuyForQuoteBudget({
+  symbolInfo, asks, bestAskText, quoteBudget, maxTotalDebitQuote, commissionBps
 }) {
   if (!Array.isArray(symbolInfo.orderTypes) || !symbolInfo.orderTypes.includes("LIMIT")) {
     throw new Error("limit_order_type_not_allowed");
@@ -157,19 +156,16 @@ function limitBuyForOneUsdt({
   const minNotional = positive(minNotionalFilter.minNotional);
   const minNotionalUnits = decimalUnits(minNotionalFilter.minNotional, 8);
   const requestedQuoteUnits = decimalUnits(quoteBudget, 8);
-  const targetQuoteUnits = requestedQuoteUnits > minNotionalUnits ? requestedQuoteUnits : minNotionalUnits;
 
   const stepUnits = decimalUnits(lot.stepSize, quantityPrecision);
   const scale = 10n ** BigInt(pricePrecision + quantityPrecision);
   const quoteScale = 10n ** 8n;
-  const targetQuantityNumerator = targetQuoteUnits * scale;
-  const targetQuantityDenominator = quoteScale * limitPriceUnits;
-  const minimumRequiredQuantityUnits =
-    (targetQuantityNumerator + targetQuantityDenominator - 1n) / targetQuantityDenominator;
-  // Match the exchange UI: round the base quantity UP to the next valid LOT_SIZE step
-  // so the configured quote amount/minimum order value is actually reached.
-  const quantityUnits =
-    ((minimumRequiredQuantityUnits + stepUnits - 1n) / stepUnits) * stepUnits;
+  const maximumQuantityNumerator = requestedQuoteUnits * scale;
+  const maximumQuantityDenominator = quoteScale * limitPriceUnits;
+  const maximumBaseQuantityUnits = maximumQuantityNumerator / maximumQuantityDenominator;
+  // Enforce the hard quote-notional ceiling: round DOWN to the venue step.
+  // If that makes the order smaller than MIN_NOTIONAL, fail closed.
+  const quantityUnits = (maximumBaseQuantityUnits / stepUnits) * stepUnits;
   const minimumQuantityUnits = decimalUnits(lot.minQty, quantityPrecision);
   const maximumQuantityUnits = lot.maxQty ? decimalUnits(lot.maxQty, quantityPrecision) : null;
   if (quantityUnits < minimumQuantityUnits ||
@@ -179,23 +175,9 @@ function limitBuyForOneUsdt({
 
   const notionalNumerator = limitPriceUnits * quantityUnits * quoteScale;
   const notionalDenominator = scale;
-  const maxQuoteUnits = decimalUnits(maxQuoteBudget, 8);
+  const maxQuoteUnits = decimalUnits(quoteBudget, 8);
   if (notionalNumerator > maxQuoteUnits * notionalDenominator) {
-    const error = new Error("rounded_quantity_exceeds_available_balance_after_fees");
-    error.diagnostics = {
-      symbol: symbolInfo.symbol,
-      requestedQuoteAmount: quoteBudget,
-      feeAdjustedQuoteBudget: maxQuoteBudget,
-      maxTotalDebitQuote,
-      limitPrice,
-      baseQuantity: unitsDecimal(quantityUnits, quantityPrecision),
-      calculatedQuoteNotional: unitsDecimal((notionalNumerator + notionalDenominator / 2n) / notionalDenominator, 8),
-      minimumQuoteNotional: minNotionalFilter.minNotional,
-      priceTickSize: priceFilter.tickSize,
-      quantityStepSize: lot.stepSize,
-      commissionBps
-    };
-    throw error;
+    throw new Error("limit_order_notional_exceeds_quote_cap");
   }
 
   const feeDenominator = notionalDenominator * 10_000n;
@@ -204,7 +186,7 @@ function limitBuyForOneUsdt({
   const estimatedTotalDebit = unitsDecimal(estimatedTotalDebitUnits, 8);
   const totalDebit = Number(estimatedTotalDebit);
   if (!Number.isFinite(totalDebit) || totalDebit > Number(maxTotalDebitQuote)) {
-    throw new Error("estimated_total_debit_exceeds_free_quote_balance");
+    throw new Error("estimated_total_debit_exceeds_trade_cap");
   }
 
   const roundedNotionalUnits = (notionalNumerator + notionalDenominator / 2n) / notionalDenominator;
@@ -226,20 +208,20 @@ function limitBuyForOneUsdt({
     quantity,
     price: limitPrice,
     requestedQuoteAmount: quoteBudget,
-    maxQuoteNotional: Number(maxQuoteBudget),
+    maxQuoteNotional: Number(quoteBudget),
     maxTotalDebitQuote: Number(maxTotalDebitQuote),
-    quoteBudget: maxQuoteBudget,
+    quoteBudget,
     estimatedQuoteNotional: notional,
     estimatedTotalDebitQuote: totalDebit,
     estimatedFeeQuote: Math.max(0, totalDebit - notional),
     commissionBps,
-    quantityRoundedUpToLotStep: quantityUnits > minimumRequiredQuantityUnits,
+    quantityRoundedDownToLotStep: quantityUnits < maximumBaseQuantityUnits,
     minNotional,
     lotStepSize: lot.stepSize,
     lotMinQty: lot.minQty,
     priceTickSize: priceFilter.tickSize,
     timeInForce: "GTC_DEFAULT",
-    executionMode: "quote_input_rounded_up_to_lot_step"
+    executionMode: "quote_input_rounded_down_to_lot_step"
   };
 }
 
@@ -267,8 +249,9 @@ function buildPreflight({symbolInfo, depth, account, openOrders}) {
   const freeUsdtString = usdt?.free === undefined ? "0" : String(usdt.free);
   const freeUsdtUnits = decimalUnits(freeUsdtString, 8);
   const freeUsdt = Number(unitsDecimal(freeUsdtUnits, 8));
-  if (!Number.isFinite(freeUsdt) || freeUsdt + 1e-12 < Number(ONE_SHOT_QUOTE_AMOUNT)) {
-    throw new Error("free_usdt_below_one");
+  const quoteBudget = ONE_SHOT_QUOTE_AMOUNT;
+  if (!Number.isFinite(freeUsdt) || freeUsdt + 1e-12 < Number(quoteBudget)) {
+    throw new Error("free_usdt_below_quote_budget");
   }
   const makerCommission = Number(account.makerCommission);
   const takerCommission = Number(account.takerCommission);
@@ -277,15 +260,14 @@ function buildPreflight({symbolInfo, depth, account, openOrders}) {
     throw new Error("account_spot_commission_rate_unavailable");
   }
   const commissionBps = Math.max(makerCommission, takerCommission);
-  // User's quote input stays 1 USDT. The free account balance is the absolute
-  // all-in debit cap; reserve the maximum account commission against that cap.
-  const maxQuoteBudgetUnits =
-    (freeUsdtUnits * 10_000n) / BigInt(10_000 + commissionBps);
-  const maxQuoteBudget = unitsDecimal(maxQuoteBudgetUnits, 8);
-  if (maxQuoteBudgetUnits < decimalUnits(ONE_SHOT_QUOTE_AMOUNT, 8)) {
-    throw new Error("free_usdt_insufficient_for_one_quote_unit_after_fees");
+  // Reserve the higher account commission separately on top of the hard quote cap.
+  const quoteBudgetUnits = decimalUnits(quoteBudget, 8);
+  const maxTotalDebitUnits =
+    (quoteBudgetUnits * BigInt(10_000 + commissionBps) + 9_999n) / 10_000n;
+  const maxTotalDebitQuote = Number(unitsDecimal(maxTotalDebitUnits, 8));
+  if (freeUsdt + 1e-12 < maxTotalDebitQuote) {
+    throw new Error("free_usdt_insufficient_for_quote_budget_and_fees");
   }
-  const quoteBudget = ONE_SHOT_QUOTE_AMOUNT;
   if (!Array.isArray(openOrders) || openOrders.length !== 0) {
     throw new Error("existing_btcusdt_open_orders_present");
   }
@@ -309,7 +291,7 @@ function buildPreflight({symbolInfo, depth, account, openOrders}) {
     const minNotionalFilter = filterOf(symbolInfo, "MIN_NOTIONAL");
     const minNotional = positive(minNotionalFilter?.minNotional);
     if (!minNotional || minNotional > Number(quoteBudget)) {
-      throw new Error("min_notional_exceeds_one_usdt_or_missing");
+      throw new Error("min_notional_exceeds_quote_budget_or_missing");
     }
     const marketLot = filterOf(symbolInfo, "MARKET_LOT_SIZE") ?? filterOf(symbolInfo, "LOT_SIZE");
     const minQty = positive(marketLot?.minQty);
@@ -336,10 +318,11 @@ function buildPreflight({symbolInfo, depth, account, openOrders}) {
       symbol: ONE_SHOT_SYMBOL, side: "BUY", type: "MARKET",
       quoteOrderQty: quoteBudget,
       maxQuoteNotional: Number(quoteBudget),
-      maxTotalDebitQuote: freeUsdt,
-      maxQuoteBudget,
+      maxTotalDebitQuote,
       quoteBudget, commissionBps,
       estimatedQuoteNotional: Number(quoteBudget),
+      estimatedTotalDebitQuote: maxTotalDebitQuote,
+      estimatedFeeQuote: maxTotalDebitQuote - Number(quoteBudget),
       freeUsdt, minNotional, bestBid, bestAsk, spreadBps,
       projectedAveragePrice: estimatedQuote / estimatedBase,
       projectedSlippageBps: ((estimatedQuote / estimatedBase) / bestAsk - 1) * 10_000,
@@ -350,10 +333,13 @@ function buildPreflight({symbolInfo, depth, account, openOrders}) {
     };
   }
 
-  const limitIntent = limitBuyForOneUsdt({symbolInfo, asks, bestAskText: String(depth.asks[0][0]), quoteBudget, maxQuoteBudget, maxTotalDebitQuote: freeUsdt, commissionBps});
+  const limitIntent = limitBuyForQuoteBudget({
+    symbolInfo, asks, bestAskText: String(depth.asks[0][0]),
+    quoteBudget, maxTotalDebitQuote, commissionBps
+  });
   return {
     symbol: ONE_SHOT_SYMBOL, side: "BUY", ...limitIntent,
-    freeUsdt, maxQuoteBudget, commissionBps, bestBid, bestAsk, spreadBps,
+    freeUsdt, maxTotalDebitQuote, commissionBps, bestBid, bestAsk, spreadBps,
     marketOrderAllowed: false,
     quoteOrderQtyMarketAllowed: false,
     openOrdersBefore: openOrders.length
@@ -637,7 +623,7 @@ async function main() {
       "## Tabdeal one-shot Spot buy\n\n" +
       "- Result: **" + report.result + "**\n" +
       "- Symbol: " + ONE_SHOT_SYMBOL + "\n" +
-      "- Requested quote input: 1.00000000 USDT\n" +
+      "- Requested quote input: " + ONE_SHOT_QUOTE_AMOUNT + " USDT\n" +
       "- All-in debit ceiling: " + (report.preflight?.maxTotalDebitQuote ?? "not confirmed") + " USDT\n" +
       "- Order submitted: " + String(report.orderSubmitted) + "\n" +
       "- Automatic retry: no\n" +

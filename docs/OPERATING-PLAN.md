@@ -1,3 +1,11 @@
+## Live execution budget and no-trade gate — 2026-11-29
+
+- Maximum quote notional per order is **1.50 USDT**. The verified 40 bps fee is reserved separately; the all-in quote budget for a fully used order is 1.506 USDT.
+- LIMIT quantity is rounded down to the exchange LOT_SIZE step. If the rounded order is below MIN_NOTIONAL, it is blocked rather than rounded upward. MARKET quote-sized orders may not exceed 1.50 USDT.
+- The 1.50 USDT amount is a ceiling, not a target to spend on every signal. Do not trade when signals are stale, incomplete, unlicensed, statistically unqualified, or when local spread/depth/fees erase the expected edge.
+- On 2026-11-29, the forward-Paper D1 ledger held no position and zero Paper execution events. Of 3,787 local indicator observations, the two BUY_CANDIDATE records were stale while the newest records were WAIT. The latest four-family tournament had no hypothesis passing all 12 strategy/cost FDR and risk gates. Consequently, **automatic strategy-driven live buying/selling remains disabled**; only explicitly owner-authorized one-shot execution paths exist.
+- The signal-source registry remains intentionally empty pending data rights, a stable machine-readable feed, complete outcome history, and prospective after-cost validation. Public market events, sentiment indices and third-party indicator pings are context only, not executable signals.
+
 ## Latest four-family tournament outcome — 2026-11-28
 
 - Four families (relative value, momentum, hybrid, Donchian 55/20) were compared across the same fixed OOS window, 5 local-liquidity-qualified symbols and a separate 20-symbol history-only track. All 12 local strategy/cost hypotheses failed; every q-value was approximately 0.9999.

@@ -1,4 +1,4 @@
-name: Tabdeal repeatable BTCUSDT Spot buy (maximum 1 USDT per run)
+name: Tabdeal repeatable BTCUSDT Spot buy (maximum 1.5 USDT per run)
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_one_shot_buy:
-        description: "Confirm exactly one BTCUSDT Spot market BUY with quote notional capped at 1.00000000 USDT"
+        description: "Confirm exactly one BTCUSDT Spot BUY with quote notional capped at 1.50000000 USDT"
         required: true
         type: boolean
         default: false
