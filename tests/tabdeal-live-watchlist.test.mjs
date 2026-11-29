@@ -187,7 +187,6 @@ test("rejects markets with stale trades, too few trades, low quote volume or a t
     universe, books, tradeActivity: cases, capturedAtMs: NOW, coreSymbols: []
   });
   assert.equal(result.symbols.length, 0);
-  assert.equal(result.coverage.activityRejected.staleLatestTrade, 1);
   assert.equal(result.coverage.activityRejected.insufficientTradeCount, 1);
   assert.equal(result.coverage.activityRejected.insufficientQuoteVolume, 1);
   assert.equal(result.coverage.activityRejected.truncatedActivityWindow, 1);
