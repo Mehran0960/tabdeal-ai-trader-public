@@ -470,6 +470,32 @@ export async function readTabdealDynamicPaperSymbols({
 export function resetTabdealDynamicPaperWatchlistCacheForTests() {
   dynamicPaperWatchlistCache = {symbols: [], loadedAtMs: 0, validUntilMs: 0};
 }
+
+export function buildTabdealPaperCanaryWatchlist({
+  dynamicSymbols = [],
+  openPositionSymbol = null
+} = {}) {
+  const core = [...TABDEAL_PAPER_WATCHLIST];
+  const additions = [];
+  const held = String(openPositionSymbol || "").trim().toUpperCase();
+  if (/^[A-Z0-9]{2,20}USDT$/.test(held) && !core.includes(held)) additions.push(held);
+  for (const raw of Array.isArray(dynamicSymbols) ? dynamicSymbols : []) {
+    const symbol = String(raw || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{2,20}USDT$/.test(symbol) || core.includes(symbol) || additions.includes(symbol)) continue;
+    additions.push(symbol);
+    if (additions.length >= TABDEAL_DYNAMIC_PAPER_WATCHLIST_LIMIT) break;
+  }
+  return [...core, ...additions.slice(0, TABDEAL_DYNAMIC_PAPER_WATCHLIST_LIMIT)];
+}
+
+async function readTabdealPaperOpenPositionSymbol(env) {
+  const row = await env.DB.prepare(
+    "SELECT state_json FROM tabdeal_paper_bot_state WHERE portfolio_id=?"
+  ).bind(TABDEAL_PAPER_BOT_POLICY.portfolioId).first();
+  const state = parseStoredJson(row?.state_json);
+  const symbol = String(state?.position?.symbol || "").trim().toUpperCase();
+  return /^[A-Z0-9]{2,20}USDT$/.test(symbol) ? symbol : null;
+}
 const TRADE_STREAM_LIMIT = 1000;
 const TRADE_STREAM_MAX_AGE_MS = 180_000;
 const TRADE_STREAM_LEASE_MS = 45_000;
@@ -1708,11 +1734,22 @@ export default {
     return json({error: "not_found"}, 404);
   },
   async scheduled(event, env) {
-    const dynamicSymbols = await readTabdealDynamicPaperSymbols();
-    const activeSymbols = [...new Set([...TABDEAL_PAPER_WATCHLIST, ...dynamicSymbols])];
+    let openPositionSymbol = null;
+    let dynamicSymbols = [];
+    try {
+      openPositionSymbol = await readTabdealPaperOpenPositionSymbol(env);
+      dynamicSymbols = await readTabdealDynamicPaperSymbols();
+    } catch (error) {
+      // If the persistent Paper state cannot be read, do not add fresh symbols
+      // that could displace an existing Paper position from its exit-monitoring lane.
+      console.warn("tabdeal_dynamic_paper_watchlist_state_unavailable",
+        String(error?.message || error).slice(0, 120));
+    }
+    const activeSymbols = buildTabdealPaperCanaryWatchlist({dynamicSymbols, openPositionSymbol});
     console.info("TABDEAL_DYNAMIC_PAPER_WATCHLIST " + JSON.stringify({
       coreSymbols: TABDEAL_PAPER_WATCHLIST.length,
       dynamicSymbols,
+      openPositionSymbol,
       activeSymbolCount: activeSymbols.length,
       dynamicLimit: TABDEAL_DYNAMIC_PAPER_WATCHLIST_LIMIT
     }));
