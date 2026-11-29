@@ -246,3 +246,13 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - Capture IDs make append writes idempotent. Daily file size is bounded to 96 snapshots; corrupt history, conflicting duplicate IDs and path traversal fail closed. Shared-branch publication uses pull/rebase/retry and never force-pushes.
 - All rows are explicitly non-execution-grade because book snapshot/delta semantics remain unverified. IRT remains unverified/observation-only. Snapshots do not contain private account data or credentials and do not place orders.
 - This is prospective-only. It does not repair the retrospective market-universe bias in the already-run tournaments. The new point-in-time dataset must accumulate before a future OOS re-run can claim time-correct universe selection. See [Point-in-time Tabdeal market history](POINT-IN-TIME-MARKET-HISTORY.md).
+
+
+## Dynamic Tabdeal local-liquidity watchlist — 2026-11-29
+
+- The four-hour Tabdeal-first history capture now derives a separate shortlist from the same complete point-in-time snapshot of all 500 active USDT Spot markets and their local order books.
+- Core Paper symbols are left in the existing capture lane. Up to 20 additional symbols are ranked by the weaker of bid/ask top-five USDT depth, discounted by local spread.
+- A market only qualifies with a complete universe, active Tabdeal Spot status, verified quote unit and order filters, a book no older than 15 minutes, spread ≤35 bps, and at least 1,000 USDT top-five depth on **each** side. The output expires after eight hours.
+- Binance turnover and external prices are not used in the ranking. IRT is excluded from this USDT shortlist. Missing/stale/illiquid books are rejected and counted explicitly.
+- The collector writes `data/dynamic-tabdeal-rotation-universe/latest-watchlist.json` on `signal-history`. It is a discovery/Paper watchlist only; the deployed Worker still uses its existing six-symbol candle/Paper allowlist until a separately tested and deployed rotation/coverage consumer is added.
+- No live order path, account endpoint, credential or Cloudflare deployment was added. Existing strategy promotion gates and the standing owner authorization remain unchanged.
