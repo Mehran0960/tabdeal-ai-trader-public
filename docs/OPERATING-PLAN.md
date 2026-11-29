@@ -331,3 +331,11 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - Updated data-quality classification so a verified terminal `no_trade` candle is acceptable only when the full 240-minute window is continuous, the last actual trade is fresh, the 60-minute and 15-minute trade-count thresholds pass, and the 60/240-minute no-trade ratios remain within 75%.
 - Added a unit test for a verified terminal no-trade bar. CI passed. Worker v28 is active at 100% traffic with DB/secrets, 100% logs, and per-minute Cron preserved.
 - Paper only; no live orders, balances, or account permissions were changed.
+
+
+## Worker v29 — D1 backfill optimization — 2026-11-29
+
+- Routine poll recovery now prefers a 60-minute recent-trade window for poll gaps up to one hour. If the exchange response cannot prove complete 60-minute coverage, it retries using the original 240-minute window.
+- New epochs, gaps longer than one hour, and invalid/negative poll-clock gaps continue to use 240 minutes first. This reduces repeated D1 reads without weakening recovery coverage.
+- CI passed; Worker v29 is deployed at 100%. Live-trading remains disabled. No changes were made to Filo or OfferChin.
+- At the first post-v28 evaluation (11:10 UTC), BTC, ETH and XRP were data-quality usable but remained WAIT because trend alignment was not confirmed. No Paper position or trade was opened.
