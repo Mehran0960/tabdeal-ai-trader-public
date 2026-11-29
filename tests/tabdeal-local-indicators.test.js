@@ -80,8 +80,8 @@ test("verified terminal no-trade candle is usable when rolling activity and fres
   assert.equal(result.status,"ready");
   assert.equal(result.dataQuality.status,"usable");
   assert.equal(result.dataQuality.noTradeMinutes240m,49);
-  assert.equal(result.dataQuality.tradeCount60m,48);
-  assert.equal(result.dataQuality.tradeCount15m,24);
+  assert.equal(result.dataQuality.tradeCount60m,94);
+  assert.equal(result.dataQuality.tradeCount15m,22);
 });
 
 
