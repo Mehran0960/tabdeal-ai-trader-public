@@ -456,6 +456,9 @@ test("evaluates USDT and IRT markets in separate quote groups with native Toman 
   // but must not erase raw IRT price-action discovery.
   const noBridgeState=structuredClone(state);
   delete noBridgeState.latestBooks.USDTIRT;
+  // Create a clear native IRT price-action signal so the missing FX bridge
+  // is the only blocker being tested.
+  noBridgeState.barsBySymbol.BTCIRT.at(-1).close*=1.02;
   const noBridge=evaluateTabdealRelativeWatch({
     state:noBridgeState,markets:markets.filter(row=>row.quoteAsset==="IRT"),nowMs:NOW
   });
