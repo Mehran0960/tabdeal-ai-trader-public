@@ -334,7 +334,9 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       symbolsWithMarketRulesReady:0,
       symbolsWithVerifiedQuoteUnit:0,
       symbolsReadyFor15mWatch:0,
-      symbolsReadyFor60mFamilies:0
+      symbolsReadyFor60mFamilies:0,
+      symbolsReadyFor15mLiquidityQualification:0,
+      symbolsReadyFor60mLiquidityQualification:0
     };
     const blockers={
       missingMinuteHistory:0,
@@ -364,10 +366,14 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       const rulesReady=market.marketRulesReady===true&&positive(market.minNotional);
       const quoteVerified=market.quoteUnitVerified===true;
       const bridgeReady=quote!=="IRT"||fxBridgeReady;
+      // Price-action discovery is independent of the IRT/USDT liquidity bridge.
+      // Keep separate counters for the stricter liquidity qualification stage.
       const ready15=contiguous>=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1&&
-        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified&&bridgeReady;
+        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified;
       const ready60=contiguous>=TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars+1&&
-        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified&&bridgeReady;
+        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified;
+      const ready15Liquidity=ready15&&bridgeReady;
+      const ready60Liquidity=ready60&&bridgeReady;
 
       if(bars.length)counters.symbolsWithAnyHistory++;
       if(bars.length>=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1)
@@ -382,6 +388,8 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       if(quoteVerified)counters.symbolsWithVerifiedQuoteUnit++;
       if(ready15)counters.symbolsReadyFor15mWatch++;
       if(ready60)counters.symbolsReadyFor60mFamilies++;
+      if(ready15Liquidity)counters.symbolsReadyFor15mLiquidityQualification++;
+      if(ready60Liquidity)counters.symbolsReadyFor60mLiquidityQualification++;
 
       if(!bars.length)blockers.missingMinuteHistory++;
       if(contiguous<TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1)
