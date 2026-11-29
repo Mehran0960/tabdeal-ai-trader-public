@@ -304,8 +304,8 @@ export function createTabdealSpotExecutionClient({
   portfolioRiskChecksPassed = false,
   timeoutMs = 8_000
 } = {}) {
-  const assertLiveGate = requiredSide => {
-    if (liveTradingEnabled !== true || killSwitch !== false ||
+  const assertLiveGate = (requiredSide,{riskReducingExit=false}={}) => {
+    if (liveTradingEnabled !== true || (killSwitch !== false && riskReducingExit !== true) ||
         !hasStandingOwnerAuthorization(ownerAuthorization, requiredSide)) {
       fail("tabdeal_live_execution_gate_closed");
     }
@@ -371,7 +371,9 @@ export function createTabdealSpotExecutionClient({
 
   return Object.freeze({
     async submitLimitOrder(intent) {
-      assertLiveGate(String(intent?.side ?? "").toUpperCase());
+      const side=String(intent?.side ?? "").toUpperCase();
+      const riskReducingExit=side==="SELL"&&intent?.riskPlan?.riskReducingExit===true;
+      assertLiveGate(side,{riskReducingExit});
       if (!record(intent?.riskPlan) || intent.riskPlan.approved !== true ||
           !Number.isFinite(Number(intent.riskPlan.quantity)) ||
           !Number.isFinite(Number(intent.riskPlan.notional)) ||
@@ -381,6 +383,16 @@ export function createTabdealSpotExecutionClient({
           intent.riskPlan.assumptions?.leverage !== false ||
           intent.riskPlan.assumptions?.shorting !== false) {
         fail("tabdeal_risk_plan_invalid_or_over_cap");
+      }
+      if(riskReducingExit&&(
+          typeof intent.riskPlan.positionId!=="string"||!intent.riskPlan.positionId||
+          !Number.isFinite(Number(intent.riskPlan.freeBaseQuantity))||
+          Number(intent.riskPlan.freeBaseQuantity)<=0||
+          Number(intent.quantity)>Number(intent.riskPlan.freeBaseQuantity)+1e-12||
+          !["STOP_LOSS","TAKE_PROFIT","STRATEGY_EXIT","ROTATION","PORTFOLIO_KILL_SWITCH","MANUAL_RISK_REDUCTION"].includes(intent.riskPlan.exitReason)||
+          intent.riskPlan.assumptions?.noNewExposure!==true
+      )){
+        fail("tabdeal_risk_reducing_sell_plan_invalid");
       }
       const actualOrderNotional = Number(intent.quantity) * Number(intent.price);
       if (!Number.isFinite(actualOrderNotional) || actualOrderNotional <= 0 ||
@@ -472,7 +484,9 @@ export function createTabdealSpotExecutionClient({
     },
 
     async submitOcoExit(intent) {
-      assertLiveGate("SELL");
+      // A Spot OCO exit only reduces an existing long position; it remains
+      // available while the kill switch blocks all new exposure.
+      assertLiveGate("SELL",{riskReducingExit:true});
       if (!record(intent?.riskPlan) || intent.riskPlan.approved !== true ||
           !Number.isFinite(Number(intent.riskPlan.quantity)) ||
           !Number.isFinite(Number(intent.riskPlan.notional)) ||
