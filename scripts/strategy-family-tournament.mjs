@@ -259,3 +259,5 @@ lines.push("","This is a fixed-parameter historical research screen. It does not
 const summary=lines.join("\n");
 console.log(summary);
 if(process.env.GITHUB_STEP_SUMMARY)await appendFile(process.env.GITHUB_STEP_SUMMARY,summary+"\n","utf8");
+
+// Strategy-family tournament remains research-only; it never enables Paper or live orders.
