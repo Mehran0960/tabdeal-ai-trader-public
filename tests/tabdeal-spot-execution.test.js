@@ -82,14 +82,72 @@ test("live order submission is blocked by defaults and does not touch the networ
     ...credentials, fetchImpl: async () => { calls++; throw new Error("must not be called"); }
   });
   assert.deepEqual(
-    {enabled: TABDEAL_SPOT_EXECUTION_DEFAULTS.liveTradingEnabled, kill: TABDEAL_SPOT_EXECUTION_DEFAULTS.killSwitch},
-    {enabled: false, kill: true}
+    {enabled: TABDEAL_SPOT_EXECUTION_DEFAULTS.liveTradingEnabled,
+      kill: TABDEAL_SPOT_EXECUTION_DEFAULTS.killSwitch,
+      ownerAuthorization: TABDEAL_SPOT_EXECUTION_DEFAULTS.ownerAuthorization},
+    {enabled: false, kill: true, ownerAuthorization: null}
   );
   await assert.rejects(client.submitLimitOrder({
     symbol: "BTCUSDT", side: "BUY", quantity: "0.001", price: "65000",
     clientOrderId: "paper-closed"
   }), /live_execution_gate_closed/);
   assert.equal(calls, 0);
+});
+
+test("standing authorization permits both BUY and SELL sides without any per-order confirmation flag", async () => {
+  const calls=[];
+  const client=createTabdealSpotExecutionClient({
+    ...credentials,
+    liveTradingEnabled:true,
+    killSwitch:false,
+    ownerAuthorization:{status:"granted",scope:["BUY","SELL"],perOrderConfirmationRequired:false},
+    maxOrderNotionalQuote:100,
+    portfolioRiskChecksPassed:true,
+    fetchImpl:async (_url,options)=>{
+      calls.push(options.method);
+      if(options.method==="GET")return new Response(JSON.stringify({code:1204,msg:"Order not found"}),{
+        status:404,headers:{"content-type":"application/json"}
+      });
+      return new Response(JSON.stringify({
+        orderId:51,clientOrderId:"standing-buy-1",symbol:"BTCUSDT",side:"BUY",type:"LIMIT",
+        status:"NEW",origQty:"0.001",executedQty:"0",price:"65000",updateTime:1_800_000_000_010
+      }),{status:200,headers:{"content-type":"application/json"}});
+    }
+  });
+  const result=await client.submitLimitOrder({
+    symbol:"BTCUSDT",side:"BUY",quantity:"0.001",price:"65000",clientOrderId:"standing-buy-1",
+    riskPlan:{approved:true,quantity:0.001,notional:65,assumptions:{leverage:false,shorting:false}}
+  });
+  assert.equal(result.status,"accepted");
+  assert.deepEqual(calls,["GET","POST"]);
+});
+
+test("standing mandate must explicitly include the requested side and forbid per-order approval", async () => {
+  let calls=0;
+  const base={
+    ...credentials,liveTradingEnabled:true,killSwitch:false,maxOrderNotionalQuote:100,
+    portfolioRiskChecksPassed:true,fetchImpl:async()=>{calls++;throw new Error("must not be called");}
+  };
+  const buyOnly=createTabdealSpotExecutionClient({
+    ...base,ownerAuthorization:{status:"granted",scope:["BUY"],perOrderConfirmationRequired:false}
+  });
+  const sellOnly=createTabdealSpotExecutionClient({
+    ...base,ownerAuthorization:{status:"granted",scope:["SELL"],perOrderConfirmationRequired:false}
+  });
+  const perOrder=createTabdealSpotExecutionClient({
+    ...base,ownerAuthorization:{status:"granted",scope:["BUY","SELL"],perOrderConfirmationRequired:true}
+  });
+  const plan={approved:true,quantity:0.001,notional:65,assumptions:{leverage:false,shorting:false}};
+  await assert.rejects(buyOnly.submitLimitOrder({
+    symbol:"BTCUSDT",side:"SELL",quantity:"0.001",price:"65000",clientOrderId:"scope-sell-1",riskPlan:plan
+  }),/live_execution_gate_closed/);
+  await assert.rejects(sellOnly.submitLimitOrder({
+    symbol:"BTCUSDT",side:"BUY",quantity:"0.001",price:"65000",clientOrderId:"scope-buy-1",riskPlan:plan
+  }),/live_execution_gate_closed/);
+  await assert.rejects(perOrder.submitLimitOrder({
+    symbol:"BTCUSDT",side:"BUY",quantity:"0.001",price:"65000",clientOrderId:"per-order-1",riskPlan:plan
+  }),/live_execution_gate_closed/);
+  assert.equal(calls,0);
 });
 
 test("never repeats an uncertain POST; it reconciles once by client order ID", async () => {
@@ -99,7 +157,7 @@ test("never repeats an uncertain POST; it reconciles once by client order ID", a
     ...credentials,
     liveTradingEnabled: true,
     killSwitch: false,
-    explicitOwnerApproval: true,
+    ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100,
     portfolioRiskChecksPassed: true,
     fetchImpl: async (url, options) => {
@@ -137,7 +195,7 @@ test("accepts only documented Tabdeal order-not-found code 1204 as an empty pre-
     ...credentials,
     liveTradingEnabled: true,
     killSwitch: false,
-    explicitOwnerApproval: true,
+    ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100,
     portfolioRiskChecksPassed: true,
     fetchImpl: async (_url, options) => {
@@ -158,7 +216,7 @@ test("halts before POST on an unrelated 404 code from the order lookup endpoint"
     ...credentials,
     liveTradingEnabled: true,
     killSwitch: false,
-    explicitOwnerApproval: true,
+    ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100,
     portfolioRiskChecksPassed: true,
     fetchImpl: async (_url, options) => {
@@ -186,7 +244,7 @@ test("does not create a duplicate when the client order ID already exists", asyn
     ...credentials,
     liveTradingEnabled: true,
     killSwitch: false,
-    explicitOwnerApproval: true,
+    ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100,
     portfolioRiskChecksPassed: true,
     fetchImpl: async (_url, options) => {
@@ -216,7 +274,7 @@ test("refuses to submit when the risk plan is absent or outside the notional cap
     ...credentials,
     liveTradingEnabled: true,
     killSwitch: false,
-    explicitOwnerApproval: true,
+    ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 50,
     portfolioRiskChecksPassed: true,
     fetchImpl: async () => { calls++; throw new Error("must not be called"); }
@@ -234,7 +292,7 @@ test("halts before POST when pre-submit order lookup has a server error", async 
     ...credentials,
     liveTradingEnabled: true,
     killSwitch: false,
-    explicitOwnerApproval: true,
+    ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100,
     portfolioRiskChecksPassed: true,
     fetchImpl: async (_url, options) => {
@@ -262,7 +320,7 @@ test("halts before POST when a successful order lookup response has no order ide
     ...credentials,
     liveTradingEnabled: true,
     killSwitch: false,
-    explicitOwnerApproval: true,
+    ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100,
     portfolioRiskChecksPassed: true,
     fetchImpl: async (_url, options) => {
@@ -290,7 +348,7 @@ test("rejects actual order notional above the cap even if supplied risk metadata
     ...credentials,
     liveTradingEnabled: true,
     killSwitch: false,
-    explicitOwnerApproval: true,
+    ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100,
     portfolioRiskChecksPassed: true,
     fetchImpl: async () => { calls++; throw new Error("must not be called"); }
@@ -312,7 +370,7 @@ test("emergency cancellation remains available when the kill switch is active", 
     ...credentials,
     liveTradingEnabled: false,
     killSwitch: true,
-    explicitOwnerApproval: true,
+    ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     fetchImpl: async (_url, options) => {
       calls.push(options.method);
       return new Response(JSON.stringify({
@@ -327,14 +385,14 @@ test("emergency cancellation remains available when the kill switch is active", 
   assert.deepEqual(calls, ["DELETE"]);
 });
 
-test("emergency cancellation still requires explicit owner approval", async () => {
+test("emergency cancellation requires the standing mandate, not a per-order approval", async () => {
   let calls = 0;
   const client = createTabdealSpotExecutionClient({
     ...credentials,
     fetchImpl: async () => { calls++; throw new Error("must not be called"); }
   });
   await assert.rejects(client.cancelOrder({symbol: "BTCUSDT", orderId: 88}),
-    /cancel_owner_approval_required/);
+    /cancel_standing_authorization_required/);
   assert.equal(calls, 0);
 });
 
@@ -394,7 +452,7 @@ test("rejects unsafe OCO price relationships, duplicate IDs and ambiguous lookup
 test("halts before OCO POST on an unrelated 404; only code 1205 means OCO list not found", async () => {
   const calls = [];
   const client = createTabdealSpotExecutionClient({
-    ...credentials, liveTradingEnabled: true, killSwitch: false, explicitOwnerApproval: true,
+    ...credentials, liveTradingEnabled: true, killSwitch: false, ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100, portfolioRiskChecksPassed: true,
     fetchImpl: async (_url, options) => {
       calls.push(options.method);
@@ -430,7 +488,7 @@ test("OCO submission stays closed by default and makes no network request", asyn
 test("OCO submission reconciles before posting and never repeats an uncertain POST", async () => {
   const calls = [];
   const client = createTabdealSpotExecutionClient({
-    ...credentials, liveTradingEnabled: true, killSwitch: false, explicitOwnerApproval: true,
+    ...credentials, liveTradingEnabled: true, killSwitch: false, ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100, portfolioRiskChecksPassed: true,
     fetchImpl: async (url, options) => {
       calls.push({url: String(url), method: options.method});
@@ -459,7 +517,7 @@ test("OCO cancellation requires owner approval but remains available with kill s
     symbol: "BTCUSDT", orderListId: 7
   }), /cancel_owner_approval_required/);
   const approved = createTabdealSpotExecutionClient({
-    ...credentials, explicitOwnerApproval: true, liveTradingEnabled: false, killSwitch: true,
+    ...credentials, ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false}, liveTradingEnabled: false, killSwitch: true,
     fetchImpl: async (_url, options) => {
       calls++;
       assert.equal(options.method, "DELETE");
@@ -493,7 +551,7 @@ test("OCO builder requires all three client identifiers explicitly", async () =>
 test("OCO response is reconciled from the exchange's two child-order records", async () => {
   const calls = [];
   const client = createTabdealSpotExecutionClient({
-    ...credentials, liveTradingEnabled: true, killSwitch: false, explicitOwnerApproval: true,
+    ...credentials, liveTradingEnabled: true, killSwitch: false, ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false},
     maxOrderNotionalQuote: 100, portfolioRiskChecksPassed: true,
     fetchImpl: async (_url, options) => {
       calls.push(options.method);
