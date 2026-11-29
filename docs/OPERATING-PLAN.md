@@ -1,3 +1,15 @@
+## Paper candle continuity and quota follow-up — 2026-11-29
+
+- Fixed a live data-ingestion defect: successful Tabdeal trade polls could leave empty minutes absent from the candle table. Added guarded `no_trade` candle filling only across short (≤90s) successful-poll gaps with a verified contiguous prior candle, matching continuity epoch, and a real prior close. Long gaps, missing anchors, epoch changes, and conflicting rows remain blocked.
+- Added regression tests for safe quiet-minute filling and refusal of long-gap/missing-anchor repair. GitHub CI `46249222809` passed.
+- Deployed Cloudflare Worker version `25` (`c3477711-5048-4ebf-ab3d-ac115fe9fc18`) at 100% traffic. Verified the D1 binding and all three existing secret bindings were preserved. Previous version `24` remains available for rollback.
+- Rebuilt the latest 240 closed 1-minute candles for all seven active local Spot symbols. A post-repair production query confirmed exactly 240 rows for each symbol, with **zero minute gaps and zero continuity-epoch gaps**. No-trade bars carry the last observed real close and zero trade volume; they do not represent fabricated trades.
+- Latest BTC Paper evaluation has usable 240-bar data but returned `WAIT` because EMA trend alignment was not confirmed. Several less-active symbols remain ineligible because their actual recent trade count / last-trade freshness gates do not pass. No exchange order, live trade, or funds movement was made.
+- The Filo dispatcher's Cron Trigger was corrected to `*/2,3,13,23,33,43,53 * * * *`, preserving every-two-minute OfferChin polling and meeting the Filo branch's `minute % 5 === 3` condition. The next Goushibaaz dispatch completed successfully, but no video was selected because none met the minimum independent sample and measured-velocity gate. This is a content-eligibility decision, not a quota failure.
+- Keep the one-minute capture cadence and strict Paper data-quality / strategy gates. This repair improves data continuity; it does not demonstrate profitability or authorize live trading.
+
+---
+
 ## Quota-protection follow-up — 2026-11-29
 
 - Rechecked Cloudflare Workers Free quota state: 4,068 Observability events (2.0% of daily limit), status normal; Tabdeal D1 was at 1,864,038 rows read (37.3%) and 25,673 rows written (25.7%) at the measurement point.
