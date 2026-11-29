@@ -82,7 +82,7 @@ test("excludes core symbols, IRT, inactive markets, and markets without verified
 });
 
 test("rejects stale, wide, shallow, duplicate, and incomplete books", () => {
-  const universe = {markets: [
+  const universe = {coverageComplete: true, markets: [
     market("STALEUSDT"), market("WIDEUSDT"), market("THINUSDT"),
     market("DUPUSDT"), market("MISSINGUSDT")
   ]};
