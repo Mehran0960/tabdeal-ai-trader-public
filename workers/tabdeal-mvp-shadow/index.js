@@ -1,5 +1,6 @@
 import {
   computeTabdealLocalIndicators,
+  classifyTabdealIrtBalancedSignal,
   assessTabdealLocalPaperBook,
   calculateLocalPaperMarkout,
   TABDEAL_LOCAL_PAPER_STRATEGY,
@@ -381,7 +382,7 @@ async function runScan(env, fetchImpl = fetch, now = () => Date.now()) {
 const TRADE_STREAM_SYMBOL = "BTCUSDT";
 export const TABDEAL_PAPER_WATCHLIST = Object.freeze(["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "PAXGUSDT", "DOGEUSDT"]);
 export const TABDEAL_IRT_PAPER_WATCHLIST = Object.freeze(["ETHIRT"]);
-export const TABDEAL_IRT_LOCAL_PAPER_STRATEGY = "ema9-21-50-rsi14-macd-5m-irt-v1";
+export const TABDEAL_IRT_LOCAL_PAPER_STRATEGY = "ema9-21-5m-rsi14-macd-recovery-irt-v2";
 export const TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT = 15_000_000;
 export const TABDEAL_IRT_MIN_SIDE_DEPTH_USDT = 1_000;
 export const TABDEAL_IRT_MAX_USDTIRT_SPREAD_BPS = 5;
@@ -1516,12 +1517,13 @@ export async function runTabdealLocalIrtPaperCapture(env,{
   const lastTradeAgeMs=nowMs-Number(state.last_trade_time_ms);
   const analysis=computeTabdealLocalIndicators(candles,{nowMs,pollAgeMs,lastTradeAgeMs,expectedBars:240});
   if(!analysis.candles?.length)return {status:analysis.status,reason:analysis.reason,symbol,liveTradingEnabled:false};
+  const balancedSignal=classifyTabdealIrtBalancedSignal(analysis);
   const lastCandle=analysis.candles.at(-1);
   await updateTabdealIrtLocalPaperMarkouts(env,analysis.candles,nowMs,symbol);
 
   let paperEligible=0,entryPrice=null,entrySpreadBps=null,bookJson=null,referenceNotionalIrt=null,entryQuantity=null;
-  let decisionReason=analysis.reason;
-  if(analysis.status==="ready"&&analysis.signal==="BUY_CANDIDATE"){
+  let decisionReason=balancedSignal.reason;
+  if(analysis.status==="ready"&&balancedSignal.signal==="BUY_CANDIDATE"){
     try{
       const [exchangeInfo,bridgeBook,book]=await Promise.all([
         getJson(apiBase+"/exchangeInfo",MAX_BOOK_FETCH_MS,fetchImpl),
@@ -1594,14 +1596,14 @@ export async function runTabdealLocalIrtPaperCapture(env,{
     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
   ).bind(
     symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY,lastCandle.minuteOpenMs,lastCandle.minuteOpenMs+60_000,
-    lastCandle.continuityEpoch,analysis.status==="ready"?analysis.signal:"WAIT",
+    lastCandle.continuityEpoch,analysis.status==="ready"?balancedSignal.signal:"WAIT",
     String(decisionReason||"signal_not_confirmed").slice(0,240),paperEligible,entryPrice,
     referenceNotionalIrt,entryQuantity,entrySpreadBps,paperEligible?nowMs:null,
     JSON.stringify(analysis.indicators||{}),JSON.stringify(quality),bookJson,nowMs,nowMs
   ).run();
   return {
     symbol,quoteAsset:"IRT",quoteUnit:"TOMAN",
-    status:analysis.status,signal:analysis.status==="ready"?analysis.signal:"WAIT",
+    status:analysis.status,signal:analysis.status==="ready"?balancedSignal.signal:"WAIT",
     reason:decisionReason,indicators:analysis.indicators||null,dataQuality:quality,
     paper:{
       eligibleEntryRecorded:paperEligible===1,
