@@ -57,7 +57,7 @@ async function main(){
     capturedAtMs:Date.parse(capture.snapshot.capturedAt),maxSymbols:20
   });
   const watchlistPath=path.join(stateDir,"latest-watchlist.json");
-  await writeFile(watchlistPath,JSON.stringify(watchlist,null,2)+"\\n","utf8");
+  await writeFile(watchlistPath,JSON.stringify(watchlist,null,2)+"\n","utf8");
   const snapshotPath=path.join(path.dirname(outputPath),"internal-snapshot.json");
   await mkdir(path.dirname(outputPath),{recursive:true});
   await writeFile(snapshotPath,JSON.stringify(capture.snapshot)+"\n","utf8");
