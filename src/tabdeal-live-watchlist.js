@@ -428,7 +428,12 @@ export function buildTabdealDynamicSpotWatchlist({
       continue;
     }
     const age = finite(activity.newestTradeAgeMs);
-    if (age === null || age < 0 || age > maxNewestTradeAgeMs) {
+    const activityCapturedAtMs = finite(activity.capturedAtMs);
+    const activityObservationAgeMs = activityCapturedAtMs === null ? null : capturedAtMs - activityCapturedAtMs;
+    const effectiveTradeAgeMs = age === null || activityObservationAgeMs === null
+      ? null : age + Math.max(0, activityObservationAgeMs);
+    if (age === null || age < 0 || activityObservationAgeMs === null ||
+        activityObservationAgeMs < -30_000 || effectiveTradeAgeMs > maxNewestTradeAgeMs) {
       rejectedActivity.staleLatestTrade++;
       continue;
     }
@@ -444,7 +449,8 @@ export function buildTabdealDynamicSpotWatchlist({
     }
     active.push({
       ...row,
-      latestTradeAgeMs: age,
+      latestTradeAgeMs: effectiveTradeAgeMs,
+      activityObservationAgeMs: Math.max(0, activityObservationAgeMs),
       tradeCountLast5m: count,
       quoteVolumeLast5mUsdt: Number(volume.toFixed(8)),
       activityWindowComplete: true,
