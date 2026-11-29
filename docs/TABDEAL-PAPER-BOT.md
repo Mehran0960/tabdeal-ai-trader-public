@@ -69,3 +69,11 @@ Do not connect this module to the live Spot execution adapter or change these in
 The latest registered strategy tournament documented in the operating plan has not produced a family passing every historical cost, out-of-sample, benchmark, drawdown and multiple-testing gate. The forward-Paper portfolio is therefore an operational validation stage, not promotion to live trading. It must accumulate a meaningful sample of completed entries and exits across all three targets and stop exits, then be evaluated net of actual fees, modeled slippage, missed fills, stale-data blocks, drawdown, and benchmark returns. Do not loosen filters to force more trades.
 
 The Paper portfolio uses a 100 USDT virtual starting balance, not the user's real exchange balance. The current 40/30/30 split is an engineering test profile, not a proven optimal exit strategy or a promise of future returns.
+
+## Dynamic market Paper canary — 2026-11-29
+
+The Worker source now includes a fail-closed consumer for the dynamic Tabdeal local-liquidity and actual-trade watchlist. It can add at most two additional Spot USDT symbols to the existing six-symbol Paper list. The consumer requires a fresh, unexpired schema-v2 Tabdeal feed, current per-symbol activity/book gates, and explicit research-only safety flags. It uses a five-minute cache with a 15-minute maximum stale-cache fallback and batches concurrent polling in groups of six.
+
+The latest actual collector run selected only SUIUSDT from 60 book-qualified candidates (8 local trades in the last five minutes, 389.18 USDT turnover, 12.30 bps spread, ~62,070 USDT two-sided top-five depth). A selected watchlist symbol is not automatically a BUY signal; local candles, strategy indicators, Paper validation and current local-book execution diagnostics remain mandatory.
+
+**Deployment status:** source-level canary only; it is not deployed to Cloudflare yet. The active production Worker still uses the six-symbol static watchlist. Live trading remains disabled and no real order is submitted by this canary.
