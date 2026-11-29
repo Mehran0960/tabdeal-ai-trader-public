@@ -96,3 +96,10 @@ BTCUSDT and ETHUSDT still show 227/240 bars and 10/8 gaps in the latest rolling 
 - A terminal one-minute `no_trade` candle is now accepted as valid data only if it was created by a successful contiguous poll or complete recent-trade reconstruction. All other quality gates remain unchanged: 240 contiguous bars, same continuity epoch, poll freshness, last actual trade age under five minutes, at least 10 trades/60m, at least 3 trades/15m, and no-trade ratios at or below 75% for both windows.
 - Added a regression test confirming a complete window with a verified terminal no-trade candle is usable when the rolling activity and freshness checks pass.
 - Worker v28 is active at 100%; CI passed. This does not enable exchange execution.
+
+
+## Worker v29 — adaptive recovery window
+
+- For routine poll gaps up to one hour, recent-trade reconstruction now tries 60 minutes first and falls back to 240 if the shorter window is not complete.
+- New continuity epochs and longer/invalid gaps remain 240-minute-first.
+- D1 read savings are targeted at the backfill reconciliation query; signal logic, activity thresholds, risk, and live-trading status are unchanged. CI passed and v29 is live at 100%.
