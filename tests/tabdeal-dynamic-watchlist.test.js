@@ -85,10 +85,17 @@ test("rejects symbols without current two-sided depth and local trade activity",
   }
 });
 
-test("enforces the 20-symbol ceiling and the configured risk-free policy boundary", () => {
+test("validates the 20-symbol discovery ceiling but selects only the top two Paper canaries", () => {
   const rows = Array.from({length: TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY.maxSymbols + 1}, (_, i) => ({
     ...payload().symbols[0], rank: i + 1, symbol: "A" + i + "USDT", baseAsset: "A" + i
   }));
+  const twenty = rows.slice(0, TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY.maxSymbols);
+  const accepted = validateTabdealRuntimeWatchlist(payload({
+    symbols: twenty,
+    coverage: {selectedSymbolCount: twenty.length, activityQualifiedCount: twenty.length, selectedBookCandidateCount: twenty.length}
+  }), {nowMs: NOW});
+  assert.equal(accepted.symbols.length, 2);
+  assert.deepEqual(accepted.symbols, ["A0USDT", "A1USDT"]);
   assert.throws(() => validateTabdealRuntimeWatchlist(payload({
     symbols: rows,
     coverage: {selectedSymbolCount: rows.length, activityQualifiedCount: rows.length, selectedBookCandidateCount: rows.length}
