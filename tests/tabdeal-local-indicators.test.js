@@ -132,6 +132,17 @@ test("paper book gate requires a valid two-sided book and sufficient depth",()=>
   assert.equal(crossed.reason,"orderbook_crossed_or_invalid");
 });
 
+test("paper markout accepts a native IRT quote notional without labelling it USDT",()=>{
+  const result=calculateLocalPaperMarkout({
+    entryPrice:500_000_000,exitClose:501_000_000,entrySpreadBps:2,
+    notionalQuote:15_000_000,feeBpsPerSide:40
+  });
+  assert.equal(result.notionalQuote,15_000_000);
+  assert.equal(Object.hasOwn(result,"notionalUsdt"),false);
+  assert.equal(result.quantity,0.03);
+  assert.ok(Number.isFinite(result.netReturnBps));
+});
+
 test("paper markout subtracts round-trip fees and conservative exit costs",()=>{
   const low=calculateLocalPaperMarkout({
     entryPrice:100,exitClose:102,entrySpreadBps:10,feeBpsPerSide:10

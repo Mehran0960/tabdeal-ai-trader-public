@@ -380,6 +380,11 @@ async function runScan(env, fetchImpl = fetch, now = () => Date.now()) {
 
 const TRADE_STREAM_SYMBOL = "BTCUSDT";
 export const TABDEAL_PAPER_WATCHLIST = Object.freeze(["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "PAXGUSDT", "DOGEUSDT"]);
+export const TABDEAL_IRT_PAPER_WATCHLIST = Object.freeze(["ETHIRT"]);
+export const TABDEAL_IRT_LOCAL_PAPER_STRATEGY = "ema9-21-50-rsi14-macd-5m-irt-v1";
+export const TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT = 15_000_000;
+export const TABDEAL_IRT_MIN_SIDE_DEPTH_USDT = 1_000;
+export const TABDEAL_IRT_MAX_USDTIRT_SPREAD_BPS = 5;
 
 const DYNAMIC_WATCHLIST_REFRESH_MS = 15 * 60_000;
 const MAX_DYNAMIC_PAPER_SYMBOLS = 2;
@@ -395,6 +400,40 @@ function normalizeTabdealPaperSymbols(input) {
     symbols.push(symbol);
   }
   return symbols;
+}
+
+export function normalizeTabdealSpotCaptureSymbols(input) {
+  if (!Array.isArray(input)) return [];
+  const symbols = [];
+  for (const value of input) {
+    const symbol = String(value ?? "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{2,26}(?:USDT|IRT)$/.test(symbol) ||
+        symbol === "USDTIRT" || symbols.includes(symbol)) continue;
+    symbols.push(symbol);
+  }
+  return symbols;
+}
+
+export function getTabdealIrtDepthFloor(usdtIrtBook, minDepthUsdt = TABDEAL_IRT_MIN_SIDE_DEPTH_USDT,
+  maxSpreadBps = TABDEAL_IRT_MAX_USDTIRT_SPREAD_BPS) {
+  const bid = Number(usdtIrtBook?.bids?.[0]?.[0]);
+  const ask = Number(usdtIrtBook?.asks?.[0]?.[0]);
+  if (!positive(bid) || !positive(ask) || ask <= bid ||
+      !positive(minDepthUsdt) || !Number.isFinite(maxSpreadBps) || maxSpreadBps <= 0) {
+    return {usable:false,reason:"usdt_irt_bridge_book_invalid",midPriceIrt:null,spreadBps:null,minSideDepthQuoteIrt:null};
+  }
+  const midPriceIrt = (bid + ask) / 2;
+  const spreadBps = (ask - bid) / midPriceIrt * 10_000;
+  if (spreadBps > maxSpreadBps) {
+    return {usable:false,reason:"usdt_irt_bridge_spread_gate_failed",midPriceIrt,spreadBps,minSideDepthQuoteIrt:null};
+  }
+  return {
+    usable:true,
+    reason:"usdt_irt_bridge_ready",
+    midPriceIrt,
+    spreadBps,
+    minSideDepthQuoteIrt:minDepthUsdt * midPriceIrt
+  };
 }
 
 export function buildTabdealPaperWatchlist(dynamicSymbols = [], positionSymbol = null) {
@@ -1013,7 +1052,7 @@ export async function pollTabdealSpotTrades(env, {
   allowedSymbols = TABDEAL_PAPER_WATCHLIST
 } = {}) {
   symbol = String(symbol).trim().toUpperCase();
-  if (!Array.isArray(allowedSymbols) || !normalizeTabdealPaperSymbols(allowedSymbols).includes(symbol)) {
+  if (!Array.isArray(allowedSymbols) || !normalizeTabdealSpotCaptureSymbols(allowedSymbols).includes(symbol)) {
     return {status: "symbol_not_allowlisted", symbol, ordersPlaced: 0};
   }
   const startedAtMs = now();
@@ -1333,6 +1372,287 @@ export async function updateTabdealLocalPaperMarkouts(env, candles, nowMs, symbo
   }
   if (statements.length) await env.DB.batch(statements);
   return {resolvedMarkouts: statements.length};
+}
+
+export async function updateTabdealIrtLocalPaperMarkouts(env, candles, nowMs, symbol = TABDEAL_IRT_PAPER_WATCHLIST[0]) {
+  const pending = await env.DB.prepare(
+    "SELECT symbol,strategy_version,candle_open_ms,entry_price,entry_spread_bps,entry_observed_at_ms,reference_notional_irt " +
+    "FROM tabdeal_irt_local_paper_signals WHERE symbol=? AND strategy_version=? AND paper_eligible=1 " +
+    "AND markout_60m_net_bps_fee10 IS NULL AND candle_open_ms>=? " +
+    "ORDER BY candle_open_ms LIMIT 10"
+  ).bind(symbol, TABDEAL_IRT_LOCAL_PAPER_STRATEGY,
+    nowMs - LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS).all();
+  const orderedCandles = [...candles].sort((a,b)=>a.minuteOpenMs-b.minuteOpenMs);
+  const statements=[];
+  for(const row of pending.results||[]){
+    const openMs=Number(row.candle_open_ms);
+    const entryObservedAtMs=Number(row.entry_observed_at_ms);
+    const entryPrice=Number(row.entry_price);
+    const spread=Number(row.entry_spread_bps);
+    if(!Number.isSafeInteger(entryObservedAtMs)||entryObservedAtMs<=0||
+       !positive(entryPrice)||!Number.isFinite(spread)||spread<0)continue;
+    for(const horizon of LOCAL_PAPER_MARKOUTS){
+      const targetCloseMs=entryObservedAtMs+horizon.minutes*60_000;
+      const closeRow=orderedCandles.find(candidate=>{
+        const closeMs=candidate.minuteOpenMs+60_000;
+        return closeMs>=targetCloseMs&&closeMs<=targetCloseMs+LOCAL_PAPER_MARKOUT_MAX_DELAY_MS&&
+          candidate.coverageStatus==="complete"&&candidate.tradeCount>=1;
+      });
+      if(!closeRow)continue;
+      const actualElapsedMs=closeRow.minuteOpenMs+60_000-entryObservedAtMs;
+      const quoteNotionalIrt=Number(row.reference_notional_irt);
+      if(!positive(quoteNotionalIrt))continue;
+      const base=calculateLocalPaperMarkout({
+        entryPrice,exitClose:closeRow.close,entrySpreadBps:spread,notionalQuote:quoteNotionalIrt,
+        feeBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS[0]
+      });
+      const fee20=calculateLocalPaperMarkout({
+        entryPrice,exitClose:closeRow.close,entrySpreadBps:spread,notionalQuote:quoteNotionalIrt,
+        feeBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS[1]
+      });
+      const fee40=calculateLocalPaperMarkout({
+        entryPrice,exitClose:closeRow.close,entrySpreadBps:spread,notionalQuote:quoteNotionalIrt,
+        feeBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS[2]
+      });
+      const suffix=horizon.suffix;
+      statements.push(env.DB.prepare(
+        "UPDATE tabdeal_irt_local_paper_signals SET " +
+        "markout_"+suffix+"_candle_open_ms=?,markout_"+suffix+"_actual_elapsed_ms=?,"+
+        "markout_"+suffix+"_close_price=?,markout_"+suffix+"_modeled_exit_price=?,"+
+        "markout_"+suffix+"_gross_bps=?,markout_"+suffix+"_net_bps_fee10=?,"+
+        "markout_"+suffix+"_net_bps_fee20=?,markout_"+suffix+"_net_bps_fee40=?,"+
+        "updated_at_ms=? WHERE symbol=? AND strategy_version=? AND candle_open_ms=? "+
+        "AND markout_"+suffix+"_close_price IS NULL"
+      ).bind(closeRow.minuteOpenMs,actualElapsedMs,closeRow.close,base.modeledExitPrice,
+        base.grossReturnBps,base.netReturnBps,fee20.netReturnBps,fee40.netReturnBps,
+        nowMs,row.symbol,row.strategy_version,openMs));
+    }
+  }
+  if(statements.length)await env.DB.batch(statements);
+  return {resolvedMarkouts:statements.length};
+}
+
+function normalizeTabdealIrtPaperMarket(exchangeInfo,symbol){
+  const markets=Array.isArray(exchangeInfo)?exchangeInfo:
+    isRecord(exchangeInfo)&&Array.isArray(exchangeInfo.symbols)?exchangeInfo.symbols:null;
+  if(!markets)return null;
+  const matches=markets.filter(row=>isRecord(row)&&String(row.symbol||"").toUpperCase()===symbol);
+  if(matches.length!==1)return null;
+  const market=matches[0];
+  if(market.status!=="TRADING"||
+     String(market.baseAsset||"").toUpperCase()+String(market.quoteAsset||"").toUpperCase()!==symbol||
+     String(market.quoteAsset||"").toUpperCase()!=="IRT"||
+     market.isSpotTradingAllowed!==true||
+     !Array.isArray(market.permissions)||!market.permissions.includes("SPOT"))return null;
+  const rules=marketRules(market);
+  if(!positive(rules.minQty)||!positive(rules.stepSize)||!positive(rules.minNotional)||!positive(rules.tickSize))return null;
+  return {market,rules};
+}
+
+function floorIrtQuantityToStep(quantity,stepSize){
+  if(!positive(quantity)||!positive(stepSize))return null;
+  const decimals=Math.min(12,(String(stepSize).split(".")[1]||"").length);
+  const units=Math.floor(quantity/stepSize+1e-10);
+  const rounded=Number((units*stepSize).toFixed(decimals));
+  return positive(rounded)?rounded:null;
+}
+
+function ceilIrtPriceToTick(price,tickSize){
+  if(!positive(price)||!positive(tickSize))return null;
+  const decimals=Math.min(12,(String(tickSize).split(".")[1]||"").length);
+  return Number((Math.ceil(price/tickSize-1e-10)*tickSize).toFixed(decimals));
+}
+
+export async function runTabdealLocalIrtPaperCapture(env,{
+  nowMs=Date.now(),symbol=TABDEAL_IRT_PAPER_WATCHLIST[0],
+  allowedSymbols=TABDEAL_IRT_PAPER_WATCHLIST,fetchImpl=fetch,apiBase=TABDEAL_API
+}={}){
+  symbol=String(symbol).trim().toUpperCase();
+  if(!Array.isArray(allowedSymbols)||!normalizeTabdealSpotCaptureSymbols(allowedSymbols).includes(symbol)||
+     !symbol.endsWith("IRT")||symbol==="USDTIRT"){
+    return {status:"blocked",reason:"irt_symbol_not_allowlisted",symbol,liveTradingEnabled:false,exchangeOrdersCreated:0};
+  }
+  const evaluationCandleOpenMs=latestTabdealFiveMinuteEvaluationCandleOpenMs(nowMs);
+  if(evaluationCandleOpenMs===null)return {status:"not_ready",reason:"paper_evaluation_clock_invalid",symbol,liveTradingEnabled:false};
+  const [state,evaluationCandle]=await Promise.all([
+    env.DB.prepare(
+      "SELECT last_successful_poll_at_ms,last_trade_time_ms,continuity_epoch,last_poll_status "+
+      "FROM tabdeal_spot_trade_state WHERE symbol=?"
+    ).bind(symbol).first(),
+    env.DB.prepare(
+      "SELECT minute_open_ms FROM tabdeal_spot_candles_1m WHERE symbol=? AND minute_open_ms=? AND is_closed=1"
+    ).bind(symbol,evaluationCandleOpenMs).first()
+  ]);
+  if(!state)return {status:"not_ready",reason:"local_trade_state_unavailable",symbol,liveTradingEnabled:false};
+  if(!["captured","no_new_trades","stale_latest_trade"].includes(state.last_poll_status)){
+    return {status:"blocked",reason:"latest_market_poll_not_usable",symbol,liveTradingEnabled:false};
+  }
+  if(!evaluationCandle||Number(evaluationCandle.minute_open_ms)!==evaluationCandleOpenMs||
+     !isTabdealFiveMinuteEvaluationDue(evaluationCandle.minute_open_ms)){
+    return {status:"skipped",reason:"awaiting_five_minute_close",symbol,latestCandleOpenMs:evaluationCandleOpenMs,
+      liveTradingEnabled:false,exchangeOrdersCreated:0};
+  }
+  const evaluationDelayMs=nowMs-(evaluationCandleOpenMs+TRADE_CANDLE_MS);
+  if(!Number.isFinite(evaluationDelayMs)||evaluationDelayMs<0||evaluationDelayMs>120_000){
+    return {status:"skipped",reason:evaluationDelayMs>120_000?"five_minute_evaluation_candle_too_old":"awaiting_five_minute_close",
+      symbol,latestCandleOpenMs:evaluationCandleOpenMs,evaluationDelayMs,liveTradingEnabled:false,exchangeOrdersCreated:0};
+  }
+  const priorEvaluation=await env.DB.prepare(
+    "SELECT candle_open_ms FROM tabdeal_irt_local_paper_signals WHERE symbol=? AND strategy_version=? "+
+    "ORDER BY candle_open_ms DESC LIMIT 1"
+  ).bind(symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY).first();
+  if(Number(priorEvaluation?.candle_open_ms)>=evaluationCandleOpenMs){
+    return {status:"skipped",reason:"five_minute_candle_already_evaluated",symbol,
+      latestCandleOpenMs:evaluationCandleOpenMs,liveTradingEnabled:false,exchangeOrdersCreated:0};
+  }
+  const result=await env.DB.prepare(
+    "SELECT minute_open_ms,open_price,high_price,low_price,close_price,quote_volume,trade_count,"+
+    "continuity_epoch,coverage_status,is_closed FROM tabdeal_spot_candles_1m "+
+    "WHERE symbol=? AND is_closed=1 AND minute_open_ms<=? ORDER BY minute_open_ms DESC LIMIT 240"
+  ).bind(symbol,evaluationCandleOpenMs).all();
+  if(!result.results?.length)return {status:"not_ready",reason:"local_candle_history_unavailable",symbol,liveTradingEnabled:false};
+  const candles=[...result.results].reverse();
+  const pollAgeMs=nowMs-Number(state.last_successful_poll_at_ms);
+  const lastTradeAgeMs=nowMs-Number(state.last_trade_time_ms);
+  const analysis=computeTabdealLocalIndicators(candles,{nowMs,pollAgeMs,lastTradeAgeMs,expectedBars:240});
+  if(!analysis.candles?.length)return {status:analysis.status,reason:analysis.reason,symbol,liveTradingEnabled:false};
+  const lastCandle=analysis.candles.at(-1);
+  await updateTabdealIrtLocalPaperMarkouts(env,analysis.candles,nowMs,symbol);
+
+  let paperEligible=0,entryPrice=null,entrySpreadBps=null,bookJson=null,referenceNotionalIrt=null,entryQuantity=null;
+  let decisionReason=analysis.reason;
+  if(analysis.status==="ready"&&analysis.signal==="BUY_CANDIDATE"){
+    try{
+      const [exchangeInfo,bridgeBook,book]=await Promise.all([
+        getJson(apiBase+"/exchangeInfo",MAX_BOOK_FETCH_MS,fetchImpl),
+        getJson(apiBase+"/depth?symbol=USDTIRT&limit=20",MAX_BOOK_FETCH_MS,fetchImpl),
+        getJson(apiBase+"/depth?symbol="+encodeURIComponent(symbol)+"&limit=100",MAX_BOOK_FETCH_MS,fetchImpl)
+      ]);
+      const marketInfo=normalizeTabdealIrtPaperMarket(exchangeInfo,symbol);
+      const bridge=getTabdealIrtDepthFloor(bridgeBook);
+      if(!marketInfo){
+        decisionReason+="|paper_market_rules_block:irt_market_or_filters_unverified";
+      }else if(!bridge.usable){
+        decisionReason+="|paper_bridge_block:"+bridge.reason;
+      }else{
+        const gate=assessTabdealLocalPaperBook(book,{
+          maxSpreadBps:MAX_SPREAD_BPS,minSideDepthQuote:bridge.minSideDepthQuoteIrt
+        });
+        bookJson=JSON.stringify({
+          ...gate,quoteAsset:"IRT",quoteUnit:"TOMAN",usdtIrtMid:bridge.midPriceIrt,
+          usdtIrtSpreadBps:bridge.spreadBps,minSideDepthQuoteIrt:bridge.minSideDepthQuoteIrt,
+          observedAt:new Date(nowMs).toISOString(),source:"Tabdeal public Spot REST depth",
+          sourceTimestampProvided:false
+        });
+        if(!gate.usable){
+          decisionReason+="|paper_book_block:"+gate.reason;
+        }else{
+          const tickSize=Number(marketInfo.rules.tickSize);
+          const stepSize=Number(marketInfo.rules.stepSize);
+          const minQty=Number(marketInfo.rules.minQty);
+          const minNotional=Number(marketInfo.rules.minNotional);
+          const proposedPrice=ceilIrtPriceToTick(
+            gate.ask*(1+TABDEAL_LOCAL_PAPER_LATENCY_BUFFER_BPS/10_000),tickSize
+          );
+          const proposedQuantity=floorIrtQuantityToStep(
+            TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT/proposedPrice,stepSize
+          );
+          const proposedNotional=proposedPrice*(proposedQuantity||0);
+          if(!positive(proposedPrice)||!positive(proposedQuantity)||proposedQuantity<minQty||
+             proposedNotional<minNotional){
+            decisionReason+="|paper_lot_or_min_notional_block";
+          }else{
+            const active=await env.DB.prepare(
+              "SELECT candle_open_ms FROM tabdeal_irt_local_paper_signals WHERE symbol=? "+
+              "AND strategy_version=? AND paper_eligible=1 AND markout_60m_close_price IS NULL "+
+              "AND candle_open_ms>=? ORDER BY candle_open_ms DESC LIMIT 1"
+            ).bind(symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY,
+              nowMs-LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS).first();
+            if(active?.candle_open_ms!==undefined){
+              decisionReason+="|paper_block:prior_60m_observation_pending";
+            }else{
+              entryPrice=proposedPrice;
+              entryQuantity=proposedQuantity;
+              referenceNotionalIrt=proposedNotional;
+              entrySpreadBps=gate.spreadBps;
+              paperEligible=1;
+              decisionReason+="|forward_irt_paper_entry_reference_recorded";
+            }
+          }
+        }
+      }
+    }catch(error){
+      decisionReason+="|paper_market_data_unavailable:"+String(error?.message||error).slice(0,100);
+    }
+  }
+  const quality=analysis.dataQuality||{status:analysis.status,reason:analysis.reason,actualBars:analysis.candles.length};
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO tabdeal_irt_local_paper_signals ("+
+    "symbol,strategy_version,candle_open_ms,candle_close_ms,continuity_epoch,signal,reason,"+
+    "paper_eligible,entry_price,reference_notional_irt,entry_quantity,entry_spread_bps,"+
+    "entry_observed_at_ms,indicators_json,quality_json,book_json,created_at_ms,updated_at_ms) "+
+    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+  ).bind(
+    symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY,lastCandle.minuteOpenMs,lastCandle.minuteOpenMs+60_000,
+    lastCandle.continuityEpoch,analysis.status==="ready"?analysis.signal:"WAIT",
+    String(decisionReason||"signal_not_confirmed").slice(0,240),paperEligible,entryPrice,
+    referenceNotionalIrt,entryQuantity,entrySpreadBps,paperEligible?nowMs:null,
+    JSON.stringify(analysis.indicators||{}),JSON.stringify(quality),bookJson,nowMs,nowMs
+  ).run();
+  return {
+    symbol,quoteAsset:"IRT",quoteUnit:"TOMAN",
+    status:analysis.status,signal:analysis.status==="ready"?analysis.signal:"WAIT",
+    reason:decisionReason,indicators:analysis.indicators||null,dataQuality:quality,
+    paper:{
+      eligibleEntryRecorded:paperEligible===1,
+      virtualNotionalIrt:paperEligible?referenceNotionalIrt:null,
+      virtualQuantity:paperEligible?entryQuantity:null,
+      feeScenariosBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS,
+      markoutHorizonsMinutes:[5,15,60],summaryDeferredToReadEndpoint:true
+    },
+    liveTradingEnabled:false,exchangeOrdersCreated:0,fundsMoved:false
+  };
+}
+
+export async function readTabdealIrtLocalPaperSummary(env,symbol=TABDEAL_IRT_PAPER_WATCHLIST[0]){
+  const [latest,stats]=await Promise.all([
+    env.DB.prepare(
+      "SELECT * FROM tabdeal_irt_local_paper_signals WHERE symbol=? AND strategy_version=? "+
+      "ORDER BY candle_open_ms DESC LIMIT 1"
+    ).bind(symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY).first(),
+    env.DB.prepare(
+      "SELECT COUNT(*) AS evaluation_count,"+
+      "SUM(CASE WHEN signal='BUY_CANDIDATE' THEN 1 ELSE 0 END) AS buy_candidate_count,"+
+      "SUM(CASE WHEN paper_eligible=1 THEN 1 ELSE 0 END) AS paper_entry_count,"+
+      "SUM(CASE WHEN markout_60m_net_bps_fee40 IS NOT NULL THEN 1 ELSE 0 END) AS completed_60m_count,"+
+      "AVG(CASE WHEN markout_60m_actual_elapsed_ms<=3780000 THEN markout_60m_net_bps_fee40 END) AS avg_60m_net_bps_fee40,"+
+      "SUM(CASE WHEN markout_60m_actual_elapsed_ms<=3780000 AND markout_60m_net_bps_fee40>0 THEN 1 ELSE 0 END) AS wins_60m_fee40 "+
+      "FROM tabdeal_irt_local_paper_signals WHERE symbol=? AND strategy_version=?"
+    ).bind(symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY).first()
+  ]);
+  const parse=value=>{try{return value?JSON.parse(value):null;}catch{return null;}};
+  return {
+    provider:"TABDEAL",market:"SPOT",symbol,quoteAsset:"IRT",quoteUnit:"TOMAN",
+    strategyVersion:TABDEAL_IRT_LOCAL_PAPER_STRATEGY,
+    latest:latest?{
+      candleCloseAt:new Date(Number(latest.candle_close_ms)).toISOString(),
+      signal:latest.signal,reason:latest.reason,paperEligible:Number(latest.paper_eligible)===1,
+      entryPrice:latest.entry_price===null?null:Number(latest.entry_price),
+      referenceNotionalIrt:latest.reference_notional_irt===null?null:Number(latest.reference_notional_irt),
+      entryQuantity:latest.entry_quantity===null?null:Number(latest.entry_quantity),
+      indicators:parse(latest.indicators_json),dataQuality:parse(latest.quality_json),book:parse(latest.book_json),
+      entryObservedAt:latest.entry_observed_at_ms?new Date(Number(latest.entry_observed_at_ms)).toISOString():null,
+      markouts:{
+        fiveMinuteNetBpsFee40:latest.markout_5m_net_bps_fee40,
+        fifteenMinuteNetBpsFee40:latest.markout_15m_net_bps_fee40,
+        sixtyMinuteNetBpsFee40:latest.markout_60m_net_bps_fee40,
+        sixtyMinuteActualElapsedMs:latest.markout_60m_actual_elapsed_ms
+      }
+    }:null,
+    performance:stats||{},referenceNotionalIrt:TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT,
+    feeScenariosBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS,
+    execution:{paperOnly:true,liveTradingEnabled:false,accountApiUsed:false,exchangeOrdersCreated:0,fundsMoved:false}
+  };
 }
 
 export function isTabdealFiveMinuteEvaluationDue(latestClosedMinuteOpenMs) {
@@ -1841,10 +2161,11 @@ export function shouldRunTabdealDailyRetention(event, nowMs = Date.now()) {
 
 async function runTabdealPaperRetention(env, nowMs = Date.now()) {
   const cutoff = nowMs - 30 * 24 * 60 * 60_000;
-  const result = await env.DB.prepare(
-    "DELETE FROM tabdeal_local_paper_signals WHERE candle_open_ms < ?"
-  ).bind(cutoff).run();
-  return Number(result.meta?.changes || 0);
+  const [usdt,irt] = await Promise.all([
+    env.DB.prepare("DELETE FROM tabdeal_local_paper_signals WHERE candle_open_ms < ?").bind(cutoff).run(),
+    env.DB.prepare("DELETE FROM tabdeal_irt_local_paper_signals WHERE candle_open_ms < ?").bind(cutoff).run()
+  ]);
+  return Number(usdt.meta?.changes || 0)+Number(irt.meta?.changes || 0);
 }
 
 
@@ -1931,6 +2252,21 @@ export default {
       }
       const result = await runTabdealCloudflareReadOnlyAuthDiagnostic(env);
       return json(result, result.status === "signed_account_read_confirmed" ? 200 : 503);
+    }
+    if (url.pathname === "/market-data/irt-health") {
+      const symbol=String(url.searchParams.get("symbol")||TABDEAL_IRT_PAPER_WATCHLIST[0]).trim().toUpperCase();
+      if(!TABDEAL_IRT_PAPER_WATCHLIST.includes(symbol))return json({error:"symbol_not_allowlisted"},400);
+      try{return json({provider:"TABDEAL",market:"SPOT",symbol,quoteAsset:"IRT",quoteUnit:"TOMAN",
+        ...await readTabdealTradeCaptureHealth(env,symbol)});}
+      catch{return json({provider:"TABDEAL",market:"SPOT",symbol,quoteAsset:"IRT",quoteUnit:"TOMAN",
+        status:"unavailable",captureReady:false},503);}
+    }
+    if (url.pathname === "/market-data/irt-paper") {
+      const symbol=String(url.searchParams.get("symbol")||TABDEAL_IRT_PAPER_WATCHLIST[0]).trim().toUpperCase();
+      if(!TABDEAL_IRT_PAPER_WATCHLIST.includes(symbol))return json({error:"symbol_not_allowlisted"},400);
+      try{return json(await readTabdealIrtLocalPaperSummary(env,symbol));}
+      catch{return json({provider:"TABDEAL",market:"SPOT",symbol,quoteAsset:"IRT",quoteUnit:"TOMAN",
+        status:"unavailable",execution:{paperOnly:true,liveTradingEnabled:false,exchangeOrdersCreated:0}},503);}
     }
     if (url.pathname === "/market-data/health") {
       const symbol = String(url.searchParams.get("symbol") || TRADE_STREAM_SYMBOL).trim().toUpperCase();
@@ -2068,6 +2404,31 @@ export default {
         }
       });
       await Promise.allSettled(symbolTasks);
+    }
+    // One IRT canary is captured separately: no IRT balance, notional or PnL enters the USDT bot.
+    for(const symbol of TABDEAL_IRT_PAPER_WATCHLIST){
+      try{
+        const poll=await pollTabdealSpotTrades(env,{symbol,allowedSymbols:TABDEAL_IRT_PAPER_WATCHLIST});
+        if(!["captured","no_new_trades","stale_latest_trade"].includes(poll.status)){
+          console.warn("TABDEAL_IRT_LOCAL_PAPER_POLL_SKIPPED",JSON.stringify({symbol,pollStatus:poll.status}));
+          continue;
+        }
+        if(shouldRunTabdealPaperBot(event)){
+          const result=await runTabdealLocalIrtPaperCapture(env,{symbol,allowedSymbols:TABDEAL_IRT_PAPER_WATCHLIST});
+          const routineSkips=["awaiting_five_minute_close","five_minute_candle_already_evaluated","five_minute_evaluation_candle_too_old"];
+          if(!routineSkips.includes(result.reason)){
+            console.info("TABDEAL_IRT_LOCAL_PAPER_EVALUATION "+JSON.stringify({
+              symbol,quoteUnit:"TOMAN",status:result.status,signal:result.signal||"WAIT",
+              reason:result.reason||null,paperEntryRecorded:result.paper?.eligibleEntryRecorded===true,
+              liveTradingEnabled:false,exchangeOrdersCreated:0
+            }));
+          }
+        }
+      }catch(error){
+        console.error("tabdeal_irt_local_paper_capture_failed",JSON.stringify({
+          symbol,error:String(error?.message||error).slice(0,160)
+        }));
+      }
     }
     if (shouldRunTabdealDailyRetention(event)) {
       try {
