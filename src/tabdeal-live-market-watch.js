@@ -929,7 +929,8 @@ export function summarizeTabdealLiveWatch({
     history:{
       retainedBarsPerSymbol:TABDEAL_LIVE_WATCH_POLICY.retainedBars,
       symbolsWithMinuteHistory:Object.keys(state.barsBySymbol||{}).length,
-      restoredSymbols:Number(state.historyRestoredSymbols)||0
+      restoredSymbols:Number(state.historyRestoredSymbols)||0,
+      readiness:buildHistoryReadiness({markets:universe.markets,state,nowMs})
     },
     safety:{publicWebsocketOnly:true,privateCredentialsUsed:false,accountDataRead:false,
       privateEndpointsUsed:false,exchangeOrdersPlaced:0,fundsMoved:false,
