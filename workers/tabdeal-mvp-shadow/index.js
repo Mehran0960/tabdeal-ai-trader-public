@@ -808,6 +808,104 @@ export async function persistTabdealRecentTradeBackfill(env, rows, capturedAtMs,
   return statements.length;
 }
 
+
+export async function fillTabdealNoTradeMinutesSinceLastPoll(env, {
+  symbol = TRADE_STREAM_SYMBOL,
+  state,
+  capturedAtMs = Date.now(),
+  continuityEpoch = Number(state?.continuity_epoch || 0),
+  latestTradeTimeMs = Number(state?.last_trade_time_ms)
+} = {}) {
+  const priorPollAtMs = Number(state?.last_successful_poll_at_ms);
+  const pollGapMs = capturedAtMs - priorPollAtMs;
+  if (!Number.isSafeInteger(priorPollAtMs) || priorPollAtMs <= 0 ||
+      !Number.isSafeInteger(capturedAtMs) || capturedAtMs <= priorPollAtMs ||
+      pollGapMs > 90_000 || pollGapMs < 0 ||
+      !Number.isSafeInteger(continuityEpoch) || continuityEpoch < 0 ||
+      !Number.isSafeInteger(latestTradeTimeMs) || latestTradeTimeMs <= 0 ||
+      latestTradeTimeMs > capturedAtMs + 5_000) {
+    return {status: "skipped", barsAdded: 0, barsClosed: 0};
+  }
+
+  // Every successful poll has already persisted all newly observed trade IDs.
+  // We may therefore fill only the minute containing the prior successful poll
+  // and subsequent completed minutes, never a wider outage/recovery interval.
+  const firstMinuteOpenMs = Math.floor(priorPollAtMs / TRADE_CANDLE_MS) * TRADE_CANDLE_MS;
+  const lastCompletedMinuteOpenMs =
+    Math.floor(capturedAtMs / TRADE_CANDLE_MS) * TRADE_CANDLE_MS - TRADE_CANDLE_MS;
+  if (lastCompletedMinuteOpenMs < firstMinuteOpenMs ||
+      lastCompletedMinuteOpenMs - firstMinuteOpenMs > 2 * TRADE_CANDLE_MS) {
+    return {status: "not_due", barsAdded: 0, barsClosed: 0};
+  }
+
+  const previous = await env.DB.prepare(
+    "SELECT minute_open_ms,close_price,continuity_epoch,coverage_status,is_closed " +
+    "FROM tabdeal_spot_candles_1m WHERE symbol=? AND minute_open_ms=?"
+  ).bind(symbol, firstMinuteOpenMs - TRADE_CANDLE_MS).first();
+  const previousClose = Number(previous?.close_price);
+  if (!previous || Number(previous.minute_open_ms) !== firstMinuteOpenMs - TRADE_CANDLE_MS ||
+      Number(previous.continuity_epoch) !== continuityEpoch ||
+      !["complete", "no_trade"].includes(previous.coverage_status) ||
+      Number(previous.is_closed) !== 1 || !Number.isFinite(previousClose) || previousClose <= 0) {
+    return {status: "blocked_no_contiguous_anchor", barsAdded: 0, barsClosed: 0};
+  }
+
+  const existingResult = await env.DB.prepare(
+    "SELECT minute_open_ms,close_price,continuity_epoch,coverage_status,is_closed " +
+    "FROM tabdeal_spot_candles_1m WHERE symbol=? AND minute_open_ms>=? " +
+    "AND minute_open_ms<=? ORDER BY minute_open_ms"
+  ).bind(symbol, firstMinuteOpenMs, lastCompletedMinuteOpenMs).all();
+  const existingByMinute = new Map((existingResult.results || [])
+    .map(row => [Number(row.minute_open_ms), row]));
+  const statements = [];
+  let carriedClose = previousClose;
+  let barsAdded = 0;
+  let barsClosed = 0;
+
+  for (let minuteOpenMs = firstMinuteOpenMs;
+       minuteOpenMs <= lastCompletedMinuteOpenMs;
+       minuteOpenMs += TRADE_CANDLE_MS) {
+    const existing = existingByMinute.get(minuteOpenMs);
+    if (existing) {
+      const close = Number(existing.close_price);
+      if (Number(existing.continuity_epoch) !== continuityEpoch ||
+          !["complete", "no_trade"].includes(existing.coverage_status) ||
+          !Number.isFinite(close) || close <= 0) {
+        return {status: "blocked_existing_candle_conflict", barsAdded: 0, barsClosed: 0};
+      }
+      carriedClose = close;
+      if (Number(existing.is_closed) !== 1) {
+        statements.push(env.DB.prepare(
+          "UPDATE tabdeal_spot_candles_1m SET is_closed=1,updated_at_ms=? " +
+          "WHERE symbol=? AND minute_open_ms=? AND continuity_epoch=? AND is_closed=0"
+        ).bind(capturedAtMs, symbol, minuteOpenMs, continuityEpoch));
+        barsClosed++;
+      }
+      continue;
+    }
+
+    statements.push(env.DB.prepare(
+      "INSERT OR IGNORE INTO tabdeal_spot_candles_1m " +
+      "(symbol,minute_open_ms,open_price,high_price,low_price,close_price,base_volume,quote_volume," +
+      "trade_count,first_trade_time_ms,last_trade_time_ms,first_trade_id,last_trade_id," +
+      "continuity_epoch,coverage_status,is_closed,updated_at_ms) " +
+      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    ).bind(
+      symbol, minuteOpenMs, String(carriedClose), String(carriedClose), String(carriedClose),
+      String(carriedClose), "0", "0", 0, 0, 0, "", "", continuityEpoch,
+      "no_trade", 1, capturedAtMs
+    ));
+    barsAdded++;
+  }
+
+  if (statements.length) await env.DB.batch(statements);
+  return {
+    status: statements.length ? "reconciled" : "already_contiguous",
+    barsAdded,
+    barsClosed
+  };
+}
+
 export function mergeTabdealTradeCandle(existing, incoming) {
   if (!existing) return {...incoming};
   if (Number(existing.continuity_epoch) !== Number(incoming.continuity_epoch) ||
@@ -944,7 +1042,15 @@ export async function pollTabdealSpotTrades(env, {
         last_error_code: null, updated_at_ms: capturedAtMs
       };
       await saveTradeCaptureState(env, values, lockToken, symbol);
-      return {status: values.last_poll_status, newTradeCount: 0, barsUpdated: 0, ordersPlaced: 0};
+      const quietBars = await fillTabdealNoTradeMinutesSinceLastPoll(env, {
+        symbol, state, capturedAtMs, continuityEpoch: values.continuity_epoch,
+        latestTradeTimeMs: Number(state.last_trade_time_ms)
+      });
+      return {
+        status: values.last_poll_status, newTradeCount: 0,
+        barsUpdated: quietBars.barsAdded + quietBars.barsClosed,
+        noTradeBarsAdded: quietBars.barsAdded, ordersPlaced: 0
+      };
     }
 
     const latest = trades.at(-1);
@@ -961,7 +1067,16 @@ export async function pollTabdealSpotTrades(env, {
       const backfilledBars = await persistTabdealRecentTradeBackfill(
         env, trades, capturedAtMs, values.continuity_epoch, lockToken, state, symbol
       );
-      return {status: values.last_poll_status, newTradeCount: 0, barsUpdated: backfilledBars, recentBackfillBars: backfilledBars, ordersPlaced: 0};
+      const quietBars = await fillTabdealNoTradeMinutesSinceLastPoll(env, {
+        symbol, state, capturedAtMs, continuityEpoch: values.continuity_epoch,
+        latestTradeTimeMs: values.last_trade_time_ms
+      });
+      return {
+        status: values.last_poll_status, newTradeCount: 0,
+        barsUpdated: backfilledBars + quietBars.barsAdded + quietBars.barsClosed,
+        recentBackfillBars: backfilledBars, noTradeBarsAdded: quietBars.barsAdded,
+        ordersPlaced: 0
+      };
     }
 
     const coverage = assessTabdealTradePageCoverage(trades, state);
@@ -1051,6 +1166,10 @@ export async function pollTabdealSpotTrades(env, {
     const backfilledBars = await persistTabdealRecentTradeBackfill(
       env, trades, capturedAtMs, values.continuity_epoch, lockToken, state, symbol
     );
+    const quietBars = await fillTabdealNoTradeMinutesSinceLastPoll(env, {
+      symbol, state, capturedAtMs, continuityEpoch: values.continuity_epoch,
+      latestTradeTimeMs: values.last_trade_time_ms
+    });
 
     if (new Date(capturedAtMs).getUTCHours() === 3 && new Date(capturedAtMs).getUTCMinutes() === 0) {
       await env.DB.prepare(
@@ -1059,8 +1178,9 @@ export async function pollTabdealSpotTrades(env, {
     }
     return {
       status: values.last_poll_status, newTradeCount: newTrades.length,
-      eligibleTradeCount: eligibleTrades.length, barsUpdated: buckets.length + backfilledBars,
-      recentBackfillBars: backfilledBars, ordersPlaced: 0
+      eligibleTradeCount: eligibleTrades.length,
+      barsUpdated: buckets.length + backfilledBars + quietBars.barsAdded + quietBars.barsClosed,
+      recentBackfillBars: backfilledBars, noTradeBarsAdded: quietBars.barsAdded, ordersPlaced: 0
     };
   } catch (error) {
     const message = String(error?.message || "");
