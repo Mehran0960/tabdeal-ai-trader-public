@@ -61,3 +61,11 @@ No configuration can guarantee that quota limits will never be reached. Provider
 - A daily usage snapshot after repairs showed 2,084,994 rows read and 30,298 rows written at the time of measurement (41.7% and 30.3% of the Free daily limits). The audit's broad diagnostic scans contributed materially to measured reads; normal recent Worker poll queries were much smaller. Do not extrapolate the diagnostic burst as normal daily bot usage.
 - The repaired BTC Paper evaluation was data-usable and returned `WAIT` because trend alignment was absent. Live execution remains disabled pending the existing prospective strategy and execution gates.
 
+
+
+## Final post-repair snapshot — 2026-11-29 10:00 UTC
+
+- Production D1 verification confirmed all seven configured local Spot symbols have exactly 240 closed 1-minute candles with zero minute gaps and zero epoch gaps in the rolling Paper window. The no-trade bars use only a verified prior close and carry zero trade volume.
+- D1 database size: 10,125,312 bytes (about 9.66 MiB). Daily D1 usage: 2,203,043 rows read (44.1% of the 5 million allowance) and 32,617 rows written (32.6% of the 100,000 allowance).
+- Observability usage: 4,170 events (2.1% of the 200,000 daily allowance); Free-plan status remains `normal`.
+- The 09:56/10:00 usage snapshot includes the earlier broad diagnostic scans used to isolate the candle defect; do not model those as recurring bot usage. Continue watching the 70% early-warning threshold rather than reducing the core one-minute market poll cadence.
