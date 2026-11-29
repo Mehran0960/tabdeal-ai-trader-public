@@ -327,6 +327,8 @@ test("reports 16-minute and 60-minute readiness separately for IRT and USDT",()=
     assert.equal(readiness.byQuoteAsset[quote].symbolsWith61ContiguousBars,5);
     assert.equal(readiness.byQuoteAsset[quote].symbolsReadyFor15mWatch,5);
     assert.equal(readiness.byQuoteAsset[quote].symbolsReadyFor60mFamilies,5);
+    assert.equal(readiness.byQuoteAsset[quote].symbolsReadyFor15mLiquidityQualification,5);
+    assert.equal(readiness.byQuoteAsset[quote].symbolsReadyFor60mLiquidityQualification,5);
   }
   assert.equal(readiness.usdtIrtBridge.ready,true);
 });
@@ -470,6 +472,9 @@ test("evaluates USDT and IRT markets in separate quote groups with native Toman 
     "usdt_irt_bridge_unavailable_or_stale"
   ));
   assert.equal(noBridge.candidates.length,0);
+  assert.equal(noBridge.historyReadiness.byQuoteAsset.IRT.symbolsReadyFor15mWatch,5);
+  assert.equal(noBridge.historyReadiness.byQuoteAsset.IRT.symbolsReadyFor15mLiquidityQualification,0);
+  assert.equal(noBridge.historyReadiness.byQuoteAsset.IRT.blockers.staleOrWideUsdtIrtBridge,5);
 });
 
 test("captures the complete point-in-time Spot universe with real filters and local book evidence",()=>{
