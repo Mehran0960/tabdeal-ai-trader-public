@@ -508,14 +508,14 @@ test("OCO submission reconciles before posting and never repeats an uncertain PO
   assert.equal(calls.filter(call => call.method === "POST").length, 1);
 });
 
-test("OCO cancellation requires owner approval but remains available with kill switch active", async () => {
+test("OCO cancellation requires the standing mandate but remains available with kill switch active", async () => {
   let calls = 0;
   const guarded = createTabdealSpotExecutionClient({
     ...credentials, fetchImpl: async () => { calls++; throw new Error("must not be called"); }
   });
   await assert.rejects(guarded.cancelOcoOrder({
     symbol: "BTCUSDT", orderListId: 7
-  }), /cancel_owner_approval_required/);
+  }), /cancel_standing_authorization_required/);
   const approved = createTabdealSpotExecutionClient({
     ...credentials, ownerAuthorization: {status: "granted", scope: ["BUY", "SELL"], perOrderConfirmationRequired: false}, liveTradingEnabled: false, killSwitch: true,
     fetchImpl: async (_url, options) => {
