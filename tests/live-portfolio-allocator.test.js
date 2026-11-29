@@ -180,7 +180,7 @@ test("rounds quantity down to LOT_SIZE and verifies PRICE_FILTER tick alignment"
   assert.equal(valid.status,"sizing_plan_ready");
   assert.equal((Number(valid.plan.quantity)%0.003)<1e-8,true);
   const badTick=allocateTabdealSpotEntry({
-    mandate,portfolio:portfolio(),candidates:[candidate({limitPrice:100.051,tickSize:"0.01"})],nowMs:NOW
+    mandate,portfolio:portfolio(),candidates:[candidate({bestBid:100,bestAsk:100.01,limitPrice:100.051,tickSize:"0.01",spreadBps:1})],nowMs:NOW
   });
   assert.equal(badTick.reason,"no_candidate_passed_all_entry_gates");
   assert.equal(badTick.evaluatedCandidates[0].reason,"limit_price_not_aligned_to_tick");
