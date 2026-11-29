@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   read-only-account-audit:
-    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && (github.event_name == 'push' || inputs.confirm_read_only == true)
+    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.confirm_read_only == true)
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
