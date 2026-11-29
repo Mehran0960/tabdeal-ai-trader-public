@@ -277,6 +277,44 @@ test("retains two hours of full-market bars and discovers independent momentum, 
   assert.equal(result.tradeAuthorized,false);
 });
 
+test("reports 16-minute and 60-minute readiness separately for IRT and USDT",()=>{
+  const bases=["BTC","ETH","SOL","XRP","DOGE"];
+  const markets=[];
+  const state=createTabdealLiveWatchState(null,{nowMs:NOW});
+  for(const quote of ["USDT","IRT"]){
+    for(let index=0;index<bases.length;index++){
+      const base=bases[index],symbol=base+quote,start=quote==="IRT"?18_000_000:50_000;
+      markets.push(market(symbol,base,quote));
+      state.barsBySymbol[symbol]=Array.from({length:61},(_,barIndex)=>{
+        const close=start*(1+barIndex*0.0001);
+        return {time:NOW-60*INTERVAL+barIndex*INTERVAL,
+          open:close,high:close,low:close,close,updateCount:10};
+      });
+      state.latestBooks[symbol]={
+        receivedAtMs:NOW-1000,eventTimeMs:NOW-1500,
+        bestBid:start*1.001,bestAsk:start*1.0012,midPrice:start*1.0011,
+        spreadBps:2,bidDepthTop5Quote:quote==="IRT"?500_000_000:50_000,
+        askDepthTop5Quote:quote==="IRT"?500_000_000:50_000
+      };
+    }
+  }
+  markets.push(market("USDTIRT","USDT","IRT"));
+  state.latestBooks.USDTIRT={
+    receivedAtMs:NOW-1000,eventTimeMs:NOW-1500,
+    bestBid:299_950,bestAsk:300_050,midPrice:300_000,spreadBps:3.333,
+    bidDepthTop5Quote:3_000_000_000,askDepthTop5Quote:3_000_000_000
+  };
+  const readiness=evaluateTabdealRelativeWatch({state,markets,nowMs:NOW}).historyReadiness;
+  for(const quote of ["IRT","USDT"]){
+    assert.equal(readiness.byQuoteAsset[quote].symbolCount,5);
+    assert.equal(readiness.byQuoteAsset[quote].symbolsWith16ContiguousBars,5);
+    assert.equal(readiness.byQuoteAsset[quote].symbolsWith61ContiguousBars,5);
+    assert.equal(readiness.byQuoteAsset[quote].symbolsReadyFor15mWatch,5);
+    assert.equal(readiness.byQuoteAsset[quote].symbolsReadyFor60mFamilies,5);
+  }
+  assert.equal(readiness.usdtIrtBridge.ready,true);
+});
+
 test("does not produce watch candidates while data is warming up or books are stale",()=>{
   const markets=[market("BTCUSDT","BTC"),market("ETHUSDT","ETH"),market("SOLUSDT","SOL"),
     market("XRPUSDT","XRP"),market("DOGEUSDT","DOGE")];
@@ -284,6 +322,10 @@ test("does not produce watch candidates while data is warming up or books are st
   const warming=evaluateTabdealRelativeWatch({state,markets,nowMs:NOW});
   assert.equal(warming.status,"warming_up");
   assert.equal(warming.tradeAuthorized,false);
+  assert.equal(warming.historyReadiness.byQuoteAsset.USDT.symbolCount,5);
+  assert.equal(warming.historyReadiness.byQuoteAsset.USDT.symbolsWith16ContiguousBars,0);
+  assert.equal(warming.historyReadiness.byQuoteAsset.USDT.symbolsReadyFor15mWatch,0);
+  assert.equal(warming.historyReadiness.byQuoteAsset.USDT.blockers.missingMinuteHistory,5);
 });
 
 test("summarizes live coverage and guarantees that the watcher itself places no orders",()=>{
@@ -300,6 +342,9 @@ test("summarizes live coverage and guarantees that the watcher itself places no 
   assert.equal(report.safety.exchangeOrdersPlaced,0);
   assert.equal(report.safety.liveTradingEnabled,false);
   assert.equal(report.source.bookSemantics,"unverified_snapshot_or_delta");
+  assert.equal(report.history.readiness.byQuoteAsset.USDT.symbolCount,2);
+  assert.equal(report.history.readiness.minimumBarsFor15mWatch,16);
+  assert.equal(report.history.readiness.minimumBarsFor60mFamilies,61);
 });
 
 
