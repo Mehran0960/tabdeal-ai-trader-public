@@ -639,17 +639,44 @@ export function evaluateTabdealRelativeWatch({
     const addDiscoveryCandidate=(row,family,signalStrengthBps)=>{
       const estimatedRoundTripFrictionBps=
         2*(Number(feeBpsPerOrder)+Number(slippageBpsPerOrder))+Number(row.spreadBps);
+      const spreadGatePassed=row.spreadBps<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps;
+      const bidDepthGatePassed=row.bidDepthTop5Quote>=row.minimumDepthTop5Quote;
+      const askDepthGatePassed=row.askDepthTop5Quote>=row.minimumDepthTop5Quote;
+      const bookQualityGatePassed=spreadGatePassed&&bidDepthGatePassed&&askDepthGatePassed;
+      const blockedReasons=[];
+      if(!spreadGatePassed)blockedReasons.push("spread_above_discovery_gate");
+      if(!bidDepthGatePassed)blockedReasons.push("bid_depth_below_discovery_gate");
+      if(!askDepthGatePassed)blockedReasons.push("ask_depth_below_discovery_gate");
       const candidate={
         family,symbol:row.symbol,asset:row.asset,quoteUnit,
         quoteUnitVerified:row.quoteUnitVerified,
         classification:row.quoteUnitVerified
           ?"provisional_multi_family_watch_candidate":"observation_only_unverified_quote_unit",
+        marketQualityStatus:bookQualityGatePassed?"book_quality_passed":"blocked_book_quality",
+        executionReadiness:{
+          freshBook:true,
+          marketRulesReady:row.marketRulesReady===true,
+          quoteBridgeReady:quoteUnit!=="IRT"||
+            (Number.isFinite(row.fxBridgeBookAgeMs)&&
+             row.fxBridgeBookAgeMs>=0&&row.fxBridgeBookAgeMs<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs&&
+             Number.isFinite(row.fxBridgeSpreadBps)&&
+             row.fxBridgeSpreadBps<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps),
+          spreadGatePassed,
+          bidDepthGatePassed,
+          askDepthGatePassed,
+          bookQualityGatePassed,
+          blockedReasons
+        },
         signalStrengthBps:Number(signalStrengthBps),
         recentMoveToCostRatioHistoricalOnly:Number(signalStrengthBps)/Math.max(1,estimatedRoundTripFrictionBps),
         estimatedRoundTripFrictionBps,
         spreadBps:row.spreadBps,
         bidDepthTopFiveQuote:row.bidDepthTop5Quote,
         askDepthTopFiveQuote:row.askDepthTop5Quote,
+        minimumDepthTopFiveQuote:row.minimumDepthTop5Quote,
+        bidDepthTopFiveUsdtEquivalent:row.bidDepthEquivalentUsdt,
+        askDepthTopFiveUsdtEquivalent:row.askDepthEquivalentUsdt,
+        minimumDepthTopFiveUsdtEquivalent:TABDEAL_LIVE_WATCH_POLICY.minimumTopFiveDepthUsdt,
         oneMinuteReturnBps:row.oneMinuteReturnBps,
         fiveMinuteReturnBps:row.fiveMinuteReturnBps,
         fifteenMinuteReturnBps:row.fifteenMinuteReturnBps,
@@ -664,7 +691,10 @@ export function evaluateTabdealRelativeWatch({
       if(row.quoteUnitVerified)discoveryCandidates.push(candidate);
       else observationOnlyDiscoveryCandidates.push(candidate);
     };
-    for(const row of liquidRows){
+    // Discovery is deliberately broader than execution qualification. Keep
+    // raw opportunities visible even when spread or top-five depth currently
+    // blocks an entry; the candidate carries explicit blocker flags below.
+    for(const row of rows){
       if(row.fifteenMinuteReturnBps>=TABDEAL_LIVE_WATCH_POLICY.minimumMomentum15mBps&&
          row.relativeZScore>=TABDEAL_LIVE_WATCH_POLICY.minimumRelativeZScore&&
          row.fiveMinuteReturnBps>0&&row.oneMinuteReturnBps>0){
@@ -762,6 +792,10 @@ export function evaluateTabdealRelativeWatch({
     counts[quote]=(counts[quote]||0)+1;
     return counts;
   },{});
+  const discoveryCandidateMarketQualityCounts={
+    bookQualityPassed:boundedDiscovery.filter(row=>row.executionReadiness?.bookQualityGatePassed===true).length,
+    blockedByBookQuality:boundedDiscovery.filter(row=>row.executionReadiness?.bookQualityGatePassed!==true).length
+  };
   const primary=candidates[0]||null;
   const anyWarm=groupResults.length>0;
   return {
@@ -778,6 +812,7 @@ export function evaluateTabdealRelativeWatch({
     observationOnlyCandidates,
     discoveryCandidateCount:boundedDiscovery.length,
     discoveryCandidateQuoteCounts,
+    discoveryCandidateMarketQualityCounts,
     observationOnlyDiscoveryCandidateCount:boundedObservationOnlyDiscovery.length,
     discoveryCandidates:boundedDiscovery,
     observationOnlyDiscoveryCandidates:boundedObservationOnlyDiscovery,
@@ -875,6 +910,18 @@ export function buildTabdealPointInTimeMarketSnapshot({
     family:row.family??null,symbol:row.symbol??null,asset:row.asset??null,
     quoteUnit:row.quoteUnit??null,quoteUnitVerified:row.quoteUnitVerified===true,
     classification:row.classification??null,
+    marketQualityStatus:row.marketQualityStatus??null,
+    executionReadiness:isRecord(row.executionReadiness)?{
+      freshBook:row.executionReadiness.freshBook===true,
+      marketRulesReady:row.executionReadiness.marketRulesReady===true,
+      quoteBridgeReady:row.executionReadiness.quoteBridgeReady===true,
+      spreadGatePassed:row.executionReadiness.spreadGatePassed===true,
+      bidDepthGatePassed:row.executionReadiness.bidDepthGatePassed===true,
+      askDepthGatePassed:row.executionReadiness.askDepthGatePassed===true,
+      bookQualityGatePassed:row.executionReadiness.bookQualityGatePassed===true,
+      blockedReasons:Array.isArray(row.executionReadiness.blockedReasons)
+        ?row.executionReadiness.blockedReasons.slice(0,8):[]
+    }:null,
     signalStrengthBps:finiteOrNull(row.signalStrengthBps),
     recentMoveToCostRatioHistoricalOnly:finiteOrNull(row.recentMoveToCostRatioHistoricalOnly),
     estimatedRoundTripFrictionBps:finiteOrNull(row.estimatedRoundTripFrictionBps),
@@ -929,6 +976,8 @@ export function buildTabdealPointInTimeMarketSnapshot({
         ?evaluation.discoveryCandidates.map(cleanDiscoveryCandidate):[],
       discoveryCandidateQuoteCounts:isRecord(evaluation.discoveryCandidateQuoteCounts)
         ?evaluation.discoveryCandidateQuoteCounts:{},
+      discoveryCandidateMarketQualityCounts:isRecord(evaluation.discoveryCandidateMarketQualityCounts)
+        ?evaluation.discoveryCandidateMarketQualityCounts:{},
       observationOnlyDiscoveryCandidates:Array.isArray(evaluation.observationOnlyDiscoveryCandidates)
         ?evaluation.observationOnlyDiscoveryCandidates.map(cleanDiscoveryCandidate):[],
       historyReadiness:evaluation.historyReadiness??null,
