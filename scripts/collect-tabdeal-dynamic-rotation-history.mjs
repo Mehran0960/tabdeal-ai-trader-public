@@ -54,16 +54,20 @@ async function main(){
   });
   const bookCandidates=rankTabdealLocalLiquidityCandidates({
     universe:capture.universe,books:capture.snapshot.tabdealBooks,
-    capturedAtMs:Date.parse(capture.snapshot.capturedAt),maxBookCandidates:60
+    capturedAtMs:Date.parse(capture.snapshot.capturedAt),maxBookCandidates:200
   });
+  // Sample local five-minute activity across the full supported USDT Spot universe.
+  // This remains a serial public-GET research scan; only the 200 strongest book candidates
+  // are allowed into the joined liquidity/activity shortlist below.
+  const activitySymbols=capture.universe.markets.map(row=>row.symbol);
   const tradeActivityCapture=await collectTabdealRecentTradeActivity({
-    symbols:bookCandidates.candidates.map(row=>row.symbol),
-    requestSpacingMs:100,timeoutMs:8_000,maxRetries:2
+    symbols:activitySymbols,
+    requestSpacingMs:200,timeoutMs:8_000,maxRetries:2
   });
   const watchlist=buildTabdealDynamicSpotWatchlist({
     universe:capture.universe,books:capture.snapshot.tabdealBooks,
     tradeActivity:tradeActivityCapture.activities,
-    capturedAtMs:Date.now(),maxSymbols:20,maxBookCandidates:60
+    capturedAtMs:Date.now(),maxSymbols:20,maxBookCandidates:200
   });
   const watchlistPath=path.join(stateDir,"latest-watchlist.json");
   await writeFile(watchlistPath,JSON.stringify(watchlist,null,2)+"\n","utf8");
