@@ -322,3 +322,12 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - The persistent Paper portfolio is run immediately after a new symbol evaluation is recorded, in addition to the normal five-minute cadence. Existing data-quality, fee, spread, depth, signal-age and risk gates are unchanged.
 - Production Worker v27 is active at 100%; CI passed. D1 and three secret bindings, 100% observability sampling, invocation logs, and the every-minute Cron were verified after upload. Live trading remains disabled.
 - Cloudflare D1 usage and other projects' schedules were audited; current consumption did not justify reducing Goushibaaz or OfferChin resources.
+
+
+## Worker v28 and restored BTC/ETH coverage — 2026-11-29
+
+- Recovered 13 missing minute bars in the recent 240-minute windows of BTCUSDT and ETHUSDT through the existing recent-trade backfill, using exchange trade history; both windows now have 240 closed bars and a single continuity epoch.
+- Kept the 5-minute Paper evaluation window bounded by the most recent eligible closed candle, with a 120-second maximum delay.
+- Updated data-quality classification so a verified terminal `no_trade` candle is acceptable only when the full 240-minute window is continuous, the last actual trade is fresh, the 60-minute and 15-minute trade-count thresholds pass, and the 60/240-minute no-trade ratios remain within 75%.
+- Added a unit test for a verified terminal no-trade bar. CI passed. Worker v28 is active at 100% traffic with DB/secrets, 100% logs, and per-minute Cron preserved.
+- Paper only; no live orders, balances, or account permissions were changed.
