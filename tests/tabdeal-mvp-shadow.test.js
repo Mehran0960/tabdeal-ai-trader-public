@@ -7,7 +7,7 @@ import {
   pollTabdealSpotTrades, shouldRunTabdealDailyRetention,
   shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue,
   readTabdealDynamicPaperSymbols, validateTabdealDynamicPaperWatchlist,
-  resetTabdealDynamicPaperWatchlistCacheForTests
+  resetTabdealDynamicPaperWatchlistCacheForTests, buildTabdealPaperCanaryWatchlist
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
 const interval = 4 * 60 * 60 * 1000;
@@ -56,6 +56,24 @@ test("dynamic Paper watchlist fails closed on expired, untrusted or incomplete f
   assert.deepEqual(validateTabdealDynamicPaperWatchlist({...good, safety: {...good.safety, executionAllowed: true}}, nowMs), []);
   assert.deepEqual(validateTabdealDynamicPaperWatchlist({...good, validUntil: new Date(nowMs - 1).toISOString()}, nowMs), []);
   assert.deepEqual(validateTabdealDynamicPaperWatchlist({...good, generatedAt: new Date(nowMs - 9 * 60 * 60_000).toISOString()}, nowMs), []);
+});
+
+test("Paper canary preserves an open dynamic position before rotating fresh candidates", () => {
+  const symbols = buildTabdealPaperCanaryWatchlist({
+    dynamicSymbols: ["AVAXUSDT", "ADAUSDT"],
+    openPositionSymbol: "SUIUSDT"
+  });
+  assert.deepEqual(symbols.slice(0, TABDEAL_PAPER_WATCHLIST.length), TABDEAL_PAPER_WATCHLIST);
+  assert.deepEqual(symbols.slice(TABDEAL_PAPER_WATCHLIST.length), ["SUIUSDT", "AVAXUSDT"]);
+  assert.equal(symbols.length, TABDEAL_PAPER_WATCHLIST.length + 2);
+});
+
+test("Paper canary ignores an invalid or non-USDT open position identifier", () => {
+  const symbols = buildTabdealPaperCanaryWatchlist({
+    dynamicSymbols: ["SUIUSDT", "AVAXUSDT"],
+    openPositionSymbol: "SUIIRT"
+  });
+  assert.deepEqual(symbols.slice(TABDEAL_PAPER_WATCHLIST.length), ["SUIUSDT", "AVAXUSDT"]);
 });
 
 test("dynamic Paper watchlist loader caches valid entries and falls back to fresh cached symbols on fetch failure", async () => {
