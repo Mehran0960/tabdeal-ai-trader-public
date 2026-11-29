@@ -227,3 +227,12 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - Within each quote-unit group, it now emits every asset that passes the pre-registered provisional relative-value/reversal/liquidity criteria, not only the single most underperforming target. The legacy `candidate` property remains the highest-ranked candidate for backwards compatibility; `candidates` and each `quoteGroups[].candidates` carry the full qualifying set.
 - This is a market-discovery/observation improvement only. All candidates retain `tradeAuthorized:false`; the depth stream still lacks verified snapshot/delta sequence semantics, and the historical five-family tournament had no strategy passing all OOS/FDR/risk gates. It does not activate or authorize orders.
 - The new tests assert that multiple qualifying targets are retained and that valid assets beyond row 20 remain visible. The monitor continues to label recent relative-price gaps as historical observations, not forecasts of future profit.
+
+
+## Dynamic live Spot portfolio allocator — 2026-11-29
+
+- Added `src/live-portfolio-allocator.js`, a pure sizing and eligibility layer. It does not place or cancel orders and is not connected to the live executor.
+- It ranks only explicitly qualified candidates and sizes from the 0.25% per-entry planned-loss limit, 20% total gross exposure, free USDT after entry fees, stop distance and current venue lot/notional/tick filters. It has no project-wide fixed 1.50 USDT cap.
+- It checks freshness, local book semantics, quote-unit verification, data rights, point-in-time universe, exchange Spot rules, spread, signal age, fee/slippage-adjusted edge and open-order state. It rounds quantities down and blocks rather than rounding up below MIN_NOTIONAL.
+- The standing BUY authorization is consumed without per-order confirmation, but the mandate's `automaticLiveTradingEnabled` flag remains required. It remains false until the strategy and execution activation gates pass.
+- The module returns a sizing proposal only. It has no network access and makes no live exchange order. Its tests are included in CI. See [Dynamic live portfolio allocator](DYNAMIC-LIVE-PORTFOLIO-ALLOCATOR.md).
