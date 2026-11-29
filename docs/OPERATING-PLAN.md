@@ -256,3 +256,13 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - Binance turnover and external prices are not used in the ranking. IRT is excluded from this USDT shortlist. Missing/stale/illiquid books are rejected and counted explicitly.
 - The collector writes `data/dynamic-tabdeal-rotation-universe/latest-watchlist.json` on `signal-history`. It is a discovery/Paper watchlist only; the deployed Worker still uses its existing six-symbol candle/Paper allowlist until a separately tested and deployed rotation/coverage consumer is added.
 - No live order path, account endpoint, credential or Cloudflare deployment was added. Existing strategy promotion gates and the standing owner authorization remain unchanged.
+
+
+## Dynamic Tabdeal local liquidity plus actual trade activity — 2026-11-29
+
+- The discovery shortlist first ranks a complete point-in-time set of active Tabdeal USDT Spot markets using only local REST book snapshots: minimum of top-five bid/ask depth, discounted by spread.
+- For the top 60 book-qualified candidates, the collector makes spaced public Tabdeal `GET /trades` requests. A final market must have a fresh last trade (≤3 minutes), at least two trades and at least 100 USDT local quote turnover in the last five minutes.
+- The latest-trade page is unpaginated and capped at 1,000 records. If it is full and the oldest returned trade is still inside the five-minute window, that window is marked incomplete and the market is rejected.
+- Up to 20 active markets are written to `data/dynamic-tabdeal-rotation-universe/latest-watchlist.json` on `signal-history`. The output is discovery/Paper-only and expires after eight hours. Missing/stale activity, non-USDT denomination, incomplete market coverage or insufficient local book depth vetoes the symbol.
+- The deployed Worker still captures trade candles and Paper signals for its six static core markets. The dynamic shortlist is not yet consumed by the Worker; a separately profiled rollout is needed to add symbols without exceeding the Free Worker CPU, subrequest and daily limits.
+- This is market coverage improvement, not a strategy signal or proof of profitability. No live orders, private account reads or fund movements are added.
