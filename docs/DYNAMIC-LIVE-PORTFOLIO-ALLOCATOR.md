@@ -45,3 +45,10 @@ The module is a deterministic calculation layer only. It is not yet wired into t
 - independent monitoring, alerting, kill switch and failure recovery.
 
 A plan that passes the sizing checks is not a forecast or guarantee of profit. The correct result remains no trade when any gate fails.
+
+
+## Standing authorization in the execution client
+
+The Tabdeal execution client now receives the canonical `authorization` object from `config/live-trading-mandate.json` as `ownerAuthorization`. A new BUY requires `status: "granted"`, the `BUY` scope and `perOrderConfirmationRequired: false`; an OCO Spot exit requires the `SELL` scope. Cancellation uses the same standing mandate because it manages an already authorized order and is risk-reducing. No per-order confirmation boolean is used.
+
+This does **not** make live execution active. The client also requires its separate `liveTradingEnabled: true`, `killSwitch: false`, a passing portfolio risk plan, a per-order notional ceiling calculated by the dynamic allocator, and current symbol allowlisting. Defaults remain live-disabled and kill-switched. The current strategy-qualification flag in the canonical mandate remains false.

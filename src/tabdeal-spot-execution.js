@@ -72,7 +72,7 @@ export const TABDEAL_SPOT_EXECUTION_DEFAULTS = Object.freeze({
   allowedSymbols: Object.freeze(["BTCUSDT"]),
   liveTradingEnabled: false,
   killSwitch: true,
-  explicitOwnerApproval: false,
+  ownerAuthorization: null,
   automaticPostRetry: false
 });
 
@@ -282,21 +282,31 @@ function safeOco(data, fallbackListClientOrderId) {
   };
 }
 
+function hasStandingOwnerAuthorization(ownerAuthorization, requiredSide = null) {
+  return record(ownerAuthorization)&&ownerAuthorization.status==="granted"&&
+    ownerAuthorization.perOrderConfirmationRequired===false&&
+    Array.isArray(ownerAuthorization.scope)&&
+    (requiredSide
+      ?ownerAuthorization.scope.includes(requiredSide)
+      :ownerAuthorization.scope.some(side=>side==="BUY"||side==="SELL"));
+}
+
 export function createTabdealSpotExecutionClient({
   apiKey,
   apiSecret,
   fetchImpl = fetch,
   liveTradingEnabled = TABDEAL_SPOT_EXECUTION_DEFAULTS.liveTradingEnabled,
   killSwitch = TABDEAL_SPOT_EXECUTION_DEFAULTS.killSwitch,
-  explicitOwnerApproval = TABDEAL_SPOT_EXECUTION_DEFAULTS.explicitOwnerApproval,
+  ownerAuthorization = TABDEAL_SPOT_EXECUTION_DEFAULTS.ownerAuthorization,
   allowedSymbols = TABDEAL_SPOT_EXECUTION_DEFAULTS.allowedSymbols,
   receiveWindowMs = TABDEAL_SPOT_EXECUTION_DEFAULTS.receiveWindowMs,
   maxOrderNotionalQuote = 0,
   portfolioRiskChecksPassed = false,
   timeoutMs = 8_000
 } = {}) {
-  const assertLiveGate = () => {
-    if (liveTradingEnabled !== true || killSwitch !== false || explicitOwnerApproval !== true) {
+  const assertLiveGate = requiredSide => {
+    if (liveTradingEnabled !== true || killSwitch !== false ||
+        !hasStandingOwnerAuthorization(ownerAuthorization, requiredSide)) {
       fail("tabdeal_live_execution_gate_closed");
     }
     if (portfolioRiskChecksPassed !== true ||
@@ -347,10 +357,12 @@ export function createTabdealSpotExecutionClient({
   };
 
   const assertCancelGate = () => {
-    // Cancellation is risk-reducing and must remain available after the kill
-    // switch disables new entries. It still requires a separately approved
-    // live-pilot configuration and valid credentials.
-    if (explicitOwnerApproval !== true) fail("tabdeal_cancel_owner_approval_required");
+    // Cancellation is risk-reducing and remains available after the kill
+    // switch disables new entries. It requires the standing project mandate,
+    // not a fresh per-order confirmation.
+    if (!hasStandingOwnerAuthorization(ownerAuthorization)) {
+      fail("tabdeal_cancel_standing_authorization_required");
+    }
     if (typeof fetchImpl !== "function") fail("tabdeal_fetch_unavailable");
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
       fail("tabdeal_timeout_invalid");
@@ -359,7 +371,7 @@ export function createTabdealSpotExecutionClient({
 
   return Object.freeze({
     async submitLimitOrder(intent) {
-      assertLiveGate();
+      assertLiveGate(String(intent?.side ?? "").toUpperCase());
       if (!record(intent?.riskPlan) || intent.riskPlan.approved !== true ||
           !Number.isFinite(Number(intent.riskPlan.quantity)) ||
           !Number.isFinite(Number(intent.riskPlan.notional)) ||
@@ -460,7 +472,7 @@ export function createTabdealSpotExecutionClient({
     },
 
     async submitOcoExit(intent) {
-      assertLiveGate();
+      assertLiveGate("SELL");
       if (!record(intent?.riskPlan) || intent.riskPlan.approved !== true ||
           !Number.isFinite(Number(intent.riskPlan.quantity)) ||
           !Number.isFinite(Number(intent.riskPlan.notional)) ||
