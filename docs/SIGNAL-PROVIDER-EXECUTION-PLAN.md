@@ -125,3 +125,36 @@ Send this short request to a candidate provider:
 - No raw signal text, user sessions, phone data or credentials in the public repository.
 - No signal can bypass Tabdeal market-data, execution, fee and risk gates.
 - Live order submission remains disabled until independent evidence and a separate approval are in place.
+
+## Provider re-evaluation — 2026-11-29
+
+### Current local signal state
+
+- The live D1 signal table contained 3,805 local indicator observations through 2026-11-29 02:33 UTC. Only two rows were ever tagged `BUY_CANDIDATE`; both were dated 2026-11-27 and are stale. The newest rows are `WAIT`.
+- The persistent forward-Paper portfolio remains flat: no position, zero Paper fills/events, and no realized PnL. The Paper loop is active, but the absence of a new signal is not an execution fault.
+- The latest four-family strategy tournament completed on 2026-11-29 and produced zero candidates passing the existing after-cost, drawdown, consistency and FDR gates. Do not relax those gates to force activity.
+
+### External service fit checks
+
+| Source | Current evidence | Project decision |
+|---|---|---|
+| Pullmol | API documentation advertises `/analysis/{symbol}`, `/signals/{symbol}`, `/strategy/signal` and `/backtest`. It explicitly warns that routes may require an API key and that published responses are examples. The 2026-11-28 GET-only probe returned a Tabdeal market list/ticker, but its BTC signal was only an EMA Cross event without entry, stop and take-profit levels; the analysis route returned HTTP 500. Its currently published coverage page shows Binance Spot market-directory coverage, not an independently proven Tabdeal signal/outcome history. | Keep as experimental market/indicator context only. Do not add to the approved signal registry or let it trigger orders. Reconfirm API/data rights and Tabdeal-specific signal coverage with the provider. |
+| Signals Room | Its own terms explicitly define every signal as crypto Futures, with long/short direction and suggested leverage. The free tier provides one signal per day; the read-only API requires an active trial/subscription. | Exclude from the long-only Spot lane. Do not pay for it or adapt Futures calls into Spot orders. |
+| MiND-Shot | Free MIT-licensed source with BTC/ETH 4h mean-reversion strategies; its published test assumptions include 10x leverage and 0.10% round-trip fees, and its own README calls the displayed results in-sample on one bear/chop regime. | Do not consume its signals or adopt its reported performance. Its simple mean-reversion rules may be independently re-implemented as a new **Spot-only research hypothesis** and re-tested using Tabdeal fees, spreads and local fills. |
+| SmartMoneyAPI | Its documentation says it is strategy-first rather than a buy/sell signal feed; it supplies market-structure context to confirm a strategy that already has an entry. | Optional future context only; not a standalone signal or trade trigger. |
+| TradingView | The current platform terms restrict TradingView market content to display-only use and prohibit non-display automated trading/algorithmic decision-making based on that content. | Do not use TradingView data or alert payloads as an automated execution input. |
+
+### Cost hurdle
+
+- The latest signed Tabdeal account audit verified Maker and Taker at 40 bps each. A buy-then-sell round trip therefore starts at about 80 bps (0.80%) in commission before spread, slippage and latency.
+- For a 1.50 USDT quote-notional order, one side's fee at 40 bps is approximately 0.006 USDT; a round trip costs approximately 0.012 USDT before market impact. A signal whose expected move cannot clear this hurdle is not tradable at the current fee tier.
+- Any external input must be timestamped, symbol/quote-matched, legally usable for automated processing and independently checked against the fresh Tabdeal Spot book. A stale or incomplete signal is `WAIT`, never an order.
+
+### Next research work
+
+1. Re-implement a small, long-only Spot mean-reversion family (for example RSI(2)/VWAP with a range-regime filter) inside the existing tournament; do not copy another project's leverage assumptions or headline win rate.
+2. Run it on the same closed-bar universe, with current Tabdeal fees plus conservative spread/slippage and the unchanged OOS/FDR/drawdown gates. Add it as a new pre-registered hypothesis rather than replacing failed families.
+3. Continue the existing one-minute Tabdeal local signal/Paper capture to build prospective observations. Promote no live strategy until the source, expectancy after cost, drawdown, and forward-Paper evidence all pass.
+4. Only after a strategy passes, generalize the BTCUSDT-only manual order paths to a multi-symbol Spot position manager with one-position-at-a-time accounting, exact lot/min-notional validation, partial-fill reconciliation, and explicit per-trade caps.
+
+The approved source registry remains intentionally empty. No BUY/SELL automation is enabled by this evaluation.
