@@ -192,7 +192,7 @@ test("runs five-minute Paper gating for an explicitly active dynamic symbol", as
           queries.push(sql);
           if (sql.includes("SELECT last_successful_poll_at_ms")) return state;
           if (sql.includes("SELECT minute_open_ms FROM tabdeal_spot_candles_1m")) {
-            return {minute_open_ms: Date.parse("2026-11-29T04:29:00.000Z")};
+            return {minute_open_ms: Date.parse("2026-11-29T04:28:00.000Z")};
           }
           throw new Error("unexpected_first_query");
         },
