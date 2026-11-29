@@ -51,3 +51,13 @@ No configuration can guarantee that quota limits will never be reached. Provider
 - Non-trading Workers were already configured with 10% log sampling and invocation logs disabled. The Tabdeal Worker intentionally remains at 100% log sampling and full invocation logs. Do not reduce its diagnostics unless the account approaches the early-warning threshold.
 - The Affilio dispatcher now uses `*/2,3,13,23,33,43,53 * * * *`: even-minute polling remains available for OfferChin due-work checks, and the additional minute marks satisfy its Goushibaaz/Filo dispatch condition (`minute % 5 === 3`). This corrects the former every-10-minute schedule, which ran at minute values that never satisfied the Filo condition.
 
+
+
+## Post-repair runtime state — 2026-11-29 09:56 UTC
+
+- Cloudflare Observability remained `normal` on the Free plan, with a 200,000-event daily allowance. The primary Tabdeal Worker remains at 100% sampling and full invocation logs; secondary Workers retain 10% sampling and invocation logs disabled.
+- The Tabdeal D1 database measured 10,125,312 bytes after production index and candle-history repairs (about 9.66 MiB, still far below the 500 MB per-database ceiling).
+- The seven active local Spot symbols each had exactly 240 closed one-minute candles in the rolling Paper window. A targeted production check found zero minute gaps and zero continuity-epoch gaps on every symbol.
+- A daily usage snapshot after repairs showed 2,084,994 rows read and 30,298 rows written at the time of measurement (41.7% and 30.3% of the Free daily limits). The audit's broad diagnostic scans contributed materially to measured reads; normal recent Worker poll queries were much smaller. Do not extrapolate the diagnostic burst as normal daily bot usage.
+- The repaired BTC Paper evaluation was data-usable and returned `WAIT` because trend alignment was absent. Live execution remains disabled pending the existing prospective strategy and execution gates.
+
