@@ -404,6 +404,30 @@ test("kill switch blocks new BUY entries but permits a position-backed risk-redu
   assert.deepEqual(calls,["GET","POST"]);
 });
 
+test("rejects a naked Spot SELL without a position-backed risk-reducing plan",async()=>{
+  let calls=0;
+  const client=createTabdealSpotExecutionClient({
+    ...credentials,liveTradingEnabled:true,killSwitch:false,
+    ownerAuthorization:{status:"granted",scope:["BUY","SELL"],perOrderConfirmationRequired:false},
+    maxOrderNotionalQuote:100,portfolioRiskChecksPassed:true,
+    fetchImpl:async()=>{calls++;throw new Error("must not be called");}
+  });
+  await assert.rejects(client.submitLimitOrder({
+    symbol:"BTCUSDT",side:"SELL",quantity:"0.001",price:"65000",clientOrderId:"naked-sell-1",
+    riskPlan:{approved:true,quantity:0.001,notional:65,assumptions:{leverage:false,shorting:false}}
+  }),/tabdeal_spot_sell_requires_position_backed_exit/);
+  const excessive= {
+    approved:true,quantity:0.001,notional:65,riskReducingExit:true,
+    positionId:"position-1",freeBaseQuantity:0.0005,exitReason:"STOP_LOSS",
+    assumptions:{leverage:false,shorting:false,noNewExposure:true}
+  };
+  await assert.rejects(client.submitLimitOrder({
+    symbol:"BTCUSDT",side:"SELL",quantity:"0.001",price:"65000",clientOrderId:"oversell-1",
+    riskPlan:excessive
+  }),/tabdeal_spot_sell_requires_position_backed_exit/);
+  assert.equal(calls,0);
+});
+
 test("emergency cancellation remains available when the kill switch is active", async () => {
   const calls = [];
   const client = createTabdealSpotExecutionClient({
