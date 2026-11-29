@@ -400,3 +400,10 @@ This invariant-based filter is deliberately applied to the complete weighted lad
 - Main CI: 470 tests passed, including explicit under-cost rejection and viable-ladder acceptance tests. Worker v32 deployed at 100% at 12:12:37 UTC; all bindings and 1-minute schedule verified.
 - Dynamic Spot rotation history refreshed from the exchange-local universe: 500 USDT Spot markets and 500 order books inspected; 60 activity candidates sampled; one symbol (MINAUSDT) passed the dynamic five-minute activity filter. Its 33.3976 bps spread exceeds the Paper engine's stricter 30 bps cap; do not lower that cap to force a candidate.
 - D1 usage at 12:14 UTC was 2,466,252 reads (49.33%), 43,711 writes (43.71%), 9,715,712 bytes. Read growth over the preceding three minutes was 1,893 rows. Continue monitoring; do not reduce market polling or 100% Tabdeal audit telemetry without evidence of approaching the actual daily cap.
+
+
+## Dynamic-watchlist rank contract bug — 2026-11-29
+
+The refreshed public snapshot correctly ranks up to 60 order-book candidates, but the Worker runtime validator incorrectly compared each selected row's rank against the maximum *output list length* (20). As a result, a qualified symbol ranked 21–60 could be rejected even when the final shortlist contained fewer than 20 rows. The validator now separates the 20-symbol output ceiling from the 60-book-candidate rank ceiling. A regression test reproduces the actual MINAUSDT rank-50 record and verifies that rank 61 is still rejected.
+
+This does not loosen liquidity, activity, quote, freshness, spread, safety or execution gates. It only fixes the rank's meaning. Paper's separate 30 bps spread limit remains stricter than the dynamic shortlist's 35 bps discovery limit.

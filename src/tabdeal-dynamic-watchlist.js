@@ -1,6 +1,7 @@
 export const TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY = Object.freeze({
   sourceUrl: "https://raw.githubusercontent.com/Mehran0960/tabdeal-ai-trader-public/signal-history/data/dynamic-tabdeal-rotation-universe/latest-watchlist.json",
   maxSymbols: 20,
+  maxBookCandidateRank: 60,
   maxRuntimeSymbols: 2,
   maxAgeMs: 8 * 60 * 60_000,
   maxFutureSkewMs: 30_000,
@@ -96,7 +97,7 @@ export function validateTabdealRuntimeWatchlist(payload, {nowMs = Date.now()} = 
         tradeAgeMs === null || tradeAgeMs < 0 || tradeAgeMs > policy.maxLatestTradeAgeMs ||
         trades === null || trades < policy.minTradesInWindow ||
         turnover === null || turnover < policy.minQuoteVolumeInWindowUsdt ||
-        !Number.isSafeInteger(rank) || rank < 1 || rank > policy.maxSymbols) {
+        !Number.isSafeInteger(rank) || rank < 1 || rank > policy.maxBookCandidateRank) {
       fail("tabdeal_dynamic_watchlist_symbol_quality_invalid");
     }
     seen.add(symbol);

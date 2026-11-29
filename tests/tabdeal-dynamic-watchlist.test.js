@@ -101,3 +101,25 @@ test("validates the 20-symbol discovery ceiling but selects only the top two Pap
     coverage: {selectedSymbolCount: rows.length, activityQualifiedCount: rows.length, selectedBookCandidateCount: rows.length}
   }), {nowMs: NOW}), /schema_invalid/);
 });
+
+
+test("accepts selected symbols ranked anywhere in the 60-book-candidate shortlist", () => {
+  const ranked50 = {
+    ...payload().symbols[0],
+    rank: 50,
+    symbol: "MINAUSDT",
+    baseAsset: "MINA",
+    spreadBps: 33.397559,
+    twoSidedDepthUsdt: 8949.043734,
+    bookAgeMs: 105649,
+    latestTradeAgeMs: 161324,
+    tradeCountLast5m: 2,
+    quoteVolumeLast5mUsdt: 120.092333
+  };
+  const accepted = validateTabdealRuntimeWatchlist(payload({symbols:[ranked50]}), {nowMs:NOW});
+  assert.deepEqual(accepted.symbols, ["MINAUSDT"]);
+  assert.equal(accepted.executionAllowed, false);
+  assert.throws(() => validateTabdealRuntimeWatchlist(payload({
+    symbols:[{...ranked50,rank:61}]
+  }), {nowMs:NOW}), /symbol_quality_invalid/);
+});
