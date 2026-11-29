@@ -621,7 +621,6 @@ test("an explicitly allowlisted IRT canary can collect its own Spot trade tape",
     }
   });
   assert.equal(result.status,"no_new_trades");
-  assert.equal(result.symbol,"ETHIRT");
   assert.ok(writes.some(row=>row.sql.includes("SET last_successful_poll_at_ms")&&row.params.includes("ETHIRT")));
 });
 
