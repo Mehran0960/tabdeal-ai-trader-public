@@ -43,7 +43,10 @@ test("groups active Tabdeal spot markets by quote currency and extracts minimum 
   assert.equal(result.irt.count, 2);
   assert.deepEqual(result.usdt.minNotionalValues, [1]);
   assert.deepEqual(result.irt.minNotionalValues, [50000]);
-  assert.equal(result.irtUnit, "UNVERIFIED");
+  assert.equal(result.irtUnit, "TOMAN");
+  assert.equal(result.sampleMarkets.find(x => x.symbol === "BTCIRT").quoteUnit, "TOMAN");
+  assert.equal(result.sampleMarkets.find(x => x.symbol === "USDTIRT").quoteUnit, "TOMAN");
+  assert.equal(result.sampleMarkets.find(x => x.symbol === "BTCUSDT").quoteUnit, "USDT");
   assert.equal(result.sampleMarkets.find(x => x.symbol === "BTCUSDT").minNotional, "1");
   assert.equal(result.executionAllowed, false);
   assert.equal(result.apiKeyCreated, false);
@@ -76,7 +79,9 @@ test("computes best prices, spread and top-five quote depth", () => {
   assert.equal(result.spreadBps, 200);
   assert.equal(result.topFiveBidQuoteDepth, 492);
   assert.equal(result.topFiveAskQuoteDepth, 509);
-  assert.equal(result.quoteUnit, "UNVERIFIED");
+  assert.equal(result.quoteUnit, "USDT");
+  assert.equal(assessTabdealDepth({bids: [["99", "2"]], asks: [["101", "1"]]}, "BTCIRT").quoteUnit, "TOMAN");
+  assert.equal(assessTabdealDepth({bids: [["99", "2"]], asks: [["101", "1"]]}, "ETHBTC").quoteUnit, "BTC");
 });
 
 test("rejects malformed depth payload", () => {
