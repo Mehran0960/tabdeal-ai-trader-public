@@ -68,7 +68,7 @@ function validAccount(overrides = {}) {
     ...overrides
   };
 }
-function filledOrder(clientId = buildOneShotClientOrderId("12345")) {
+function filledOrder(clientId = buildOneShotClientOrderId("12345"), quoteAmount = "1.50000000") {
   return {
     symbol: "BTCUSDT",
     orderId: 7001,
@@ -76,7 +76,7 @@ function filledOrder(clientId = buildOneShotClientOrderId("12345")) {
     price: "0",
     origQty: "0.00001111",
     executedQty: "0.00001111",
-    cummulativeQuoteQty: "1.50000000",
+    cummulativeQuoteQty: quoteAmount,
     status: "FILLED",
     type: "MARKET",
     side: "BUY",
@@ -144,7 +144,66 @@ test("requires explicit manual workflow confirmation before any network call", a
   assert.equal(calls.length, 0);
 });
 
-test("sends one capped BTCUSDT quote-sized market buy after all preflight gates pass", async () => {
+test("accepts requested quote budgets both above and below the 1.5 USDT reference", async () => {
+  const cases = [
+    {quoteAmount: "2.25000000", freeUsdt: "2.30000000"},
+    {quoteAmount: "0.80000000", freeUsdt: "0.80400000"}
+  ];
+  for (const [index, item] of cases.entries()) {
+    const {fetchImpl, calls} = makeFetch({
+      account: validAccount({balances: [{asset: "USDT", free: item.freeUsdt, freeze: "0"}]}),
+      postBody: filledOrder(undefined, item.quoteAmount)
+    });
+    const report = await runTabdealOneShotBuy({
+      claimLock: async () => ({claimed: true, result: "test_lock_claimed"}),
+      apiKey, apiSecret, confirm: true, runId: String(12350 + index),
+      quoteAmount: item.quoteAmount, fetchImpl
+    });
+    assert.equal(report.result, "order_filled_reconciled");
+    assert.equal(report.preflight.quoteOrderQty, item.quoteAmount);
+    assert.equal(report.preflight.maxQuoteNotional, Number(item.quoteAmount));
+    assert.ok(report.preflight.estimatedTotalDebitQuote <= report.preflight.maxTotalDebitQuote);
+    const post = calls.find(call => call.method === "POST");
+    assert.ok(post);
+    const params = signedBodyParams(post);
+    assert.equal(params.get("quoteOrderQty"), item.quoteAmount);
+    assert.equal(calls.filter(call => call.method === "POST").length, 1);
+  }
+});
+
+test("venue minimum above 1.5 USDT does not block an explicitly larger requested budget", async () => {
+  const info = validExchangeInfo();
+  info[0].filters[0].minNotional = "1.51";
+  const {fetchImpl, calls} = makeFetch({
+    exchangeInfo: info,
+    account: validAccount({balances: [{asset: "USDT", free: "1.70000000", freeze: "0"}]}),
+    postBody: filledOrder(undefined, "1.60000000")
+  });
+  const report = await runTabdealOneShotBuy({
+    claimLock: async () => ({claimed: true, result: "test_lock_claimed"}),
+    apiKey, apiSecret, confirm: true, runId: "12360",
+    quoteAmount: "1.60000000", fetchImpl
+  });
+  assert.equal(report.result, "order_filled_reconciled");
+  assert.equal(report.preflight.quoteOrderQty, "1.60000000");
+  assert.equal(report.preflight.minNotional, 1.51);
+  assert.equal(calls.filter(call => call.method === "POST").length, 1);
+});
+
+test("rejects malformed or non-positive quote budgets before any exchange call", async () => {
+  for (const quoteAmount of ["0", "-1", "1e2", "abc", "1.000000001"]) {
+    const {fetchImpl, calls} = makeFetch();
+    const report = await runTabdealOneShotBuy({
+      claimLock: async () => ({claimed: true, result: "test_lock_claimed"}),
+      apiKey, apiSecret, confirm: true, runId: "12349", quoteAmount, fetchImpl
+    });
+    assert.equal(report.result, "quote_amount_invalid");
+    assert.equal(report.orderSubmitted, false);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("sends one BTCUSDT quote-sized market buy using the default quote budget", async () => {
   const {fetchImpl, calls} = makeFetch();
   const report = await runTabdealOneShotBuy({
     claimLock: async () => ({claimed: true, result: "test_lock_claimed"}),
@@ -173,7 +232,7 @@ test("sends one capped BTCUSDT quote-sized market buy after all preflight gates 
   assert.equal(report.withdrawalOrTransferSent, false);
 });
 
-test("enforces a 1.5 USDT hard cap and rounds LIMIT quantity down to LOT_SIZE", async () => {
+test("uses the requested quote budget and rounds LIMIT quantity down to LOT_SIZE", async () => {
   const {fetchImpl, calls} = makeFetch({
     exchangeInfo: validLimitExchangeInfo(),
     depth: validDepth({
@@ -216,7 +275,7 @@ test("enforces a 1.5 USDT hard cap and rounds LIMIT quantity down to LOT_SIZE", 
   assert.equal(params.get("timeInForce"), null);
 });
 
-test("blocks if free USDT cannot cover 1.5 USDT plus the commission reserve", async () => {
+test("blocks if free USDT cannot cover the requested quote budget plus commission", async () => {
   const {fetchImpl, calls} = makeFetch({
     exchangeInfo: validLimitExchangeInfo(),
     depth: validDepth({
@@ -253,7 +312,7 @@ test("blocks when rounding down would leave a LIMIT order below the exchange min
   assert.equal(calls.filter(call => call.method === "POST").length, 0);
 });
 
-test("rounds high-precision LIMIT quantity down and stays within the 1.5 USDT cap", async () => {
+test("rounds high-precision LIMIT quantity down within the requested quote budget", async () => {
   const highPrecisionInfo = validLimitExchangeInfo({minNotional: "1.0", stepSize: "0.0000000000000001"});
   highPrecisionInfo[0].filters = [
     {filterType: "MIN_NOTIONAL", minNotional: "1.00000000", applyToMarket: false},
@@ -327,7 +386,7 @@ test("blocks when the account does not expose commission rates needed for an all
   assert.equal(calls.filter(call => call.method === "POST").length, 0);
 });
 
-test("aborts before POST when free USDT is below the 1.5 USDT quote cap", async () => {
+test("aborts before POST when free USDT is below the requested quote budget", async () => {
   const {fetchImpl, calls} = makeFetch({
     account: validAccount({balances: [{asset: "USDT", free: "1.49999999", freeze: "0"}]})
   });
@@ -340,7 +399,7 @@ test("aborts before POST when free USDT is below the 1.5 USDT quote cap", async 
   assert.equal(calls.filter(call => call.method === "POST").length, 0);
 });
 
-test("aborts before POST when the venue minimum exceeds the 1.5 USDT cap", async () => {
+test("aborts before POST when the venue minimum exceeds the requested quote budget", async () => {
   const info = validExchangeInfo();
   info[0].filters[0].minNotional = "1.51";
   const {fetchImpl, calls} = makeFetch({exchangeInfo: info});
