@@ -1,3 +1,13 @@
+## Quota-protection follow-up — 2026-11-29
+
+- Rechecked Cloudflare Workers Free quota state: 4,068 Observability events (2.0% of daily limit), status normal; Tabdeal D1 was at 1,864,038 rows read (37.3%) and 25,673 rows written (25.7%) at the measurement point.
+- Added and production-verified D1 indexes for 30-day Paper retention and unresolved forward-Paper Markout selection. Query plans now use indexed range searches; the Markout lookup avoids a temporary sort. No trading logic, signals, entry criteria, or order permissions changed.
+- Kept the one-minute public trade capture and five-minute Paper evaluation cadence intact. Full Tabdeal Worker observability remains enabled; secondary Workers retain 10% log sampling.
+- Corrected the Affilio dispatcher's Cron Trigger so it preserves even-minute OfferChin checks while also hitting the minute % 5 == 3 condition required by the Filo dispatch branch.
+- This reduces avoidable quota pressure but cannot guarantee immunity from provider limits, D1 growth, exchange throttling, or outages. Live trading remains gated by the existing statistical, data-quality, portfolio-risk, and execution-readiness checks.
+
+---
+
 ## Mean-reversion research family added — 2026-11-29
 
 - Added a fifth, long-only Spot research family: rising EMA(200), Cutler RSI(2) ≤ 5, and a close at least 0.30% below rolling 20-bar VWAP. Exit on recovery to SMA(5), RSI(2) ≥ 70, loss of the rising EMA(200) regime, or six 4h bars maximum hold.
