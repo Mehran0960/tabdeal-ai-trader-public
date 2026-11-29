@@ -214,6 +214,22 @@ test("history selector excludes only symbols with malformed or conflicting candl
   assert.equal(result.excluded.historyBelowMinimum,2);
 });
 test("keeps the selection policy independent of external-exchange volume",()=>{
-  assert.equal(TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumSymbols,20);
+  assert.equal(TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumSymbols,400);
   assert.equal(TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars,2_000);
+});
+
+test("selects history-qualified symbols beyond the former 20-market cap",()=>{
+  const symbols=Array.from({length:25},(_,index)=>"ALT"+String(index).padStart(2,"0")+"USDT");
+  const result=selectTabdealTournamentUniverse({
+    markets:symbols.map(symbol=>market(symbol,{ready:false})),
+    candleRows:candleRows(symbols,2_001),
+    bookSnapshots:[],
+    nowMs:NOW
+  });
+  assert.equal(result.historyCoverageCandidateCount,25);
+  assert.equal(result.historyCoverageSelectedCount,25);
+  assert.equal(result.selectedCount,25);
+  assert.deepEqual(result.selectedSymbols,symbols);
+  assert.equal(result.fallbackUsed,true);
+  assert.equal(result.paperReviewReady,false);
 });
