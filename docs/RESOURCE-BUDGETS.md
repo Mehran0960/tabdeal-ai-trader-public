@@ -110,3 +110,11 @@ At 2026-11-29 10:28 UTC:
 - Verified after upload: D1 binding DB still points to d97de02c-127c-41f8-b20f-43a7425d794e; secrets TABDEAL_API_KEY, TABDEAL_API_SECRET, and TABDEAL_DIAGNOSTIC_TOKEN remain bound. Observability remains 100% sampling with invocation logs enabled.
 - The repair still refuses to fill across a poll gap over 90 seconds, a continuity-epoch change, an absent/non-closed previous candle, or an invalid prior close. It only creates zero-volume no_trade bars from a contiguous prior close. Last actual trade time is unchanged; stale-trade and Paper signal-quality gates remain in force. No exchange orders or fund transfers are enabled.
 - The first post-deployment scheduled runtime check is still pending at this snapshot; do not treat successful CI or deployment as proof of profitability or as evidence that low-activity symbols have passed their Paper eligibility gates.
+
+## Post-v26 runtime and guarded backfill verification — 2026-11-29 10:42 UTC
+
+- The 10:38 and 10:39 scheduled invocations ran Worker version 26 (a3996982-48c3-4d80-a8aa-1f8ca4003e7d) with outcome ok. The quiet-minute correction began adding explicit no_trade candles after successful polls with no unseen trade IDs.
+- A one-time recent-trade backfill was triggered only for SOL, XRP, PAXG, DOGE, and SUI, after confirming their symbol leases were clear and continuity epochs remained 0. Their latest rolling 240-minute windows now each contain exactly 240 closed bars, one continuity epoch, and zero minute gaps. Respective no_trade bar counts: 185, 168, 213, 197, and 218.
+- BTC and ETH currently have 227 bars in their rolling 240-minute windows, with 10 and 8 minute gaps respectively. They remain Paper-blocked until a fresh 240-minute contiguous window forms. Do not fabricate missing candles or weaken the data-quality gate.
+- Low-activity symbols may now have complete time coverage while still failing last-actual-trade age, minimum trade-count, or no-trade-ratio rules. Candle continuity is not signal eligibility.
+- D1 file size after guarded recovery: 9,506,816 bytes. No live trading was enabled, no exchange order was placed, and no funds were moved.
