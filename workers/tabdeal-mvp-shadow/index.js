@@ -1265,6 +1265,10 @@ const LOCAL_PAPER_MARKOUTS = Object.freeze([
   {minutes: 15, suffix: "15m"},
   {minutes: 60, suffix: "60m"}
 ]);
+// A quiet interval can delay the next real trade. Keep its actual elapsed time
+// and distinguish delayed observations from strict target-horizon statistics.
+const LOCAL_PAPER_MARKOUT_MAX_DELAY_MS = 15 * 60_000;
+const LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS = 80 * 60_000;
 
 export async function updateTabdealLocalPaperMarkouts(env, candles, nowMs, symbol = TRADE_STREAM_SYMBOL) {
   const pending = await env.DB.prepare(
@@ -1272,7 +1276,8 @@ export async function updateTabdealLocalPaperMarkouts(env, candles, nowMs, symbo
     "FROM tabdeal_local_paper_signals WHERE symbol=? AND strategy_version=? AND paper_eligible=1 " +
     "AND markout_60m_net_bps_fee10 IS NULL AND candle_open_ms>=? " +
     "ORDER BY candle_open_ms LIMIT 10"
-  ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY, nowMs - 65 * 60_000).all();
+  ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY,
+    nowMs - LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS).all();
   const orderedCandles = [...candles].sort((a, b) => a.minuteOpenMs - b.minuteOpenMs);
   const statements = [];
   for (const row of pending.results || []) {
@@ -1285,11 +1290,14 @@ export async function updateTabdealLocalPaperMarkouts(env, candles, nowMs, symbo
         !Number.isFinite(spread) || spread < 0) continue;
     for (const horizon of LOCAL_PAPER_MARKOUTS) {
       // Horizons start at the actual virtual entry observation, not the signal candle open.
-      // Use the first real-trade closed minute at/after the target, allowing at most 3m delay.
+      // Use the first real-trade closed minute at/after the target, allowing at most
+      // 15m of observation delay. The exact elapsed time is stored and delayed
+      // values are excluded from strict-horizon averages below.
       const targetCloseMs = entryObservedAtMs + horizon.minutes * 60_000;
       const closeRow = orderedCandles.find(candidate => {
         const closeMs = candidate.minuteOpenMs + 60_000;
-        return closeMs >= targetCloseMs && closeMs <= targetCloseMs + 3 * 60_000 &&
+        return closeMs >= targetCloseMs &&
+          closeMs <= targetCloseMs + LOCAL_PAPER_MARKOUT_MAX_DELAY_MS &&
           candidate.coverageStatus === "complete" && candidate.tradeCount >= 1;
       });
       // No-trade carry-forward bars are never treated as an observed exit price.
@@ -1444,7 +1452,8 @@ export async function runTabdealLocalPaperCapture(env, {
           "SELECT candle_open_ms FROM tabdeal_local_paper_signals WHERE symbol=? " +
           "AND strategy_version=? AND paper_eligible=1 AND markout_60m_close_price IS NULL " +
           "AND candle_open_ms>=? ORDER BY candle_open_ms DESC LIMIT 1"
-        ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY, nowMs - 65 * 60_000).first();
+        ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY,
+          nowMs - LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS).first();
         if (active?.candle_open_ms !== undefined) {
           decisionReason += "|paper_block:prior_60m_observation_pending";
         } else {
@@ -1730,12 +1739,24 @@ async function readTabdealLocalPaperSummary(env, symbol = TRADE_STREAM_SYMBOL) {
       "SUM(CASE WHEN markout_5m_net_bps_fee10 IS NOT NULL THEN 1 ELSE 0 END) AS completed_5m_count," +
       "SUM(CASE WHEN markout_15m_net_bps_fee10 IS NOT NULL THEN 1 ELSE 0 END) AS completed_15m_count," +
       "SUM(CASE WHEN markout_60m_net_bps_fee10 IS NOT NULL THEN 1 ELSE 0 END) AS completed_60m_count," +
-      "AVG(markout_5m_net_bps_fee10) AS avg_5m_net_bps_fee10," +
-      "AVG(markout_15m_net_bps_fee10) AS avg_15m_net_bps_fee10," +
-      "AVG(markout_60m_net_bps_fee10) AS avg_60m_net_bps_fee10," +
-      "AVG(markout_60m_net_bps_fee20) AS avg_60m_net_bps_fee20," +
-      "AVG(markout_60m_net_bps_fee40) AS avg_60m_net_bps_fee40," +
-      "SUM(CASE WHEN markout_60m_net_bps_fee10>0 THEN 1 ELSE 0 END) AS wins_60m_fee10 " +
+      "SUM(CASE WHEN markout_5m_net_bps_fee10 IS NOT NULL AND markout_5m_actual_elapsed_ms<=480000 THEN 1 ELSE 0 END) AS timely_5m_count," +
+      "SUM(CASE WHEN markout_5m_net_bps_fee10 IS NOT NULL AND markout_5m_actual_elapsed_ms>480000 THEN 1 ELSE 0 END) AS delayed_5m_count," +
+      "SUM(CASE WHEN markout_15m_net_bps_fee10 IS NOT NULL AND markout_15m_actual_elapsed_ms<=1080000 THEN 1 ELSE 0 END) AS timely_15m_count," +
+      "SUM(CASE WHEN markout_15m_net_bps_fee10 IS NOT NULL AND markout_15m_actual_elapsed_ms>1080000 THEN 1 ELSE 0 END) AS delayed_15m_count," +
+      "SUM(CASE WHEN markout_60m_net_bps_fee10 IS NOT NULL AND markout_60m_actual_elapsed_ms<=3780000 THEN 1 ELSE 0 END) AS timely_60m_count," +
+      "SUM(CASE WHEN markout_60m_net_bps_fee10 IS NOT NULL AND markout_60m_actual_elapsed_ms>3780000 THEN 1 ELSE 0 END) AS delayed_60m_count," +
+      "AVG(CASE WHEN markout_5m_actual_elapsed_ms<=480000 THEN markout_5m_net_bps_fee10 END) AS avg_5m_net_bps_fee10," +
+      "AVG(CASE WHEN markout_5m_actual_elapsed_ms>480000 THEN markout_5m_net_bps_fee10 END) AS avg_5m_net_bps_fee10_delayed," +
+      "AVG(CASE WHEN markout_15m_actual_elapsed_ms<=1080000 THEN markout_15m_net_bps_fee10 END) AS avg_15m_net_bps_fee10," +
+      "AVG(CASE WHEN markout_15m_actual_elapsed_ms>1080000 THEN markout_15m_net_bps_fee10 END) AS avg_15m_net_bps_fee10_delayed," +
+      "AVG(CASE WHEN markout_60m_actual_elapsed_ms<=3780000 THEN markout_60m_net_bps_fee10 END) AS avg_60m_net_bps_fee10," +
+      "AVG(CASE WHEN markout_60m_actual_elapsed_ms>3780000 THEN markout_60m_net_bps_fee10 END) AS avg_60m_net_bps_fee10_delayed," +
+      "AVG(CASE WHEN markout_60m_actual_elapsed_ms<=3780000 THEN markout_60m_net_bps_fee20 END) AS avg_60m_net_bps_fee20," +
+      "AVG(CASE WHEN markout_60m_actual_elapsed_ms>3780000 THEN markout_60m_net_bps_fee20 END) AS avg_60m_net_bps_fee20_delayed," +
+      "AVG(CASE WHEN markout_60m_actual_elapsed_ms<=3780000 THEN markout_60m_net_bps_fee40 END) AS avg_60m_net_bps_fee40," +
+      "AVG(CASE WHEN markout_60m_actual_elapsed_ms>3780000 THEN markout_60m_net_bps_fee40 END) AS avg_60m_net_bps_fee40_delayed," +
+      "SUM(CASE WHEN markout_60m_actual_elapsed_ms<=3780000 AND markout_60m_net_bps_fee10>0 THEN 1 ELSE 0 END) AS wins_60m_fee10," +
+      "SUM(CASE WHEN markout_60m_actual_elapsed_ms>3780000 AND markout_60m_net_bps_fee10>0 THEN 1 ELSE 0 END) AS delayed_wins_60m_fee10 " +
       "FROM tabdeal_local_paper_signals WHERE symbol=? AND strategy_version=?"
     ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY).first()
   ]);

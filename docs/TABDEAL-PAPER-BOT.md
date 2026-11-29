@@ -103,3 +103,11 @@ BTCUSDT and ETHUSDT still show 227/240 bars and 10/8 gaps in the latest rolling 
 - For routine poll gaps up to one hour, recent-trade reconstruction now tries 60 minutes first and falls back to 240 if the shorter window is not complete.
 - New continuity epochs and longer/invalid gaps remain 240-minute-first.
 - D1 read savings are targeted at the backfill reconciliation query; signal logic, activity thresholds, risk, and live-trading status are unchanged. CI passed and v29 is live at 100%.
+
+
+## Delayed forward-Markout observations (2026-11-29)
+
+- The first real-trade closed minute after a 5m, 15m or 60m target may arrive later in a quiet market. The collector now allows up to 15 minutes of observation delay while preserving the exact elapsed time from the virtual entry.
+- Observations more than three minutes beyond the target are classified separately in diagnostics: they do not enter the strict-horizon averages or win counts. Their delayed averages and counts remain visible.
+- Carry-forward `no_trade` candles are still never used as exit prices. No missing price is fabricated, and an observation later than the 15-minute cap remains unresolved.
+- The pending-observation window is 80 minutes so a delayed 60m markout can be captured without allowing a new candidate to overlap an unresolved observation.

@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {runTabdealPaperBot} from "../workers/tabdeal-mvp-shadow/index.js";
+import {
+  runTabdealPaperBot,
+  updateTabdealLocalPaperMarkouts
+} from "../workers/tabdeal-mvp-shadow/index.js";
 import {TABDEAL_PAPER_BOT_POLICY} from "../src/tabdeal-paper-bot.js";
 
 const nowMs = Date.now();
@@ -160,4 +163,102 @@ test("Worker paper portfolio skips overlapping cron tick while lease is held",as
   assert.equal(second.status,"skipped_lock_held");
   assert.equal(second.action,"WAIT");
   assert.equal(db.inspect().events.length,1);
+});
+
+
+const markoutMinuteMs = 60_000;
+
+function markoutDbMock(candidate) {
+  const writes = [];
+  let pendingArgs = null;
+  const DB = {
+    prepare(sql) {
+      return {
+        sql,
+        values: {args: []},
+        bind(...args) {
+          this.values.args = args;
+          if (sql.includes("FROM tabdeal_local_paper_signals")) pendingArgs = args;
+          return this;
+        },
+        async all() {
+          return {results: sql.includes("FROM tabdeal_local_paper_signals") ? [candidate] : []};
+        }
+      };
+    },
+    async batch(statements) {
+      writes.push(...statements);
+      return [];
+    }
+  };
+  return {
+    DB,
+    inspect() {
+      return {writes: [...writes], pendingArgs};
+    }
+  };
+}
+
+test("Paper markout records delayed real-trade observations with their actual elapsed time", async () => {
+  const entryObservedAtMs = Date.parse("2026-11-27T18:39:02.514Z");
+  const candidate = {
+    symbol: "BTCUSDT",
+    strategy_version: "ema9-21-50-rsi14-macd-5m-v1",
+    candle_open_ms: Date.parse("2026-11-27T18:38:00.000Z"),
+    entry_price: 60_000,
+    entry_spread_bps: 10,
+    entry_observed_at_ms: entryObservedAtMs
+  };
+  const candles = [
+    {minuteOpenMs: Date.parse("2026-11-27T18:45:00.000Z"), close: 60_010,
+      coverageStatus: "no_trade", tradeCount: 0},
+    {minuteOpenMs: Date.parse("2026-11-27T18:50:00.000Z"), close: 59_900,
+      coverageStatus: "complete", tradeCount: 1},
+    {minuteOpenMs: Date.parse("2026-11-27T18:55:00.000Z"), close: 60_000,
+      coverageStatus: "no_trade", tradeCount: 0},
+    {minuteOpenMs: Date.parse("2026-11-27T18:58:00.000Z"), close: 59_950,
+      coverageStatus: "complete", tradeCount: 1},
+    {minuteOpenMs: Date.parse("2026-11-27T19:39:00.000Z"), close: 60_050,
+      coverageStatus: "complete", tradeCount: 1}
+  ];
+  const nowMs = Date.parse("2026-11-27T19:41:00.000Z");
+  const db = markoutDbMock(candidate);
+  const result = await updateTabdealLocalPaperMarkouts(
+    {DB: db.DB}, candles, nowMs, candidate.symbol
+  );
+  const stored = db.inspect();
+  assert.equal(result.resolvedMarkouts, 3);
+  assert.equal(stored.pendingArgs[2], nowMs - 80 * markoutMinuteMs);
+  assert.equal(stored.writes.length, 3);
+  assert.deepEqual(stored.writes.map(row => row.sql.match(/markout_(5m|15m|60m)_candle_open_ms/)[1]),
+    ["5m", "15m", "60m"]);
+  assert.deepEqual(stored.writes.map(row => row.values.args[1]), [
+    Date.parse("2026-11-27T18:51:00.000Z") - entryObservedAtMs,
+    Date.parse("2026-11-27T18:59:00.000Z") - entryObservedAtMs,
+    Date.parse("2026-11-27T19:40:00.000Z") - entryObservedAtMs
+  ]);
+});
+
+test("Paper markout never stretches an observation beyond its 15-minute delay cap", async () => {
+  const entryObservedAtMs = Date.parse("2026-11-27T18:39:02.514Z");
+  const candidate = {
+    symbol: "BTCUSDT",
+    strategy_version: "ema9-21-50-rsi14-macd-5m-v1",
+    candle_open_ms: Date.parse("2026-11-27T18:38:00.000Z"),
+    entry_price: 60_000,
+    entry_spread_bps: 10,
+    entry_observed_at_ms: entryObservedAtMs
+  };
+  const candles = [{
+    minuteOpenMs: Date.parse("2026-11-27T18:59:00.000Z"),
+    close: 60_020, coverageStatus: "complete", tradeCount: 1
+  }];
+  const db = markoutDbMock(candidate);
+  const result = await updateTabdealLocalPaperMarkouts(
+    {DB: db.DB}, candles, Date.parse("2026-11-27T19:01:00.000Z"), candidate.symbol
+  );
+  const writes = db.inspect().writes;
+  assert.equal(result.resolvedMarkouts, 1);
+  assert.equal(writes.length, 1);
+  assert.match(writes[0].sql, /markout_15m_candle_open_ms/);
 });

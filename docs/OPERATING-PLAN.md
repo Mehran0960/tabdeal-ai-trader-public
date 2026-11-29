@@ -339,3 +339,11 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - New epochs, gaps longer than one hour, and invalid/negative poll-clock gaps continue to use 240 minutes first. This reduces repeated D1 reads without weakening recovery coverage.
 - CI passed; Worker v29 is deployed at 100%. Live-trading remains disabled. No changes were made to Filo or OfferChin.
 - At the first post-v28 evaluation (11:10 UTC), BTC, ETH and XRP were data-quality usable but remained WAIT because trend alignment was not confirmed. No Paper position or trade was opened.
+
+
+## Forward-Paper Markout latency correction — 2026-11-29
+
+- Historical D1 review found two eligible signal references (BTCUSDT and XRPUSDT) whose 5m/15m/60m price observations remained null because the first real-trade close arrived more than three minutes after the target.
+- The Paper Markout resolver now accepts the first real-trade closed minute up to 15 minutes after each target, stores actual elapsed milliseconds, and retains an 80-minute pending/entry-exclusion window.
+- Diagnostics now report timely and delayed counts/averages separately; observations delayed by more than three minutes are excluded from strict target-horizon averages and win rates. Valid `no_trade` carry-forward bars remain ineligible as exit prices.
+- Unit coverage exercises delayed actual-trade resolution, the elapsed-time field, the wider pending window, and the 15-minute hard cap. This changes measurement only: no strategy threshold, exchange order, live-trading flag or portfolio risk limit is changed.
