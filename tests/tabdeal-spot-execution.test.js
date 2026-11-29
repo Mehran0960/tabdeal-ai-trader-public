@@ -29,12 +29,37 @@ test("builds a signed Spot LIMIT POST matching the official SDK form/query contr
   params.delete("signature");
   const expected = createHmac("sha256", "test-secret").update(params.toString()).digest("hex");
   assert.equal(signature, expected);
-  assert.equal(params.get("symbol"), "BTCUSDT");
+  assert.equal(params.get("tabdealSymbol"), "BTC_USDT");
+  assert.equal(params.has("symbol"), false);
   assert.equal(params.get("side"), "BUY");
   assert.equal(params.get("type"), "LIMIT");
   assert.equal(params.get("quantity"), "0.001");
   assert.equal(params.get("price"), "65000.25");
   assert.equal(params.get("newClientOrderId"), "paper-20261127-0001");
+});
+
+test("uses the exact private tabdealSymbol mapping for IRT markets and rejects mismatched mappings", async () => {
+  const request = await buildTabdealLimitOrderRequest({
+    ...credentials, ...deterministic,
+    symbol: "BTCIRT", tabdealSymbol: "BTC_IRT", allowedSymbols: ["BTCIRT"],
+    side: "BUY", quantity: "0.001", price: "18000000000",
+    clientOrderId: "irt-private-symbol-1"
+  });
+  const params = new URLSearchParams(request.body);
+  assert.equal(params.get("tabdealSymbol"), "BTC_IRT");
+  assert.equal(params.has("symbol"), false);
+  await assert.rejects(buildTabdealLimitOrderRequest({
+    ...credentials, ...deterministic,
+    symbol: "BTCIRT", tabdealSymbol: "BTC_USDT", allowedSymbols: ["BTCIRT"],
+    side: "BUY", quantity: "0.001", price: "18000000000",
+    clientOrderId: "irt-private-symbol-2"
+  }), /private_symbol_mapping_missing_or_mismatched/);
+  await assert.rejects(buildTabdealLimitOrderRequest({
+    ...credentials, ...deterministic,
+    symbol: "BTCIRT", allowedSymbols: ["BTCIRT"],
+    side: "BUY", quantity: "0.001", price: "18000000000",
+    clientOrderId: "irt-private-symbol-3"
+  }), /private_symbol_mapping_missing_or_mismatched/);
 });
 
 test("builds read-only order lookup against the signed read API", async () => {
@@ -44,6 +69,7 @@ test("builds read-only order lookup against the signed read API", async () => {
   assert.equal(request.method, "GET");
   assert.ok(request.url.startsWith("https://api1.tabdeal.org/r/api/v1/order?"));
   const params = new URL(request.url).searchParams;
+  assert.equal(params.get("tabdealSymbol"), "BTC_USDT");
   assert.equal(params.get("origClientOrderId"), "paper-1");
   assert.ok(params.get("signature"));
 });
@@ -54,6 +80,7 @@ test("builds cancellation request but does not send it", async () => {
   });
   assert.equal(request.method, "DELETE");
   assert.ok(request.url.startsWith("https://api1.tabdeal.org/api/v1/order?"));
+  assert.equal(new URL(request.url).searchParams.get("tabdealSymbol"), "BTC_USDT");
   assert.equal(new URL(request.url).searchParams.get("orderId"), "12345");
 });
 
@@ -410,7 +437,8 @@ test("builds a signed SELL OCO protective exit matching Tabdeal's documented fie
   params.delete("signature");
   assert.equal(signature, createHmac("sha256", "test-secret").update(params.toString()).digest("hex"));
   assert.equal(params.get("side"), "SELL");
-  assert.equal(params.get("symbol"), "BTCUSDT");
+  assert.equal(params.get("tabdealSymbol"), "BTC_USDT");
+  assert.equal(params.has("symbol"), false);
   assert.equal(params.get("quantity"), "0.001");
   assert.equal(params.get("price"), "68000");
   assert.equal(params.get("stopPrice"), "63000");
@@ -432,6 +460,7 @@ test("builds OCO lookup and cancellation on the documented signed endpoints", as
   });
   assert.equal(cancel.method, "DELETE");
   assert.ok(cancel.url.startsWith("https://api1.tabdeal.org/api/v1/orderList?"));
+  assert.equal(new URL(cancel.url).searchParams.get("tabdealSymbol"), "BTC_USDT");
   assert.equal(new URL(cancel.url).searchParams.get("orderListId"), "321");
 });
 
