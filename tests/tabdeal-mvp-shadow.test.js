@@ -75,6 +75,11 @@ test("dynamic Paper watchlist loader caches valid entries and falls back to fres
   assert.deepEqual(first, ["SUIUSDT", "AVAXUSDT"]);
   assert.deepEqual(cached, first);
   assert.deepEqual(fallback, first);
+  const staleFallback = await readTabdealDynamicPaperSymbols({
+    fetchImpl: async () => { throw new Error("network_down"); },
+    nowMs: nowMs + 16 * 60_000, forceRefresh: true
+  });
+  assert.deepEqual(staleFallback, []);
   assert.equal(requests, 1);
 });
 
