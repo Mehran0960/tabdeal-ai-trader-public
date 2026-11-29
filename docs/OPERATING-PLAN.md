@@ -1,3 +1,15 @@
+## Full-market multi-family signal discovery — 2026-11-29
+
+- Extended the public, credential-free Tabdeal Spot watcher from 30 to 120 retained one-minute midpoint bars per symbol (two-hour bounded history).
+- Added independent provisional candidate families for cross-sectional momentum, 60m/15m/5m trend continuation, 15-minute midpoint breakouts and volatility expansion. Existing relative-value reversal remains unchanged.
+- The new discovery observations include estimated round-trip friction and explicit provenance; the observed-move/cost ratio is historical diagnostic only, never expected return. They require actual Tabdeal trade-tape confirmation and retain `tradeAuthorized=false`.
+- IRT remains separated and observation-only. The watch layer still subscribes only to the eligible public Spot universe and reports actual coverage, subscription acknowledgements/rejections and missing updates.
+- The wide scanner stays on standard GitHub-hosted runners in this public repository; Cloudflare D1 is reserved for the limited local Paper/market-validation set. Do not expand one-minute D1 polling until account-level reads and writes have materially more headroom.
+- First post-deployment signal windows warm up from fresh data. No existing historical holdout was retuned, no strategy was promoted, no Cloudflare Worker or D1 schema was changed, and live execution remains disabled.
+- See [Full-market Tabdeal Spot signal discovery](FULL-MARKET-SIGNAL-DISCOVERY.md).
+
+---
+
 ## Paper candle continuity and quota follow-up — 2026-11-29
 
 - Fixed a live data-ingestion defect: successful Tabdeal trade polls could leave empty minutes absent from the candle table. Added guarded `no_trade` candle filling only across short (≤90s) successful-poll gaps with a verified contiguous prior candle, matching continuity epoch, and a real prior close. Long gaps, missing anchors, epoch changes, and conflicting rows remain blocked.

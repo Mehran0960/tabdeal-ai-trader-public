@@ -424,8 +424,11 @@ async function main(){
       console.log("TABDEAL_LIVE_RELATIVE_WATCH",JSON.stringify({
         observedAt:item.observedAt,status:item.status,
         availableAssets:item.availableAssets??0,
-        candidate:item.candidate??null,reason:item.reason??null,
-        tradeAuthorized:false
+        candidate:item.candidate??null,
+        discoveryCandidateCount:item.discoveryCandidates?.length??0,
+        observationOnlyDiscoveryCandidateCount:item.observationOnlyDiscoveryCandidates?.length??0,
+        topDiscoveryCandidates:(item.discoveryCandidates||[]).slice(0,5),
+        reason:item.reason??null,tradeAuthorized:false
       }));
     }
     if(historyRepo&&now-lastPersistAtMs>=persistEveryMinutes*60_000){
@@ -445,7 +448,9 @@ async function main(){
   report.endedAt=new Date(endedAtMs).toISOString();
   report.observationCount=observations.length;
   report.latestOpportunityObservation=observations.at(-1)||null;
-  report.recentOpportunityObservations=observations.filter(row=>row.candidate).slice(-20);
+  report.recentOpportunityObservations=observations
+    .filter(row=>row.candidate||(Array.isArray(row.discoveryCandidates)&&row.discoveryCandidates.length>0))
+    .slice(-20);
   report.subscriptionErrors=subscriptionErrors.slice(-100);
   report.checkpoints=persistResults;
   report.safety={
