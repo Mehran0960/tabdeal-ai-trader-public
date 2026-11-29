@@ -421,8 +421,6 @@ export function evaluateTabdealRelativeWatch({
     if(![spreadBps,bidDepth,askDepth,bidDepthEquivalentUsdt,askDepthEquivalentUsdt,
       minNotional,minimumDepthTop5Quote,oneMinuteReturnBps,fiveMinuteReturnBps,
       fifteenMinuteReturnBps].every(Number.isFinite))continue;
-    if(bidDepthEquivalentUsdt<minimumDepthUsdt||
-       askDepthEquivalentUsdt<minimumDepthUsdt)continue;
     latestRows.push({
       asset:item.asset,symbol:item.symbol,quoteAsset:item.quoteAsset,
       comparisonQuoteAsset:item.comparisonQuoteAsset,
