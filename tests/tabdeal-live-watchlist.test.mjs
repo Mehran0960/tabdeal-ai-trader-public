@@ -225,7 +225,7 @@ test("collects recent local trade activity with rate-spaced public GET requests"
     fetchImpl: async (url, init) => {
       const value = new URL(String(url));
       calls.push({value, init});
-      return {ok: true, status: 200, json: async () => [trade(1, NOW - 1_000)]};
+      return {ok: true, status: 200, json: async () => [trade(1, NOW - 2_000), trade(2, NOW - 1_000)]};
     },
     sleepImpl: async () => {},
     now: () => NOW,
