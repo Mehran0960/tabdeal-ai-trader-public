@@ -82,3 +82,10 @@ The reconciler may add a zero-volume no_trade candle only when consecutive polls
 Worker v26's scheduled execution was confirmed at 10:38 and 10:39 UTC. The bounded no-trade repair added fresh zero-volume candles when a contiguous prior-minute anchor existed. A one-time recent-trade backfill then restored 240 closed, minute-contiguous bars on SOLUSDT, XRPUSDT, PAXGUSDT, DOGEUSDT, and SUIUSDT. Each window has one continuity epoch and zero minute gaps.
 
 BTCUSDT and ETHUSDT still show 227/240 bars and 10/8 gaps in the latest rolling window. Paper remains blocked for them; a new contiguous window must form without relaxing the 240-bar requirement. PAXG, DOGE, SUI and any other low-activity assets may also remain blocked by actual-trade freshness or trade-density gates even after candle coverage is restored.
+
+## 2026-11-29 — Worker v27: recover delayed five-minute evaluations
+
+- Paper capture retries after each successful one-minute poll, selects only the most recent five-minute boundary candle after it is closed, and rejects it if more than 120 seconds have elapsed since close.
+- The 240-candle analysis window ends at the selected evaluation candle, preventing future-bar leakage. Duplicate evaluation protection remains active.
+- The Paper portfolio is invoked when a new evaluation is stored, so a fresh eligible signal does not wait for the next five-minute scheduled tick.
+- No live execution was enabled; exchange-order count remains zero by design.
