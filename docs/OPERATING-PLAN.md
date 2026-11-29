@@ -4,13 +4,15 @@
 - This family is evaluated with the same three costs, identical OOS windows, global FDR correction (now 15 hypotheses), and unchanged drawdown/consistency gates. It is not a recommendation or a live signal.
 - Feature values use completed candles; simulated orders execute at the next 4h open. Historical results cannot promote directly to live; prospective Paper validation remains separate.
 
-## Live execution budget and no-trade gate — 2026-11-29
+## Standing trading authorization and dynamic sizing — 2026-11-29
 
-- Maximum quote notional per order is **1.50 USDT**. The verified 40 bps fee is reserved separately; the all-in quote budget for a fully used order is 1.506 USDT.
-- LIMIT quantity is rounded down to the exchange LOT_SIZE step. If the rounded order is below MIN_NOTIONAL, it is blocked rather than rounded upward. MARKET quote-sized orders may not exceed 1.50 USDT.
-- The 1.50 USDT amount is a ceiling, not a target to spend on every signal. Do not trade when signals are stale, incomplete, unlicensed, statistically unqualified, or when local spread/depth/fees erase the expected edge.
-- On 2026-11-29, the forward-Paper D1 ledger held no position and zero Paper execution events. Of 3,787 local indicator observations, the two BUY_CANDIDATE records were stale while the newest records were WAIT. The latest four-family tournament had no hypothesis passing all 12 strategy/cost FDR and risk gates. Consequently, **automatic strategy-driven live buying/selling remains disabled**; only explicitly owner-authorized one-shot execution paths exist.
-- The signal-source registry remains intentionally empty pending data rights, a stable machine-readable feed, complete outcome history, and prospective after-cost validation. Public market events, sentiment indices and third-party indicator pings are context only, not executable signals.
+- The owner has granted standing authorization for both BUY and SELL execution. No separate owner confirmation is required for each order once the autonomous live engine is activated and all gates pass. The mandate is stored in [STANDING-LIVE-TRADING-MANDATE.md](STANDING-LIVE-TRADING-MANDATE.md) and `config/live-trading-mandate.json`.
+- **1.50 USDT is not the project-wide order-size policy.** Future autonomous sizing must be dynamic and risk-based; an order may be below or above this reference amount when the portfolio risk budget, available balances, current positions, open orders, stop distance, fees and local book justify it.
+- **Implementation gap:** the current legacy BTCUSDT one-shot BUY helper still has its own hard-coded 1.50 USDT ceiling and requires a manual workflow confirmation. It is not yet compliant with the standing mandate and must not be mistaken for the multi-asset engine. No change in this mandate record bypasses that helper's current behavior.
+- Regardless of authorization, the future engine must enforce current free balances, venue MIN_NOTIONAL/LOT_SIZE/PRICE_FILTER rules, market status, fresh local depth/spread/slippage, fees, open-order reconciliation, idempotency, partial fills and kill switches.
+- On 2026-11-29, the latest five-family tournament had no hypothesis passing all 15 strategy/cost FDR and risk gates. The forward-Paper portfolio had no open position or fill events. Therefore automatic strategy-driven live trading remains disabled until prospective validation and audited execution gates pass. WAIT/no-trade remains valid.
+- No trade is justified solely to demonstrate activity. Do not trade when signals are stale, incomplete, unlicensed, statistically unqualified, or when local spread/depth/fees erase the expected edge.
+
 
 ## Latest four-family tournament outcome — 2026-11-28
 
@@ -163,7 +165,7 @@ Only promote independently validated candidates. Run a continuous forward Paper 
 
 ## Stage 5 — capped live pilot (adapter foundation in this public PR; not deployed, enabled or authorized)
 
-Requires all data and strategy gates to pass, written verification of Tabdeal account/API permissions and terms, a separately audited fail-closed execution adapter, independent reconciliation, hard risk limits and explicit owner approval. No live order path is present in this public repository. Never enable leverage, shorting, margin, transfers or withdrawals as part of this Spot project.
+Requires all data and strategy gates to pass, written verification of Tabdeal account/API permissions and terms, a separately audited fail-closed execution adapter, independent reconciliation, hard risk limits and the standing owner authorization recorded in [STANDING-LIVE-TRADING-MANDATE.md](STANDING-LIVE-TRADING-MANDATE.md). No per-order confirmation is required after the autonomous engine is activated. Never enable leverage, shorting, margin, transfers or withdrawals as part of this Spot project.
 
 
 ## Relative-asset rotation implementation — 2026-11-27
@@ -207,3 +209,13 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - All four existing families also returned negative net results in all three cost cases. Do not select or tune a family based on this OOS sample; a fresh pre-registered hypothesis and an untouched validation period would be required.
 - The tournament used public history only: no private account data, no Paper execution, no exchange order, and no movement of funds.
 
+
+
+## Standing BUY/SELL authorization — 2026-11-29
+
+- The owner has granted standing authorization for both BUY and SELL decisions/orders, without waiting for separate confirmation for each order. It remains in force until explicitly revoked or replaced.
+- Scope is Tabdeal Spot using existing free assets. Margin, futures, perpetuals, leverage, shorting, borrowing, loans, deposits, withdrawals, transfers, API permission changes and external-venue execution remain excluded.
+- The project-wide order-size policy is dynamic portfolio-risk sizing; 1.50 USDT is only a historical reference. The legacy one-shot BUY helper has not yet been refactored and still retains its own 1.50 USDT ceiling and manual confirmation.
+- Existing project risk defaults remain 0.25% planned loss per entry, 20% maximum gross exposure, 2% daily-loss stop and 20% portfolio drawdown stop.
+- Standing permission removes the per-order approval wait only after the autonomous engine is activated. It does not bypass strategy, data, execution, liquidity, balance, idempotency, reconciliation, kill-switch or loss-limit gates.
+- The latest 2026-11-29 five-family OOS screen had zero passing families and the forward-Paper ledger had no fills. Automatic live execution therefore remains disabled until the full activation checklist in the standing mandate passes.
