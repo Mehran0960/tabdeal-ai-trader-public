@@ -334,7 +334,9 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       symbolsWithMarketRulesReady:0,
       symbolsWithVerifiedQuoteUnit:0,
       symbolsReadyFor15mWatch:0,
-      symbolsReadyFor60mFamilies:0
+      symbolsReadyFor60mFamilies:0,
+      symbolsReadyFor15mLiquidityQualification:0,
+      symbolsReadyFor60mLiquidityQualification:0
     };
     const blockers={
       missingMinuteHistory:0,
@@ -364,10 +366,14 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       const rulesReady=market.marketRulesReady===true&&positive(market.minNotional);
       const quoteVerified=market.quoteUnitVerified===true;
       const bridgeReady=quote!=="IRT"||fxBridgeReady;
+      // Price-action discovery is independent of the IRT/USDT liquidity bridge.
+      // Keep separate counters for the stricter liquidity qualification stage.
       const ready15=contiguous>=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1&&
-        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified&&bridgeReady;
+        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified;
       const ready60=contiguous>=TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars+1&&
-        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified&&bridgeReady;
+        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified;
+      const ready15Liquidity=ready15&&bridgeReady;
+      const ready60Liquidity=ready60&&bridgeReady;
 
       if(bars.length)counters.symbolsWithAnyHistory++;
       if(bars.length>=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1)
@@ -382,6 +388,8 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       if(quoteVerified)counters.symbolsWithVerifiedQuoteUnit++;
       if(ready15)counters.symbolsReadyFor15mWatch++;
       if(ready60)counters.symbolsReadyFor60mFamilies++;
+      if(ready15Liquidity)counters.symbolsReadyFor15mLiquidityQualification++;
+      if(ready60Liquidity)counters.symbolsReadyFor60mLiquidityQualification++;
 
       if(!bars.length)blockers.missingMinuteHistory++;
       if(contiguous<TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1)
@@ -557,6 +565,7 @@ export function evaluateTabdealRelativeWatch({
     let quoteToUsdtRate=1;
     let fxBridgeBookAgeMs=null;
     let fxBridgeSpreadBps=null;
+    let quoteBridgeReady=true;
     if(item.comparisonQuoteAsset==="IRT"){
       // Tabdeal IRT order-book prices and quote notional are in Toman.
       // Convert only the liquidity threshold via the live USDTIRT midpoint;
@@ -564,15 +573,19 @@ export function evaluateTabdealRelativeWatch({
       const fxBook=currentBooks.USDTIRT;
       fxBridgeBookAgeMs=nowMs-Number(fxBook?.receivedAtMs);
       fxBridgeSpreadBps=Number(fxBook?.spreadBps);
-      quoteToUsdtRate=Number(fxBook?.midPrice);
-      if(!fxBook||!positive(quoteToUsdtRate)||!Number.isFinite(fxBridgeBookAgeMs)||
-         fxBridgeBookAgeMs<0||fxBridgeBookAgeMs>TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs||
-         !Number.isFinite(fxBridgeSpreadBps)||
-         fxBridgeSpreadBps>TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps)continue;
+      const bridgeMid=Number(fxBook?.midPrice);
+      quoteBridgeReady=Boolean(fxBook&&positive(bridgeMid)&&Number.isFinite(fxBridgeBookAgeMs)&&
+         fxBridgeBookAgeMs>=0&&fxBridgeBookAgeMs<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs&&
+         Number.isFinite(fxBridgeSpreadBps)&&
+         fxBridgeSpreadBps<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps);
+      quoteToUsdtRate=quoteBridgeReady?bridgeMid:null;
     }
-    const bidDepthEquivalentUsdt=bidDepth/quoteToUsdtRate;
-    const askDepthEquivalentUsdt=askDepth/quoteToUsdtRate;
-    const minimumDepthTop5Quote=minimumDepthUsdt*quoteToUsdtRate;
+    // A missing FX bridge must block IRT liquidity qualification, not erase
+    // price-action discovery: relative returns are computed entirely in IRT.
+    const bidDepthEquivalentUsdt=positive(quoteToUsdtRate)?bidDepth/quoteToUsdtRate:null;
+    const askDepthEquivalentUsdt=positive(quoteToUsdtRate)?askDepth/quoteToUsdtRate:null;
+    const minimumDepthTop5Quote=positive(quoteToUsdtRate)
+      ?minimumDepthUsdt*quoteToUsdtRate:null;
     const oneMinuteReturnBps=(last.price/at1.price-1)*10_000;
     const fiveMinuteReturnBps=(last.price/at5.price-1)*10_000;
     const fifteenMinuteReturnBps=(last.price/at15.price-1)*10_000;
@@ -587,9 +600,8 @@ export function evaluateTabdealRelativeWatch({
       ?realizedVolatilityBps(item.priceRows.slice(lastIndex-30,lastIndex-5+1)):null;
     const volatilityExpansionRatio=positive(baseline25mBps)
       ?volatility5mBps/(baseline25mBps*Math.sqrt(5/25)):null;
-    if(![spreadBps,bidDepth,askDepth,bidDepthEquivalentUsdt,askDepthEquivalentUsdt,
-      minNotional,minimumDepthTop5Quote,oneMinuteReturnBps,fiveMinuteReturnBps,
-      fifteenMinuteReturnBps].every(Number.isFinite))continue;
+    if(![spreadBps,bidDepth,askDepth,minNotional,oneMinuteReturnBps,
+      fiveMinuteReturnBps,fifteenMinuteReturnBps].every(Number.isFinite))continue;
     latestRows.push({
       asset:item.asset,symbol:item.symbol,quoteAsset:item.quoteAsset,
       comparisonQuoteAsset:item.comparisonQuoteAsset,
@@ -598,7 +610,7 @@ export function evaluateTabdealRelativeWatch({
       marketRulesReady:item.marketRulesReady,spreadBps,
       bidDepthTop5Quote:bidDepth,askDepthTop5Quote:askDepth,
       bidDepthEquivalentUsdt,askDepthEquivalentUsdt,
-      minimumDepthTop5Quote,
+      minimumDepthTop5Quote,quoteBridgeReady,
       quoteToUsdtRate,fxBridgeBookAgeMs,fxBridgeSpreadBps,
       oneMinuteReturnBps,fiveMinuteReturnBps,fifteenMinuteReturnBps,
       thirtyMinuteReturnBps,sixtyMinuteReturnBps,
@@ -632,6 +644,7 @@ export function evaluateTabdealRelativeWatch({
       row.relativeZScore=row.relativeUnderperformanceBps/robustScale;
     }
     const liquidRows=rows.filter(row=>
+      row.quoteBridgeReady!==false&&Number.isFinite(row.minimumDepthTop5Quote)&&
       row.spreadBps<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps&&
       row.bidDepthTop5Quote>=row.minimumDepthTop5Quote&&
       row.askDepthTop5Quote>=row.minimumDepthTop5Quote
@@ -639,17 +652,44 @@ export function evaluateTabdealRelativeWatch({
     const addDiscoveryCandidate=(row,family,signalStrengthBps)=>{
       const estimatedRoundTripFrictionBps=
         2*(Number(feeBpsPerOrder)+Number(slippageBpsPerOrder))+Number(row.spreadBps);
+      const spreadGatePassed=row.spreadBps<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps;
+      const bidDepthGatePassed=Number.isFinite(row.minimumDepthTop5Quote)&&
+        row.bidDepthTop5Quote>=row.minimumDepthTop5Quote;
+      const askDepthGatePassed=Number.isFinite(row.minimumDepthTop5Quote)&&
+        row.askDepthTop5Quote>=row.minimumDepthTop5Quote;
+      const quoteBridgeGatePassed=row.quoteBridgeReady!==false;
+      const bookQualityGatePassed=quoteBridgeGatePassed&&spreadGatePassed&&bidDepthGatePassed&&askDepthGatePassed;
+      const blockedReasons=[];
+      if(!quoteBridgeGatePassed)blockedReasons.push("usdt_irt_bridge_unavailable_or_stale");
+      if(!spreadGatePassed)blockedReasons.push("spread_above_discovery_gate");
+      if(!bidDepthGatePassed)blockedReasons.push("bid_depth_below_discovery_gate");
+      if(!askDepthGatePassed)blockedReasons.push("ask_depth_below_discovery_gate");
       const candidate={
         family,symbol:row.symbol,asset:row.asset,quoteUnit,
         quoteUnitVerified:row.quoteUnitVerified,
         classification:row.quoteUnitVerified
           ?"provisional_multi_family_watch_candidate":"observation_only_unverified_quote_unit",
+        marketQualityStatus:bookQualityGatePassed?"book_quality_passed":"blocked_book_quality",
+        executionReadiness:{
+          freshBook:true,
+          marketRulesReady:row.marketRulesReady===true,
+          quoteBridgeReady:row.quoteBridgeReady!==false,
+          spreadGatePassed,
+          bidDepthGatePassed,
+          askDepthGatePassed,
+          bookQualityGatePassed,
+          blockedReasons
+        },
         signalStrengthBps:Number(signalStrengthBps),
         recentMoveToCostRatioHistoricalOnly:Number(signalStrengthBps)/Math.max(1,estimatedRoundTripFrictionBps),
         estimatedRoundTripFrictionBps,
         spreadBps:row.spreadBps,
         bidDepthTopFiveQuote:row.bidDepthTop5Quote,
         askDepthTopFiveQuote:row.askDepthTop5Quote,
+        minimumDepthTopFiveQuote:row.minimumDepthTop5Quote,
+        bidDepthTopFiveUsdtEquivalent:row.bidDepthEquivalentUsdt,
+        askDepthTopFiveUsdtEquivalent:row.askDepthEquivalentUsdt,
+        minimumDepthTopFiveUsdtEquivalent:TABDEAL_LIVE_WATCH_POLICY.minimumTopFiveDepthUsdt,
         oneMinuteReturnBps:row.oneMinuteReturnBps,
         fiveMinuteReturnBps:row.fiveMinuteReturnBps,
         fifteenMinuteReturnBps:row.fifteenMinuteReturnBps,
@@ -664,7 +704,10 @@ export function evaluateTabdealRelativeWatch({
       if(row.quoteUnitVerified)discoveryCandidates.push(candidate);
       else observationOnlyDiscoveryCandidates.push(candidate);
     };
-    for(const row of liquidRows){
+    // Discovery is deliberately broader than execution qualification. Keep
+    // raw opportunities visible even when spread or top-five depth currently
+    // blocks an entry; the candidate carries explicit blocker flags below.
+    for(const row of rows){
       if(row.fifteenMinuteReturnBps>=TABDEAL_LIVE_WATCH_POLICY.minimumMomentum15mBps&&
          row.relativeZScore>=TABDEAL_LIVE_WATCH_POLICY.minimumRelativeZScore&&
          row.fiveMinuteReturnBps>0&&row.oneMinuteReturnBps>0){
@@ -762,6 +805,10 @@ export function evaluateTabdealRelativeWatch({
     counts[quote]=(counts[quote]||0)+1;
     return counts;
   },{});
+  const discoveryCandidateMarketQualityCounts={
+    bookQualityPassed:boundedDiscovery.filter(row=>row.executionReadiness?.bookQualityGatePassed===true).length,
+    blockedByBookQuality:boundedDiscovery.filter(row=>row.executionReadiness?.bookQualityGatePassed!==true).length
+  };
   const primary=candidates[0]||null;
   const anyWarm=groupResults.length>0;
   return {
@@ -778,6 +825,7 @@ export function evaluateTabdealRelativeWatch({
     observationOnlyCandidates,
     discoveryCandidateCount:boundedDiscovery.length,
     discoveryCandidateQuoteCounts,
+    discoveryCandidateMarketQualityCounts,
     observationOnlyDiscoveryCandidateCount:boundedObservationOnlyDiscovery.length,
     discoveryCandidates:boundedDiscovery,
     observationOnlyDiscoveryCandidates:boundedObservationOnlyDiscovery,
@@ -796,12 +844,13 @@ export function evaluateTabdealRelativeWatch({
       "This is a watch candidate, not an expected-profit forecast.",
       "Relative performance is compared only within a common quote-asset group; IRT is never joined to USDT or BTC prices.",
       "Tabdeal IRT quote prices are Iranian Toman; the live USDTIRT midpoint is used only to normalize IRT order-book depth to USDT-equivalent liquidity.",
-      "Public market discovery never reads or publishes account balances. Private account funding and per-symbol POST permissions must be checked in the owner's separate execution preflight.",
+      "Public market discovery never reads or publishes account balances. The owner has confirmed successful real BUY and SELL on the previously used Spot order path; available IRT funding and pair-specific order filters remain separate checks.",
       "The configured commission assumption is 40 bps per side; symbol-specific fee overrides, spread, partial fills and slippage remain additional costs that must be measured.",
       "The Spot depth stream snapshot/delta semantics have not been independently confirmed by Tabdeal; therefore streamed books are discovery evidence, not execution-grade order books.",
       "The deployed Worker Paper ledger is still USDT-only. IRT candidates must remain out of that ledger until an independent Toman-denominated Paper ledger and execution-grade capture path are deployed.",
       "Multi-family candidates are based on one-minute order-book midpoint bars, not executed trades; their move-to-cost ratios are historical window diagnostics, not expected returns.",
       "Each multi-family candidate requires a fresh Tabdeal trade-tape confirmation and execution-grade local book reconciliation before any Paper or live qualification.",
+      "Wide spreads, thin two-sided depth and a missing/stale USDTIRT bridge are retained as explicit discovery blockers; they prevent liquidity qualification and never authorize an order.",
       "The 60-minute and breakout families require sufficient uninterrupted rolling history; they remain unavailable during warm-up.",
       "A live switch requires a separate two-leg execution preflight and order reconciliation."
     ]
@@ -875,6 +924,18 @@ export function buildTabdealPointInTimeMarketSnapshot({
     family:row.family??null,symbol:row.symbol??null,asset:row.asset??null,
     quoteUnit:row.quoteUnit??null,quoteUnitVerified:row.quoteUnitVerified===true,
     classification:row.classification??null,
+    marketQualityStatus:row.marketQualityStatus??null,
+    executionReadiness:isRecord(row.executionReadiness)?{
+      freshBook:row.executionReadiness.freshBook===true,
+      marketRulesReady:row.executionReadiness.marketRulesReady===true,
+      quoteBridgeReady:row.executionReadiness.quoteBridgeReady===true,
+      spreadGatePassed:row.executionReadiness.spreadGatePassed===true,
+      bidDepthGatePassed:row.executionReadiness.bidDepthGatePassed===true,
+      askDepthGatePassed:row.executionReadiness.askDepthGatePassed===true,
+      bookQualityGatePassed:row.executionReadiness.bookQualityGatePassed===true,
+      blockedReasons:Array.isArray(row.executionReadiness.blockedReasons)
+        ?row.executionReadiness.blockedReasons.slice(0,8):[]
+    }:null,
     signalStrengthBps:finiteOrNull(row.signalStrengthBps),
     recentMoveToCostRatioHistoricalOnly:finiteOrNull(row.recentMoveToCostRatioHistoricalOnly),
     estimatedRoundTripFrictionBps:finiteOrNull(row.estimatedRoundTripFrictionBps),
@@ -929,6 +990,8 @@ export function buildTabdealPointInTimeMarketSnapshot({
         ?evaluation.discoveryCandidates.map(cleanDiscoveryCandidate):[],
       discoveryCandidateQuoteCounts:isRecord(evaluation.discoveryCandidateQuoteCounts)
         ?evaluation.discoveryCandidateQuoteCounts:{},
+      discoveryCandidateMarketQualityCounts:isRecord(evaluation.discoveryCandidateMarketQualityCounts)
+        ?evaluation.discoveryCandidateMarketQualityCounts:{},
       observationOnlyDiscoveryCandidates:Array.isArray(evaluation.observationOnlyDiscoveryCandidates)
         ?evaluation.observationOnlyDiscoveryCandidates.map(cleanDiscoveryCandidate):[],
       historyReadiness:evaluation.historyReadiness??null,

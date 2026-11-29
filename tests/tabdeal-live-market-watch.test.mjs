@@ -263,6 +263,11 @@ test("retains two hours of full-market bars and discovers independent momentum, 
     };
   }
   assert.equal(state.barsBySymbol.ETHUSDT.length,120);
+  // ETH remains a discovery candidate even when its current book is too wide
+  // and shallow for an executable Paper entry.
+  state.latestBooks.ETHUSDT.spreadBps=75;
+  state.latestBooks.ETHUSDT.bidDepthTop5Quote=100;
+  state.latestBooks.ETHUSDT.askDepthTop5Quote=100;
   const result=evaluateTabdealRelativeWatch({state,markets,nowMs:NOW});
   assert.ok(result.discoveryCandidates.length>0);
   assert.ok(result.discoveryCandidates.some(row=>
@@ -273,6 +278,16 @@ test("retains two hours of full-market bars and discovers independent momentum, 
     row.family==="15m_midprice_breakout"&&row.symbol==="ETHUSDT"));
   assert.ok(result.discoveryCandidates.some(row=>
     row.family==="volatility_expansion_momentum"&&row.symbol==="SOLUSDT"));
+  const blockedEth=result.discoveryCandidates.find(row=>row.symbol==="ETHUSDT");
+  assert.ok(blockedEth);
+  assert.equal(blockedEth.marketQualityStatus,"blocked_book_quality");
+  assert.equal(blockedEth.executionReadiness.spreadGatePassed,false);
+  assert.equal(blockedEth.executionReadiness.bidDepthGatePassed,false);
+  assert.equal(blockedEth.executionReadiness.askDepthGatePassed,false);
+  assert.deepEqual(blockedEth.executionReadiness.blockedReasons,[
+    "spread_above_discovery_gate","bid_depth_below_discovery_gate","ask_depth_below_discovery_gate"
+  ]);
+  assert.ok(result.discoveryCandidateMarketQualityCounts.blockedByBookQuality>0);
   assert.ok(result.discoveryCandidates.every(row=>
     row.tradeAuthorized===false&&row.requiresActualTradeTapeConfirmation===true));
   assert.equal(result.tradeAuthorized,false);
@@ -312,6 +327,8 @@ test("reports 16-minute and 60-minute readiness separately for IRT and USDT",()=
     assert.equal(readiness.byQuoteAsset[quote].symbolsWith61ContiguousBars,5);
     assert.equal(readiness.byQuoteAsset[quote].symbolsReadyFor15mWatch,5);
     assert.equal(readiness.byQuoteAsset[quote].symbolsReadyFor60mFamilies,5);
+    assert.equal(readiness.byQuoteAsset[quote].symbolsReadyFor15mLiquidityQualification,5);
+    assert.equal(readiness.byQuoteAsset[quote].symbolsReadyFor60mLiquidityQualification,5);
   }
   assert.equal(readiness.usdtIrtBridge.ready,true);
 });
@@ -436,6 +453,28 @@ test("evaluates USDT and IRT markets in separate quote groups with native Toman 
   assert.equal(irtOnly.candidate.targetAsset,"ETH");
   assert.equal(irtOnly.observationOnlyCandidates.length,0);
   assert.equal(result.tradeAuthorized,false);
+
+  // The missing/stale USDTIRT bridge blocks IRT liquidity qualification,
+  // but must not erase raw IRT price-action discovery.
+  const noBridgeState=structuredClone(state);
+  delete noBridgeState.latestBooks.USDTIRT;
+  // Create a clear native IRT price-action signal so the missing FX bridge
+  // is the only blocker being tested.
+  noBridgeState.barsBySymbol.BTCIRT.at(-1).close*=1.02;
+  const noBridge=evaluateTabdealRelativeWatch({
+    state:noBridgeState,markets:markets.filter(row=>row.quoteAsset==="IRT"),nowMs:NOW
+  });
+  const retainedIrt=noBridge.discoveryCandidates.find(row=>row.quoteUnit==="IRT");
+  assert.ok(retainedIrt);
+  assert.equal(retainedIrt.executionReadiness.quoteBridgeReady,false);
+  assert.equal(retainedIrt.marketQualityStatus,"blocked_book_quality");
+  assert.ok(retainedIrt.executionReadiness.blockedReasons.includes(
+    "usdt_irt_bridge_unavailable_or_stale"
+  ));
+  assert.equal(noBridge.candidates.length,0);
+  assert.equal(noBridge.historyReadiness.byQuoteAsset.IRT.symbolsReadyFor15mWatch,5);
+  assert.equal(noBridge.historyReadiness.byQuoteAsset.IRT.symbolsReadyFor15mLiquidityQualification,0);
+  assert.equal(noBridge.historyReadiness.byQuoteAsset.IRT.blockers.staleOrWideUsdtIrtBridge,5);
 });
 
 test("captures the complete point-in-time Spot universe with real filters and local book evidence",()=>{
@@ -468,6 +507,22 @@ test("captures the complete point-in-time Spot universe with real filters and lo
         classification:"verified_quote_watch_candidate",tradeAuthorized:false}
     ],
     observationOnlyCandidates:[],
+    discoveryCandidates:[{
+      family:"15m_midprice_breakout",symbol:"XRPIRT",asset:"XRP",quoteUnit:"IRT",
+      quoteUnitVerified:true,classification:"provisional_multi_family_watch_candidate",
+      marketQualityStatus:"blocked_book_quality",
+      executionReadiness:{
+        freshBook:true,marketRulesReady:true,quoteBridgeReady:false,
+        spreadGatePassed:false,bidDepthGatePassed:false,askDepthGatePassed:false,
+        bookQualityGatePassed:false,
+        blockedReasons:["usdt_irt_bridge_unavailable_or_stale","spread_above_discovery_gate"]
+      },
+      signalStrengthBps:80,recentMoveToCostRatioHistoricalOnly:0.5,
+      estimatedRoundTripFrictionBps:160,signalBasis:"tabdeal_orderbook_mid_price_1m",
+      requiresActualTradeTapeConfirmation:true,tradeAuthorized:false
+    }],
+    discoveryCandidateQuoteCounts:{IRT:1},
+    discoveryCandidateMarketQualityCounts:{bookQualityPassed:0,blockedByBookQuality:1},
     tradeAuthorized:false
   };
   const snapshot=buildTabdealPointInTimeMarketSnapshot({
@@ -492,6 +547,14 @@ test("captures the complete point-in-time Spot universe with real filters and lo
   assert.equal(snapshot.evaluation.candidates[0].tradeAuthorized,false);
   assert.equal(snapshot.evaluation.candidates[1].quoteUnitVerified,true);
   assert.equal(snapshot.evaluation.observationOnlyCandidates.length,0);
+  assert.equal(snapshot.evaluation.discoveryCandidates[0].marketQualityStatus,"blocked_book_quality");
+  assert.equal(snapshot.evaluation.discoveryCandidates[0].executionReadiness.quoteBridgeReady,false);
+  assert.deepEqual(snapshot.evaluation.discoveryCandidates[0].executionReadiness.blockedReasons,[
+    "usdt_irt_bridge_unavailable_or_stale","spread_above_discovery_gate"
+  ]);
+  assert.deepEqual(snapshot.evaluation.discoveryCandidateMarketQualityCounts,{
+    bookQualityPassed:0,blockedByBookQuality:1
+  });
   assert.equal(snapshot.source.orderBookSequenceSemanticsVerified,false);
 });
 
