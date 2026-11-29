@@ -534,8 +534,8 @@ export function buildTabdealPointInTimeMarketSnapshot({
       marketRulesReady:market.marketRulesReady===true,
       selectedForWatch:true,
       bookEvidence:book?{
-        eventTimeMs:Number.isSafeInteger(Number(book.eventTimeMs))?Number(book.eventTimeMs):null,
-        receivedAtMs:Number.isSafeInteger(Number(book.receivedAtMs))?Number(book.receivedAtMs):null,
+        eventTimeMs:book.eventTimeMs!==null&&book.eventTimeMs!==undefined&&Number.isSafeInteger(Number(book.eventTimeMs))?Number(book.eventTimeMs):null,
+        receivedAtMs:book.receivedAtMs!==null&&book.receivedAtMs!==undefined&&Number.isSafeInteger(Number(book.receivedAtMs))?Number(book.receivedAtMs):null,
         ageMs,bookFresh,
         bestBid:finite(book.bestBid)?Number(book.bestBid):null,
         bestAsk:finite(book.bestAsk)?Number(book.bestAsk):null,
@@ -551,7 +551,7 @@ export function buildTabdealPointInTimeMarketSnapshot({
         executionGrade:false
       }:null,
       updatesObserved:Number(symbolStats.updateCount)||0,
-      lastEventAtMs:Number.isSafeInteger(Number(symbolStats.lastEventAtMs))?Number(symbolStats.lastEventAtMs):null
+      lastEventAtMs:symbolStats.lastEventAtMs!==null&&symbolStats.lastEventAtMs!==undefined&&Number.isSafeInteger(Number(symbolStats.lastEventAtMs))?Number(symbolStats.lastEventAtMs):null
     };
   });
   const cleanCandidate=row=>({
