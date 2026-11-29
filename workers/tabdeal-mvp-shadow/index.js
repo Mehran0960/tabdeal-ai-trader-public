@@ -744,7 +744,19 @@ export function buildTabdealRecentTradeCandles(rows, nowMs = Date.now(), windowM
   };
 }
 
-async function persistTabdealRecentTradeBackfill(env, rows, capturedAtMs, continuityEpoch, lockToken, state, symbol = TRADE_STREAM_SYMBOL) {
+export async function persistTabdealRecentTradeBackfill(env, rows, capturedAtMs, continuityEpoch, lockToken, state, symbol = TRADE_STREAM_SYMBOL) {
+  // The trade poll already maintains candles incrementally. Re-reading up to 240
+  // candle rows every minute is redundant; reconcile the recent window only after
+  // a continuity reset or a missed-poll gap that could have hidden trades.
+  const newEpoch = state.recent_backfill_epoch === null ||
+    state.recent_backfill_epoch === undefined ||
+    Number(state.recent_backfill_epoch) !== Number(continuityEpoch);
+  const lastSuccessfulPollAtMs = Number(state.last_successful_poll_at_ms);
+  const pollGapMs = capturedAtMs - lastSuccessfulPollAtMs;
+  const recoveryNeeded = !Number.isFinite(lastSuccessfulPollAtMs) ||
+    lastSuccessfulPollAtMs <= 0 || pollGapMs < 0 || pollGapMs > 90_000;
+  if (!newEpoch && !recoveryNeeded) return 0;
+
   const fullWindow = buildTabdealRecentTradeCandles(rows, capturedAtMs, 240, continuityEpoch, symbol);
   const backfill = fullWindow.status === "complete"
     ? fullWindow
@@ -757,9 +769,6 @@ async function persistTabdealRecentTradeBackfill(env, rows, capturedAtMs, contin
   ).bind(symbol, backfill.windowStartMs, backfill.windowEndMs).all();
   const existingByMinute = new Map((existingRows.results || [])
     .map(row => [Number(row.minute_open_ms), row]));
-  const newEpoch = state.recent_backfill_epoch === null ||
-    state.recent_backfill_epoch === undefined ||
-    Number(state.recent_backfill_epoch) !== Number(continuityEpoch);
   const statements = [];
 
   for (const candle of backfill.candles) {
@@ -1092,8 +1101,8 @@ export function shouldRunTabdealQuarterHourScan(event, nowMs = Date.now()) {
   return new Date(scheduledAtMs).getUTCMinutes() % 15 === 0;
 }
 
-// Keep one-minute trade capture intact, but evaluate the persistent portfolio
-// only every five minutes to avoid redundant D1 reads on unchanged signals.
+// Keep one-minute trade capture intact, but evaluate local Paper signals and
+// the persistent portfolio only every five minutes to avoid redundant D1 reads.
 export function shouldRunTabdealPaperBot(event, nowMs = Date.now()) {
   const rawScheduledTime = Number(event?.scheduledTime);
   const scheduledAtMs = Number.isSafeInteger(rawScheduledTime) && rawScheduledTime > 0
@@ -1200,6 +1209,20 @@ export async function runTabdealLocalPaperCapture(env, {
     return {
       status: "skipped",
       reason: "awaiting_five_minute_close",
+      symbol,
+      latestCandleOpenMs: Number(latestCandle.minute_open_ms),
+      liveTradingEnabled: false,
+      exchangeOrdersCreated: 0
+    };
+  }
+  const priorEvaluation = await env.DB.prepare(
+    "SELECT candle_open_ms FROM tabdeal_local_paper_signals WHERE symbol=? AND strategy_version=? " +
+    "ORDER BY candle_open_ms DESC LIMIT 1"
+  ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY).first();
+  if (Number(priorEvaluation?.candle_open_ms) >= Number(latestCandle.minute_open_ms)) {
+    return {
+      status: "skipped",
+      reason: "five_minute_candle_already_evaluated",
       symbol,
       latestCandleOpenMs: Number(latestCandle.minute_open_ms),
       liveTradingEnabled: false,
@@ -1815,21 +1838,23 @@ export default {
           }));
           return;
         }
-        try {
-          const result = await runTabdealLocalPaperCapture(env, {symbol, allowedSymbols: activeSymbols});
-          console.info("TABDEAL_LOCAL_PAPER_EVALUATION " + JSON.stringify({
-            symbol,
-            status: result.status,
-            signal: result.signal || "WAIT",
-            reason: result.reason || null,
-            candleCloseAt: result.indicators?.latestCandleCloseAt || null,
-            paperEntryRecorded: result.paper?.eligibleEntryRecorded === true,
-            evaluationCount: result.paper?.summary?.evaluation_count ?? null
-          }));
-        } catch (error) {
-          console.error("tabdeal_local_paper_capture_failed", JSON.stringify({
-            symbol, error: String(error?.message || error)
-          }));
+        if (shouldRunTabdealPaperBot(event)) {
+          try {
+            const result = await runTabdealLocalPaperCapture(env, {symbol, allowedSymbols: activeSymbols});
+            console.info("TABDEAL_LOCAL_PAPER_EVALUATION " + JSON.stringify({
+              symbol,
+              status: result.status,
+              signal: result.signal || "WAIT",
+              reason: result.reason || null,
+              candleCloseAt: result.indicators?.latestCandleCloseAt || null,
+              paperEntryRecorded: result.paper?.eligibleEntryRecorded === true,
+              evaluationCount: result.paper?.summary?.evaluation_count ?? null
+            }));
+          } catch (error) {
+            console.error("tabdeal_local_paper_capture_failed", JSON.stringify({
+              symbol, error: String(error?.message || error)
+            }));
+          }
         }
       });
       await Promise.allSettled(symbolTasks);
