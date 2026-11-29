@@ -196,3 +196,14 @@ Requires all data and strategy gates to pass, written verification of Tabdeal ac
 - Concurrency remains serialized and rolling market history is checkpointed to `signal-history`. The current cap remains 1,200 active Spot markets; the latest verified probe covered 1,017/1,017.
 - This is best-effort near-continuous monitoring, not a guaranteed 24/7 daemon: scheduled-run delays/drops, runner startup, hosted-runner limits and exchange disconnects can still create gaps. The watcher is observation-only; no account balances are read and no exchange orders or funds movements are performed.
 - **Next gates before any automated swap:** confirm Tabdeal order-book snapshot/delta and sequence semantics; verify quote-unit settlement and fee schedule; establish a fresh profitable forward-Paper record after costs; then separately implement and audit balance-aware two-leg execution, partial-fill recovery, idempotency and hard risk controls. The 20% drawdown limit is not relaxed.
+
+## Five-family OOS screen — 2026-11-29
+
+Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46216933072
+
+- The updated tournament ran five pre-registered long-only Spot families across three cost cases (15 hypotheses) on 20 synchronized 4h markets, with 2,529 aligned closed bars and 759 fixed OOS bars.
+- No family passed all gates. FDR q-values were approximately 0.99992. The current-liquidity universe was selected retrospectively from today's book samples, so Paper review was additionally blocked by `retrospective_local_liquidity_selection_bias`.
+- Mean-reversion Spot (rising EMA(200), Cutler RSI(2) ≤ 5, close ≥0.30% below rolling VWAP(20), exit on SMA(5)/RSI(2)/trend/6-bar maximum hold) returned -52.75% in the base cost case, -75.48% moderate, and -93.41% severe. Base-case max drawdown was 54.02%; OOS outperformance windows 36%; FDR q≈0.99992. It is rejected for now.
+- All four existing families also returned negative net results in all three cost cases. Do not select or tune a family based on this OOS sample; a fresh pre-registered hypothesis and an untouched validation period would be required.
+- The tournament used public history only: no private account data, no Paper execution, no exchange order, and no movement of funds.
+
