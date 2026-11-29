@@ -1,43 +1,25 @@
-# Tabdeal one-shot Spot buy — 1.5 USDT maximum quote input
+# Tabdeal one-shot Spot BUY — legacy BTCUSDT helper
 
-This is an isolated, user-authorized, one-time execution path. It is not the automatic trading strategy and does not change the main live-trading defaults.
+This is a legacy, single-order BTCUSDT Spot BUY utility. It is not the autonomous multi-asset trading engine and does not establish that the current strategy is qualified for live trading.
 
-## Fixed scope
+## Current implementation and sizing
 
 - Venue/account: Tabdeal Spot only.
-- Pair: `BTCUSDT` only.
-- Side: BUY only.
-- Maximum quote notional per order: `1.50000000 USDT`; the exchange commission is reserved separately.
-- The exchange API's Spot LIMIT order requires a base-asset `quantity` and `price`, not the UI's quote-amount field. The runner converts the 1.5 USDT cap into BTC quantity at the current limit price and rounds the quantity **down** to the venue's `LOT_SIZE.stepSize`.
-- The resulting LIMIT notional can be slightly below 1.5 USDT. It must still meet the exchange minimum; otherwise the order is blocked. The quote notional can never exceed 1.5 USDT.
-- Estimated commission is reserved separately using the higher of the account's Maker/Taker rates. Free USDT must cover the 1.5 USDT quote cap plus this fee reserve.
-- The limit price is capped at no more than 5 bps above the current best ask, rounded down to `PRICE_FILTER.tickSize`. The current spread must be no more than 30 bps.
-- The runner requires current `MIN_NOTIONAL`, `LOT_SIZE`, `PRICE_FILTER`, account Spot trading permission, current free USDT, commission values, zero existing BTCUSDT open orders and sufficient visible ask depth.
-- If the 1.5 USDT quote cap plus estimated commission cannot be covered by free USDT, no order is submitted. If rounding down makes the LIMIT notional smaller than MIN_NOTIONAL, no order is submitted.
-- Each workflow run receives a unique client order ID and permanent execution lock derived from its GitHub Actions run ID. A replay of the same run is blocked.
+- Pair/side: `BTCUSDT` BUY only.
+- The current implementation has a hard-coded **1.50000000 USDT quote-notional ceiling** and a separate commission reserve. This is a legacy technical restriction, not the project-wide trading mandate or the intended sizing policy for the future portfolio engine.
+- The user has clarified that 1.50 USDT is only an approximate reference and must not constrain future orders. The autonomous engine must derive each requested amount dynamically from current free balances, holdings, open orders, stop distance, exposure and loss budgets, fees, spread, depth, slippage and exchange filters.
+- Until this legacy adapter is refactored and re-tested, do not claim that it can submit orders above 1.50 USDT. The amount cap remains a known implementation gap.
+- The current runner checks free USDT, account Maker/Taker commissions, order-book depth/spread, exchange minimum notional, LOT_SIZE, PRICE_FILTER and all-in debit. LIMIT quantity is rounded down; it is never rounded up to force an order through.
+- Any real exchange restriction, insufficient free balance/fee reserve, minimum notional, lot/tick constraint, stale/illiquid/crossed book or conflicting open order may block an order.
+
+## Safety and recovery
+
+- The runner verifies Spot account permissions, current symbol rules, live balances, commissions and open orders before submission.
+- Each workflow run uses a unique client order ID and a permanent execution lock derived from the GitHub Actions run ID.
+- The runner sends at most one order POST. A 4xx rejection is not retried. A timeout/network error/5xx is reconciled once using the same client order ID; an unresolved outcome halts without resending the POST.
+- This legacy workflow still requires a manual per-run confirmation. That is a property of this one-shot utility, not the standing authorization for the future autonomous engine.
 - Credentials remain in GitHub Actions secrets only.
 
-## Pre-submit hard stops
+## Strategy status
 
-Before any order POST, the runner fetches public exchange metadata and the live book, then performs signed Spot account, open-order and previous-order reads. It stops before POST if any information is missing, malformed, contradictory or outside limits.
-
-The one-shot lock is claimed only after all preflight checks pass and immediately before the single order POST. The calculated order amount is then constrained by the exact venue tick/lot filters and the live free balance.
-
-## Order submission and recovery
-
-- BTCUSDT currently reports `quoteOrderQtyMarketAllowed=false`, so the runner uses a price-capped LIMIT order, not a quantity-based MARKET fallback.
-- The runner sends one signed `POST /api/v1/order` at most.
-- A 4xx rejection is reported without retry.
-- A timeout, network failure or 5xx triggers one read-only lookup using the same stable client order ID. If the result remains ambiguous, the runner halts and does not repeat the POST.
-- The permanent one-shot lock is fail-closed. Once claimed, it cannot be automatically reset.
-- The result report includes the exchange order ID/status, executed BTC amount, cumulative quote amount and exchange-reported fills when returned. A successful HTTP response alone is not treated as proof of a fill.
-
-## Limit order monitoring
-
-A separate GitHub Actions workflow checks the same order ID every five minutes using signed GET only. It stops polling after the exchange reports a terminal state or a documented order-not-found result. Monitoring never sends a new order, cancellation, sell, withdrawal or transfer.
-
-Tabdeal's documented Spot LIMIT order interface defaults to the exchange's GTC behavior when no time-in-force is supplied. Therefore an order may remain open if it is not immediately matched. It is not silently cancelled or repriced.
-
-## Strategy context
-
-The strategy research has not produced a candidate that passed all out-of-sample and risk gates. This manual one-shot buy path is not a strategy-approved entry, does not create an automatic signal loop, and is not evidence of profitability. No return is guaranteed.
+As of 2026-11-29, none of the five tested long-only Spot strategy families passed the complete out-of-sample, false-discovery and risk gates. The forward-Paper ledger had no live-equivalent fills. This helper must not be used to manufacture trades when no qualified strategy signal exists. See [the standing mandate](STANDING-LIVE-TRADING-MANDATE.md) and [the operating plan](OPERATING-PLAN.md).
