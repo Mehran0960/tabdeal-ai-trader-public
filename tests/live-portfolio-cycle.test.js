@@ -99,6 +99,16 @@ test("emergency portfolio kill-switch exit can be prepared without a strategy si
   assert.equal(result.plan.exitReason,"PORTFOLIO_KILL_SWITCH");
 });
 
+test("risk-reducing SELL remains permitted when new automated entries are deactivated",()=>{
+  const inactiveMandate={...mandate,activation:{automaticLiveTradingEnabled:false}};
+  const result=buildTabdealSpotExitPlan({
+    mandate:inactiveMandate,portfolio:portfolio(),position:basePosition,
+    exitCandidate:exitCandidate(),nowMs:NOW,killSwitch:false
+  });
+  assert.equal(result.status,"exit_plan_ready");
+  assert.equal(result.plan.riskPlan.riskReducingExit,true);
+});
+
 test("blocks position exits unless the canonical standing SELL authorization is granted",()=>{
   const noSell={...mandate,authorization:{...mandate.authorization,scope:["BUY"]}};
   const result=buildTabdealSpotExitPlan({
@@ -106,6 +116,16 @@ test("blocks position exits unless the canonical standing SELL authorization is 
     exitCandidate:exitCandidate(),nowMs:NOW
   });
   assert.equal(result.reason,"standing_sell_authorization_missing");
+});
+
+test("kill switch with no fresh exit book does not silently hold the position",async()=>{
+  const result=await runTabdealAutonomousPortfolioCycle({
+    mandate,portfolio:portfolio({dailyLossFraction:0.02}),
+    liveTradingEnabled:true,killSwitch:true,nowMs:NOW
+  });
+  assert.equal(result.status,"blocked");
+  assert.equal(result.reason,"portfolio_kill_switch_exit_market_data_unavailable");
+  assert.equal(result.requiresFreshExitBook,true);
 });
 
 test("does not buy while holding a position and waits for SELL fill reconciliation before rotation BUY",async()=>{
