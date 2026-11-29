@@ -4,15 +4,22 @@
     "status": "granted",
     "recordedAt": "2026-11-29",
     "recordedFrom": "explicit owner instruction in the ChatGPT conversation",
-    "scope": ["BUY", "SELL"],
+    "scope": [
+      "BUY",
+      "SELL"
+    ],
     "perOrderConfirmationRequired": false,
     "validUntil": "revoked_or_replaced_by_owner"
   },
   "execution": {
-    "venueAllowlist": ["tabdeal"],
+    "venueAllowlist": [
+      "tabdeal"
+    ],
     "accountType": "SPOT",
     "capitalSource": "existing_free_spot_balances_only",
-    "quoteAssets": ["USDT"],
+    "quoteAssets": [
+      "USDT"
+    ],
     "projectWideFixedPerOrderQuoteNotionalCap": null,
     "referenceQuoteNotional": {
       "amount": "1.50000000",
@@ -20,7 +27,10 @@
       "role": "historical_reference_only"
     },
     "sizingMode": "dynamic_portfolio_risk_budget",
-    "orderTypes": ["LIMIT", "MARKET"],
+    "orderTypes": [
+      "LIMIT",
+      "MARKET"
+    ],
     "marketOrderRequiresFreshBookWalkAndSlippageCheck": true
   },
   "riskLimits": {
@@ -57,9 +67,11 @@
   },
   "legacyHelpers": {
     "btcUsdtOneShotBuy": {
-      "currentlyImplementedQuoteNotionalCeiling": "1.50000000",
-      "notProjectWidePolicy": true,
-      "manualPerRunConfirmationStillRequired": true
+      "workflowDefaultQuoteNotional": "1.50000000",
+      "scriptSupportsQuoteAmountEnvironmentOverride": true,
+      "workflowExposesQuoteAmountInput": false,
+      "manualPerRunConfirmationStillRequired": true,
+      "notProjectWidePolicy": true
     }
   }
 }
