@@ -101,3 +101,12 @@ At 2026-11-29 10:28 UTC:
 
 - Removed `idx_tabdeal_spot_candles_1m_time`, which duplicated the `(symbol, minute_open_ms)` primary-key index. Production query plans still use the primary-key index for both the latest 240-candle query and bounded minute-range lookup. Migration: `0010_drop_redundant_spot_candle_index.sql`.
 - Keep the 70% early-warning threshold for D1 reads, D1 writes, Observability events, and storage. At a warning, first reduce diagnostic scans and optional discovery/research work. Never reduce Tabdeal market-capture cadence or disable required due-publication delivery unless a provider limit forces a fail-safe response.
+
+## Worker v26 quiet-market continuity correction — 2026-11-29 10:37 UTC
+
+- Production root cause: the successful poll branch for a non-empty public trades response containing only already-seen trade IDs (no_new_trades / stale_latest_trade) saved poll state and returned without calling the guarded quiet-minute reconciler. This left the latest closed candle frozen for some low-activity symbols even though the public poll succeeded.
+- Fixed in source commit e9a07395b93bed7ad2489f308161fb19de2917e9; regression-test updates 3ffcf8e6ca3eaad4fe11458c227c29e981fdf0ef. Public Research CI run 46253039445 passed.
+- Deployed as Worker version 26, ID a3996982-48c3-4d80-a8aa-1f8ca4003e7d, deployment e8d628e5-f8b3-4cbf-9074-e5cff9bfeef4, at 100% traffic.
+- Verified after upload: D1 binding DB still points to d97de02c-127c-41f8-b20f-43a7425d794e; secrets TABDEAL_API_KEY, TABDEAL_API_SECRET, and TABDEAL_DIAGNOSTIC_TOKEN remain bound. Observability remains 100% sampling with invocation logs enabled.
+- The repair still refuses to fill across a poll gap over 90 seconds, a continuity-epoch change, an absent/non-closed previous candle, or an invalid prior close. It only creates zero-volume no_trade bars from a contiguous prior close. Last actual trade time is unchanged; stale-trade and Paper signal-quality gates remain in force. No exchange orders or fund transfers are enabled.
+- The first post-deployment scheduled runtime check is still pending at this snapshot; do not treat successful CI or deployment as proof of profitability or as evidence that low-activity symbols have passed their Paper eligibility gates.
