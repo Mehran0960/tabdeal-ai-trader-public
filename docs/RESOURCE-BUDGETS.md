@@ -118,3 +118,11 @@ At 2026-11-29 10:28 UTC:
 - BTC and ETH currently have 227 bars in their rolling 240-minute windows, with 10 and 8 minute gaps respectively. They remain Paper-blocked until a fresh 240-minute contiguous window forms. Do not fabricate missing candles or weaken the data-quality gate.
 - Low-activity symbols may now have complete time coverage while still failing last-actual-trade age, minimum trade-count, or no-trade-ratio rules. Candle continuity is not signal eligibility.
 - D1 file size after guarded recovery: 9,506,816 bytes. No live trading was enabled, no exchange order was placed, and no funds were moved.
+
+
+## Redundant Paper Markout index removed — 2026-11-29 10:55 UTC
+
+- Production `EXPLAIN QUERY PLAN` for both the unresolved 60-minute Markout queue and the prior-observation gate selected the existing `idx_tabdeal_local_paper_pending(symbol,strategy_version,paper_eligible,candle_open_ms DESC)`.
+- The partial `idx_tabdeal_local_paper_markout_pending` created in migration 0009 was not selected by either query. It was removed from production to avoid maintaining an unused secondary index on every Paper-signal write.
+- Post-drop query plans still select `idx_tabdeal_local_paper_pending` for both queries; the retention index remains present. The production database measured 9,519,104 bytes at recheck. The drop is recorded as migration `0011_drop_unused_paper_markout_index.sql`.
+- Account Observability was 4,354 / 200,000 events at the measurement point. Tabdeal remains at 100% log sampling with invocation logs enabled; no secondary-project delivery schedules were changed.
