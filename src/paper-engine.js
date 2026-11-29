@@ -6,8 +6,8 @@ const finiteNonNegative = value => Number.isFinite(Number(value)) && Number(valu
 export const PAPER_LIMITS = Object.freeze({
   maxOrderbookAgeMs: 30_000,
   maxSlippageBps: 25,
-  spreadLimitBps: Object.freeze({ RIAL: 25, USDT: 30 }),
-  depth25Minimum: Object.freeze({ RIAL: 1_000_000_000, USDT: 1_000 }),
+  spreadLimitBps: Object.freeze({ TOMAN: 25, USDT: 30 }),
+  depth25Minimum: Object.freeze({ TOMAN: 1_000_000_000, USDT: 1_000 }),
   stopAtrMultiple: 2,
   takeProfitRiskMultiple: 3,
   minHistoricalOutperformancePct: 60,
@@ -133,7 +133,7 @@ export function createPaperEntryPlan({
   const block=reason=>({approved:false,action:"skip",reason,liveTradingEnabled:false,exchangeOrderCreated:false});
   if(!qualifiesForPaperWatch(candidate))return block("historical_paper_watch_gate_not_met");
   const symbol=String(candidate.symbol||"").toUpperCase();
-  const quoteUnit=symbol.endsWith("IRT")?"RIAL":symbol.endsWith("USDT")?"USDT":null;
+  const quoteUnit=symbol.endsWith("IRT")?"TOMAN":symbol.endsWith("USDT")?"USDT":null;
   if(!quoteUnit||String(portfolio?.quote_unit||"")!==quoteUnit)return block("quote_portfolio_mismatch");
   if(Number(portfolio?.virtual_only)!==1||Number(portfolio?.paper_enabled)!==1||Number(portfolio?.kill_switch)!==0){
     return block("paper_portfolio_disabled_or_kill_switch_active");
