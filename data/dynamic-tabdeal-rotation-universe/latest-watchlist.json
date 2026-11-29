@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "watchlistType": "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH",
-  "status": "ready",
-  "generatedAt": "2026-11-29T12:03:46.684Z",
-  "validUntil": "2026-11-29T20:03:46.684Z",
+  "status": "no_market_passed_book_and_activity_gates",
+  "generatedAt": "2026-11-29T20:54:18.443Z",
+  "validUntil": "2026-11-30T04:54:18.443Z",
   "quoteAsset": "USDT",
   "source": {
     "venue": "Tabdeal",
@@ -36,7 +36,7 @@
   "coverage": {
     "universeMarketCount": 500,
     "orderBookSnapshotCount": 500,
-    "qualifiedBookCandidateCount": 64,
+    "qualifiedBookCandidateCount": 79,
     "selectedBookCandidateCount": 60,
     "capped": false,
     "rejected": {
@@ -48,45 +48,23 @@
       "duplicateBook": 0,
       "missingOrInvalidBook": 0,
       "staleBook": 0,
-      "wideSpread": 426,
+      "wideSpread": 411,
       "shallowBidOrAsk": 4
     },
     "activityCandidateCount": 60,
-    "activityQualifiedCount": 1,
-    "selectedSymbolCount": 1,
+    "activityQualifiedCount": 0,
+    "selectedSymbolCount": 0,
     "activityRejected": {
       "missingActivity": 0,
       "duplicateActivity": 0,
       "activityFetchOrParseFailure": 0,
       "truncatedActivityWindow": 0,
-      "staleLatestTrade": 55,
-      "insufficientTradeCount": 3,
-      "insufficientQuoteVolume": 1
+      "staleLatestTrade": 53,
+      "insufficientTradeCount": 5,
+      "insufficientQuoteVolume": 2
     }
   },
-  "symbols": [
-    {
-      "rank": 50,
-      "symbol": "MINAUSDT",
-      "baseAsset": "MINA",
-      "quoteAsset": "USDT",
-      "rankScore": 4579.35244175,
-      "twoSidedDepthUsdt": 8949.043734,
-      "bidDepthTop5Quote": 15106.025589,
-      "askDepthTop5Quote": 8949.043734,
-      "spreadBps": 33.397559,
-      "bookCapturedAtMs": 1795953721035,
-      "bookAgeMs": 105649,
-      "marketRulesReady": true,
-      "binanceHistoryAvailable": true,
-      "latestTradeAgeMs": 161324,
-      "activityObservationAgeMs": 7488,
-      "tradeCountLast5m": 2,
-      "quoteVolumeLast5mUsdt": 120.092333,
-      "activityWindowComplete": true,
-      "activityCapturedAtMs": 1795953819196
-    }
-  ],
+  "symbols": [],
   "safety": {
     "marketDataOnly": true,
     "privateAccountDataUsed": false,
