@@ -113,7 +113,7 @@ function assessCandidate(candidate,portfolio,policy) {
   if(!multipleOf(String(candidate.limitPrice),String(candidate.tickSize)))return {ok:false,reason:"limit_price_not_aligned_to_tick"};
   if(candidate.maxQty!==undefined&&candidate.maxQty!==null&&!positive(candidate.maxQty))return {ok:false,reason:"max_quantity_filter_invalid"};
   const friction=2*Number(candidate.feeBpsPerSide)+Number(candidate.spreadBps)+
-    Number(candidate.entrySlippageBps)+Number(candidate.exitSlippageBps);
+    Number(candidate.entrySlippageBps)+Number(candidate.exitSlippageBps)+priceDeviationBps;
   const netEdge=Number(candidate.expectedGrossEdgeBps)-friction;
   if(!Number.isFinite(netEdge)||netEdge<=policy.minimumNetEdgeBps)return {
     ok:false,reason:"expected_edge_does_not_cover_fee_spread_and_slippage",
