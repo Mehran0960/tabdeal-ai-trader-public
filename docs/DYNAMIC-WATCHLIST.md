@@ -14,11 +14,11 @@ This is a discovery feed that bridges the full Tabdeal USDT Spot market universe
 
 ## Worker integration and rollout
 
-The Worker integration is implemented on branch `codex/dynamic-watchlist-worker-integration-2026-11-29` and is pending CI review, D1 migration and deployment. Once deployed, the scheduled Worker refreshes the public watchlist no more than once every 15 minutes and persists the validated payload in D1. A refresh is accepted only when the schema, eight-hour expiry, USDT quote unit, market rules, spread, two-sided depth, recent-trade coverage/activity and explicit no-trade-authority safety flags all pass.
+The Worker integration was merged in PR [#137](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/137), passed Public Research CI, and was deployed to `tabdeal-mvp-shadow` on 2026-11-29. D1 migration `0008` is applied. The deployed version is `42fe7824-982a-4054-8468-770bda49b4b4` at 100%; the existing one-minute Cron, D1 binding and three existing secret bindings were preserved. Once deployed, the scheduled Worker refreshes the public watchlist no more than once every 15 minutes and persists the validated payload in D1. A refresh is accepted only when the schema, eight-hour expiry, USDT quote unit, market rules, spread, two-sided depth, recent-trade coverage/activity and explicit no-trade-authority safety flags all pass.
 
-The Worker combines the six core symbols with up to 20 accepted dynamic symbols. It polls local Tabdeal trades each scheduled minute in groups of no more than six concurrent symbols, evaluates local Paper signals on the existing five-minute close boundary, and includes the active Paper position even when that symbol drops out of a later shortlist. The five-minute Paper portfolio scan receives the same operational symbol set. A stale, invalid, unavailable or unsafe upstream list falls back to the six core symbols; a D1 storage/read failure also fails closed to the core list. Failed list refreshes are backed off for 15 minutes.
+The Worker combines the six core symbols with **at most two** accepted dynamic symbols during the initial canary (six core + up to two dynamic, eight total). The upstream research feed can retain up to 20 candidates, but the live Worker deliberately does not ingest all 20 at once. It polls local Tabdeal trades each scheduled minute in groups of no more than six concurrent symbols, evaluates local Paper signals on the five-minute close boundary, and includes the active Paper position even when that symbol drops out of a later shortlist. The five-minute Paper portfolio scan receives the same operational symbol set. A stale, invalid, unavailable or unsafe upstream list falls back to the six core symbols; a D1 storage/read failure also fails closed to the core list. Failed list refreshes are backed off for 15 minutes.
 
-Migration `0008_tabdeal_dynamic_watchlist_state.sql` must be applied before the updated Worker is deployed. The Worker has no new order-submission path: the new list expands market-data capture and forward Paper only. It does not activate the live executor or relax strategy, account, order-book, risk or operational gates.
+Migration `0008_tabdeal_dynamic_watchlist_state.sql` was applied and verified before the updated Worker deployment. The Worker has no new order-submission path: the new list expands market-data capture and forward Paper only. It does not activate the live executor or relax strategy, account, order-book, risk or operational gates.
 
 ## Runtime boundary
 
@@ -42,3 +42,13 @@ every minute:
 This is a row-read reduction, not a relaxation of trade-quality gates. If a poll is delayed
 or continuity changes, the recovery backfill remains enabled. Live order execution stays
 disabled.
+
+
+## Production rollout checkpoint — 2026-11-29
+
+- PR #137 was merged after CI success. Migration 0008 was applied to the production D1 database and verified.
+- Worker version `42fe7824-982a-4054-8468-770bda49b4b4` is deployed at 100%. The one-minute Cron remains unchanged; existing D1 and secret bindings were retained.
+- First post-deploy cycle refreshed and accepted the schema-v2 Tabdeal-local watchlist with no validation error. The current snapshot contributes SUIUSDT, so the active capture set is six core symbols plus one dynamic symbol.
+- SUIUSDT began a new local trade-capture baseline. Its first poll returned `baseline_started`; no Paper signal or order was generated. Local indicator eligibility remains subject to 240-minute coverage, 60-/15-minute activity, freshness, and order-book gates.
+- The previous Worker had exceeded the D1 free-tier daily row-read limit on 2026-11-28. The new version removes redundant 240-candle reads on healthy one-minute polls and avoids duplicate five-minute signal evaluation. Full-day D1 consumption still needs observation; this is not yet a claim that the daily quota problem is permanently resolved.
+- Live trading remains disabled. No exchange order, cancellation, private-account read, transfer, or funds movement was performed by this rollout.
