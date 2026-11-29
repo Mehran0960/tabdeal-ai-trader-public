@@ -7,6 +7,7 @@ import {
   pollTabdealSpotTrades, fillTabdealNoTradeMinutesSinceLastPoll, shouldRunTabdealDailyRetention,
   shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue,
   latestTabdealFiveMinuteEvaluationCandleOpenMs,
+  getTabdealRecentBackfillWindowOrder,
   TABDEAL_TRADE_STREAM_RETENTION_DAYS
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
@@ -37,6 +38,15 @@ test("latest closed five-minute evaluation candle remains discoverable after a d
   assert.equal(isTabdealFiveMinuteEvaluationDue(boundaryCandle), true);
   assert.equal(latestTabdealFiveMinuteEvaluationCandleOpenMs(0), null);
   assert.equal(latestTabdealFiveMinuteEvaluationCandleOpenMs(Number.NaN), null);
+});
+
+test("prefers a 60-minute D1 backfill for normal recovery and keeps full recovery for long gaps", () => {
+  assert.deepEqual(getTabdealRecentBackfillWindowOrder(false, 90_001), [60, 240]);
+  assert.deepEqual(getTabdealRecentBackfillWindowOrder(false, 60 * 60_000), [60, 240]);
+  assert.deepEqual(getTabdealRecentBackfillWindowOrder(false, 60 * 60_000 + 1), [240, 60]);
+  assert.deepEqual(getTabdealRecentBackfillWindowOrder(true, 30_000), [240, 60]);
+  assert.deepEqual(getTabdealRecentBackfillWindowOrder(false, -1), [240, 60]);
+  assert.deepEqual(getTabdealRecentBackfillWindowOrder(false, Number.NaN), [240, 60]);
 });
 
 
