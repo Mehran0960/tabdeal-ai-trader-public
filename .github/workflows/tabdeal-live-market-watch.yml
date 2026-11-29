@@ -9,11 +9,10 @@ on:
       - "tests/tabdeal-live-market-watch.test.mjs"
       - "tests/tabdeal-live-market-watch-irt.test.mjs"
       - "package.json"
-  # Runs are 335 minutes long. Scheduling every five hours leaves at most one
-  # pending run in the serialized concurrency group; it starts when the active
-  # session ends instead of creating a large queue of stale runs.
+  # Full-market sessions run for 285 minutes on a five-hour cadence.
+  # The 15-minute buffer avoids overlapping cron runs and stale queued sessions.
   schedule:
-    - cron: "0 */5 * * *"
+    - cron: "17 */5 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -25,7 +24,7 @@ on:
           - probe
           - continuous
       duration_minutes:
-        description: Watch duration (maximum 335 minutes per runner)
+        description: Watch duration (maximum 285 minutes per scheduled runner)
         required: true
         default: "3"
         type: string
@@ -46,7 +45,7 @@ jobs:
   watch:
     if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 320
     steps:
       - uses: actions/checkout@v4
       - name: Check out private-safe rolling market history
@@ -75,7 +74,7 @@ jobs:
         run: |
           if [ "$EVENT_NAME" = "schedule" ]; then
             echo "mode=continuous" >> "$GITHUB_OUTPUT"
-            echo "duration=335" >> "$GITHUB_OUTPUT"
+            echo "duration=285" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "push" ]; then
             echo "mode=probe" >> "$GITHUB_OUTPUT"
             echo "duration=3" >> "$GITHUB_OUTPUT"
