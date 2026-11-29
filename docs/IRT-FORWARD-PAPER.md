@@ -1,42 +1,40 @@
 # IRT / Toman forward-Paper canary
 
-## Scope
+## Unit and settlement boundary
 
-- The IRT capture canary set is `BTCIRT` and `ETHIRT`, capped at two symbols to keep the shared D1 read/write budget bounded. BTCIRT is included because its live public order book showed materially stronger two-sided depth than ETHIRT.
-- Tabdeal Spot `quoteAsset=IRT` is native Toman. Prices, trade turnover, depth, entry notional, quantities and markouts are stored in their native units; no x10 conversion is applied.
-- Trade tape and 1-minute candles reuse the symbol-keyed market-data tables. IRT signal and forward-markout observations go to `tabdeal_irt_local_paper_signals`, whose notional column is `reference_notional_irt`. They never enter the USDT-labelled local Paper table or the USDT forward portfolio.
-- The `USDTIRT` pair is used only as a fresh conversion bridge for a quote-denominated depth floor. The 25 USDT equivalent is multiplied by the current USDTIRT midpoint to derive a Toman depth threshold. This does not convert a BTCIRT or ETHIRT price, trade, balance or PnL to USDT.
+- Tabdeal Spot exchangeInfo publishes IRT pairs with quoteAsset=IRT; in this project, the venue's IRT quote prices, trade turnover, depth, notionals and markouts are treated as native Toman. Do not apply a Rial ×10 conversion to a Tabdeal IRT price or balance.
+- The USDTIRT book is only a conversion bridge for translating a USDT-equivalent liquidity floor into IRT. It does not convert an IRT trade price, quantity, balance or PnL into USDT.
+- Public market-data symbols remain compact (for example BTCIRT). The documented private Spot order interface uses tabdealSymbol with the underscore form (for example BTC_IRT); this translation is implemented at the signed API boundary.
+- The Tabdeal SDK/Postman examples use base-asset quantity for IRT MARKET orders. Current tested IRT metadata reports quoteOrderQtyMarketAllowed=false, so no quote-order-quantity MARKET order is inferred or constructed.
+- IRT signal and forward-markout observations are stored in tabdeal_irt_local_paper_signals, never in the USDT-labelled local Paper table or USDT portfolio ledger.
 
-## Entry observation gates
+## Scope and active canaries
 
-A forward-Paper entry observation is recorded only when all checks pass:
+- The bounded IRT observation set is BTCIRT and ETHIRT. It is deliberately separate from the USDT watchlist and shares the one-minute trade-candle tables.
+- A fresh Cloudflare inspection on 2026-11-29 confirmed that the Worker was polling both IRT symbols, preserving continuous capture epoch 0, with no recorded gap events at the inspected time.
+- The reference virtual ticket starts at 1,500,000 IRT (about 5 USDT at the observed bridge midpoint), but it is a floor, not a hard order size. The Paper evaluator now increases it when the exchange's current LOT_SIZE minimum quantity or MIN_NOTIONAL requires a larger ticket, rounding quantity up to the actual step size.
+- Two-sided book depth must be at least the greater of 25 USDT-equivalent per side or five times the actual exchange-minimum-adjusted virtual ticket, measured inside 25 bps. The bridge spread must be no more than 5 bps and IRT spread no more than 30 bps.
+- This dynamic sizing is measurement-only. It does not allocate user capital, does not claim the account has sufficient free IRT, and does not create an order.
 
-1. The symbol is in the explicit two-symbol IRT allowlist and Tabdeal's current exchangeInfo shows it as `TRADING`, Spot-enabled, quote asset `IRT`, with valid LOT_SIZE, PRICE_FILTER and MIN_NOTIONAL fields.
-2. The USDTIRT bridge book is valid and its spread is no more than 5 bps.
-3. The IRT symbol's REST book spread is no more than 30 bps and both sides have at least 25 USDT-equivalent visible depth inside 25 bps (five times the approximately 5 USDT micro-ticket at the current bridge rate).
-4. The local strategy has 240 usable one-minute trade-derived candles and the five-minute evaluation is fresh.
-5. The proposed Toman notional (1,500,000 IRT micro reference size) can be rounded down to the actual LOT_SIZE step, rounded up to the PRICE_FILTER tick and still clears the exchange MIN_NOTIONAL.
+## Signal and measurement
 
-The reference amount is virtual measurement size, not a live allocation and not a statement about the account balance.
+- The IRT signal version is ema9-21-5m-rsi14-macd-recovery-irt-v2. It accepts either an EMA9/EMA21 continuation with bullish five-minute trend or a recovery above a rising EMA9 with improving MACD histogram; RSI is 45–72 and ATR percentage is 0.015%–1.0%.
+- Data still requires 240 usable one-minute trade-derived candles, a fresh five-minute evaluation, no more than 75% no-trade share over the 60/240-minute windows, and valid exchange market rules.
+- Markouts are measured 5, 15 and 60 minutes from the actual observation time, using the first complete real-trade candle at or after the horizon. No-trade carry-forward candles are excluded.
+- Fee scenarios are 10, 20 and 40 bps per side. The confirmed account-level 40 bps/side is the relevant current baseline; 10/20 bps are sensitivity cases only. All markouts include modeled spread and latency.
+- This is not yet a full stop/target position simulator. It is not evidence that the IRT strategy has positive expectancy.
 
-## Forward measurement
+## Account and execution verification
 
-- The alpha trigger is intentionally broader than the first EMA alignment: it accepts either EMA9 above EMA21 with a bullish 5m trend, or a rising EMA9 / price recovery above EMA9 while the 5m trend is bullish and the MACD histogram is improving. RSI range is 45–72 and the ATR band is 0.015%–1.0%.
-- This relaxes signal selection and scales the IRT book-depth floor to the current reference ticket: 25 USDT-equivalent per side, still about 5× the 5 USDT virtual micro-notional. The 240-minute history, 15m/60m trade-count floors, 75% maximum no-trade share, 5-minute evaluation freshness, ≤5 bps USDTIRT bridge spread, ≤30 bps IRT book spread, two-sided depth, exchange lot/tick/min-notional checks, and 40 bps/side baseline fee accounting remain enforced.
-- The previous v1 observations remain in the table for historical comparison; this new signal version is separately keyed and will not rewrite the old results.
-- Signal strategy: `ema9-21-5m-rsi14-macd-recovery-irt-v2`.
-- Markout horizons: 5, 15 and 60 minutes from actual observation time, using the first complete real-trade candle after the target, with no-trade bars excluded.
-- Fee scenarios: 10, 20 and 40 bps per side. The 40 bps scenario matches the currently observed account fee schedule; it is the relevant baseline until a different IRT fee is verified.
-- Entry latency and exit-side spread/latency buffers are modeled conservatively. All reported returns are net of round-trip fees and these modeled costs.
-- Delayed horizons are stored with actual elapsed time and excluded from strict-window performance averages.
+- The signed account read previously confirmed accountType=SPOT, canTrade=true, and 40 bps Maker/Taker commissions; that check intentionally did not extract balances.
+- A new daily read-only audit now checks whether balances[] contains the exact asset code IRT and whether its free amount is positive or zero. It never outputs or stores the amount. Until an actual positive IRT free balance is confirmed, IRT live entry sizing is not ready.
+- The same audit does not prove signed POST /order permission. A negative-payload POST probe is diagnostic only and is not proof that a valid order would be accepted.
+- The owner has granted standing BUY/SELL permission for Spot USDT and IRT markets without per-order confirmation. That permission is recorded in config/live-trading-mandate.json and docs/STANDING-LIVE-TRADING-MANDATE.md; it does not bypass the strategy, balance, market, risk, order-reconciliation or kill-switch gates.
 
-## Safety and rollout
+## Status endpoints and rollout
 
-- This is signal-level forward Paper, not a complete virtual cash/position ledger. It does not create, cancel or amend any exchange order and does not use account credentials.
-- The deployed USDT Paper portfolio and its risk state are untouched.
-- The D1 migration `0012_tabdeal_irt_local_paper_signals.sql` must be applied before deploying the Worker build that references this table.
-- Operational status endpoints after deployment:
-  - `/market-data/irt-health` — IRT trade-capture health.
-  - `/market-data/irt-paper` — latest signal and strict 60-minute net markout summary.
-- Do not expand beyond two IRT canaries until D1 usage, continuous candle quality, real trade activity and net-after-fee outcomes justify it.
-- Do not enable live orders from this canary. Promotion requires a separate IRT virtual portfolio with persistent position accounting, verified private account permissions, idempotent order reconciliation, tested stops/targets, strategy out-of-sample validation and independent risk caps.
+- /market-data/irt-health — IRT trade-capture health.
+- /market-data/irt-paper — latest signal and strict 60-minute net markout summary.
+- The IRT D1 table is separate and already exists in the deployed tabdeal-mvp-shadow database. Do not apply a second copy of migration 0012_tabdeal_irt_local_paper_signals.sql.
+- Do not expand beyond two IRT canaries until prospective after-cost results, account asset verification, execution reconciliation, stop/target lifecycle and independent risk caps justify it.
+- Do not enable live orders from this canary. Live trading remains disabled until a strategy demonstrates positive net expectancy with controlled drawdown and the complete multi-asset executor passes its activation gates.
