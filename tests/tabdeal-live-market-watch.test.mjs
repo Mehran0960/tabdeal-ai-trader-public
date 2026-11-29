@@ -417,6 +417,10 @@ test("appends point-in-time snapshots once per capture ID and rejects corrupted 
   assert.throws(()=>appendPointInTimeMarketSnapshot("{bad json}\\n",{
     ...sample,captureId:"another-capture"
   }),/point_in_time_snapshot_history_corrupt/);
+  const second=appendPointInTimeMarketSnapshot(first.content,{
+    ...sample,captureId:"run-42:1:minute-101"
+  },{maxSnapshotsPerDay:1});
+  assert.throws(()=>second,/point_in_time_snapshot_daily_limit_reached/);
 });
 
 test("retries shared history publication with fetch and rebase after a push race",()=>{
