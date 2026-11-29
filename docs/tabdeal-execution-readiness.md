@@ -13,7 +13,7 @@ The account owner has granted a standing mandate for autonomous **BUY and SELL**
 - Current mandate limits: maximum planned loss per entry 0.25% of equity, maximum gross exposure 20% of equity, daily-loss stop 2%, and portfolio drawdown stop 20%.
 - This standing permission does **not** activate live trading or waive any strategy, account, market-quality, sizing, reconciliation or kill-switch gate.
 
-**Current decision: Paper/Shadow only.** The configuration intentionally retains `automaticLiveTradingEnabled=false`; the execution client defaults to `liveTradingEnabled=false` and `killSwitch=true`. No valid live Spot order has been submitted. No real funds have been moved. The current strategy and IRT execution qualification gates are not complete, so forcing a trade would be unjustified.
+**Current decision: Paper/Shadow only.** The configuration intentionally retains `automaticLiveTradingEnabled=false`; the execution client defaults to `liveTradingEnabled=false` and `killSwitch=true`. The account owner reports that real Spot BUY and SELL trades have already been completed using this same API key and permission set. That is accepted as practical confirmation that the previously used signed order path can submit real orders; no further dummy or test order is needed. The automated multi-asset executor in this repository has not yet been activated or independently audited, and no order was submitted by the project's automated executor during the inspections summarized here. No real funds were moved by those inspections.
 
 ## Verified account and API facts
 
@@ -27,7 +27,7 @@ The most recent documented signed read-only account audit confirmed:
 
 The new daily read-only audit checks whether the exact `IRT` asset code is present in the account's `balances[]` and whether its free amount is positive or zero. It reports status only, never the numerical balance. The current operational snapshot does not contain a verified positive-free-IRT result; therefore IRT funding must be treated as **unverified** until the audit result explicitly confirms it.
 
-The official SDK documents `new_order()` as a `TRADE`-authenticated operation, but successful signed GET requests and `canTrade=true` do not prove that this specific API key can submit a valid `POST /order`. The isolated negative-payload POST probe is diagnostic only; a validation error is not proof that a valid order would be accepted. No valid order test has been performed.
+The owner-confirmed successful real BUY and SELL transactions supersede the earlier uncertainty about generic Spot `POST /order` permission for the order path already used. No live test order should be placed merely to reconfirm that fact. This does not independently prove every IRT pair-specific request mapping or order-type rule; those remain governed by the documented `tabdealSymbol=BASE_IRT` format, current `exchangeInfo` filters, available IRT balance and pair-specific execution checks.
 
 ## IRT denomination and order-symbol boundary
 
@@ -38,7 +38,7 @@ The official SDK documents `new_order()` as a `TRADE`-authenticated operation, b
 - The `USDTIRT` book is only a fresh conversion bridge for translating a USDT-equivalent liquidity threshold into native IRT depth. It does not convert an IRT trade, balance or PnL into USDT.
 - IRT signal and Paper observations remain in the separate `tabdeal_irt_local_paper_signals` table and must never be written into a USDT-labelled cash or PnL ledger.
 
-The IRT unit and pair-format ambiguity is resolved for market data and documented request construction. It does not prove that the private account has free IRT or that this API key can submit a valid IRT order.
+The IRT unit and pair-format ambiguity is resolved for market data and documented request construction. The owner confirms that the account currently has no free IRT balance and plans to fund it later. This does not block IRT market discovery or Paper observation; it blocks only IRT live BUY sizing until a read-only audit confirms a positive free IRT balance. The generic Spot BUY/SELL permission is already practically confirmed by the owner's prior real transactions; do not send a real IRT order merely to test the endpoint before IRT is funded.
 
 ## Execution adapter defaults and controls
 
@@ -58,12 +58,11 @@ The execution adapter remains fail-closed by default:
 1. **Strategy qualification:** no strategy family has passed the latest five-family untouched out-of-sample promotion gates. The forward record is too small to establish positive after-cost expectancy or controlled drawdown.
 2. **Prospective Paper sample:** the USDT Paper portfolio has completed only one observed round trip. It was stopped out, with net realized Paper PnL of approximately -0.224985 USDT from a 100 USDT virtual starting balance. This is a useful end-to-end stop-management test, not evidence of profitability.
 3. **IRT position lifecycle:** the deployed IRT canary records signal candidates and forward markouts only. It is not yet a full IRT-denominated virtual cash/position ledger with tested stop/target, partial-exit, fee and restart/reconciliation behavior.
-4. **IRT balance status:** the latest verified positive free-IRT result is not present in this operational snapshot. The read-only daily check must explicitly report the `IRT` asset row as present and free balance as positive.
-5. **POST permission:** a valid signed Spot order submission has not been verified for this API key. The negative-payload probe cannot prove valid-order permission.
-6. **Exchange filters and sizing:** the final live order path must fetch fresh per-symbol metadata and enforce Spot status, `LOT_SIZE`, `PRICE_FILTER`, `MIN_NOTIONAL/NOTIONAL`, quantity step, price tick and available balance using exact decimal arithmetic.
-7. **Execution-grade book:** the live order intent must bind to a fresh local two-sided book, with executable depth, spread, fee, slippage and latency checks. The public depth WebSocket's snapshot/delta and sequence semantics remain unverified; its data is discovery evidence, not execution-grade state.
-8. **Trusted portfolio risk and recovery:** risk sizing must be calculated from trusted balances, holdings, open orders, reserved assets, current positions and stop distance. A durable order/position ledger, startup reconciliation, partial-fill recovery, cancellation recovery, uncertain-POST recovery and tested kill switch are required.
-9. **Pair allowlists:** IRT symbols must be individually qualified and explicitly added to the execution allowlist only after all pair-specific gates pass. A standing mandate is not a blanket instruction to trade every listed market.
+4. **IRT balance status:** the owner confirms there is currently no free IRT balance. The read-only daily check must confirm the `IRT` asset row and a positive free balance after the planned top-up; until then, IRT live BUY sizing stays closed while discovery and Paper continue.
+5. **Exchange filters and sizing:** the final live order path must fetch fresh per-symbol metadata and enforce Spot status, `LOT_SIZE`, `PRICE_FILTER`, `MIN_NOTIONAL/NOTIONAL`, quantity step, price tick and available balance using exact decimal arithmetic.
+6. **Execution-grade book:** the live order intent must bind to a fresh local two-sided book, with executable depth, spread, fee, slippage and latency checks. The public depth WebSocket's snapshot/delta and sequence semantics remain unverified; its data is discovery evidence, not execution-grade state.
+7. **Trusted portfolio risk and recovery:** risk sizing must be calculated from trusted balances, holdings, open orders, reserved assets, current positions and stop distance. A durable order/position ledger, startup reconciliation, partial-fill recovery, cancellation recovery, uncertain-POST recovery and tested kill switch are required.
+8. **Pair allowlists:** IRT symbols must be individually qualified and explicitly added to the execution allowlist only after all pair-specific gates pass. A standing mandate is not a blanket instruction to trade every listed market.
 
 ## Current production/Paper snapshot — 2026-11-29
 
