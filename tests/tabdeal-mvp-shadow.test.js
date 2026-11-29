@@ -595,6 +595,37 @@ test("IRT polling requires an explicit IRT allowlist; default USDT bot cannot po
   assert.equal(blocked.status,"symbol_not_allowlisted");
 });
 
+test("an explicitly allowlisted IRT canary can collect its own Spot trade tape",async()=>{
+  const now=Date.parse("2026-11-27T12:00:00.000Z");
+  const state={last_trade_id:"123",last_trade_time_ms:now-30_000,
+    eligible_from_minute_ms:now-60_000,continuity_epoch:0,gap_count:0,
+    last_successful_poll_at_ms:now-60_000,last_gap_at_ms:null};
+  const writes=[];
+  const DB={
+    prepare(sql){
+      let params=[];
+      const q={
+        bind(...values){params=values;return q;},
+        async first(){if(sql.includes("SELECT * FROM tabdeal_spot_trade_state"))return state;return null;},
+        async run(){writes.push({sql,params});return {meta:{changes:1}};},
+        async all(){return {results:[]};}
+      };
+      return q;
+    },
+    async batch(){return [];}
+  };
+  const result=await pollTabdealSpotTrades({DB},{
+    symbol:"ETHIRT",allowedSymbols:TABDEAL_IRT_PAPER_WATCHLIST,now:()=>now,
+    fetchImpl:async url=>{
+      assert.match(String(url),/trades\\?symbol=ETHIRT/);
+      return {ok:true,json:async()=>[]};
+    }
+  });
+  assert.equal(result.status,"no_new_trades");
+  assert.equal(result.symbol,"ETHIRT");
+  assert.ok(writes.some(row=>row.sql.includes("SET last_successful_poll_at_ms")&&row.params.includes("ETHIRT")));
+});
+
 test("no-new-trades polling updates only the selected symbol state",async()=>{
   const now=Date.parse("2026-11-27T12:00:00.000Z");
   const state={last_trade_id:"123",last_trade_time_ms:now-30_000,
