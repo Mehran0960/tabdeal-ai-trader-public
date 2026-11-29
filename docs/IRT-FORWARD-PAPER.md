@@ -5,7 +5,7 @@
 - The IRT capture canary set is `BTCIRT` and `ETHIRT`, capped at two symbols to keep the shared D1 read/write budget bounded. BTCIRT is included because its live public order book showed materially stronger two-sided depth than ETHIRT.
 - Tabdeal Spot `quoteAsset=IRT` is native Toman. Prices, trade turnover, depth, entry notional, quantities and markouts are stored in their native units; no x10 conversion is applied.
 - Trade tape and 1-minute candles reuse the symbol-keyed market-data tables. IRT signal and forward-markout observations go to `tabdeal_irt_local_paper_signals`, whose notional column is `reference_notional_irt`. They never enter the USDT-labelled local Paper table or the USDT forward portfolio.
-- The `USDTIRT` pair is used only as a fresh conversion bridge for a quote-denominated depth floor. The 25 USDT equivalent is multiplied by the current USDTIRT midpoint to derive a Toman depth threshold. This does not convert an ETHIRT price, trade, balance or PnL to USDT.
+- The `USDTIRT` pair is used only as a fresh conversion bridge for a quote-denominated depth floor. The 25 USDT equivalent is multiplied by the current USDTIRT midpoint to derive a Toman depth threshold. This does not convert a BTCIRT or ETHIRT price, trade, balance or PnL to USDT.
 
 ## Entry observation gates
 
