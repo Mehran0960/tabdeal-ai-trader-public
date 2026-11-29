@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   readTabdealDynamicWatchlist,
   pollTabdealSpotTrades,
+  persistTabdealRecentTradeBackfill,
   runTabdealLocalPaperCapture,
   TABDEAL_PAPER_WATCHLIST,
   buildTabdealPaperWatchlist,
@@ -81,6 +82,28 @@ function dynamicWatchlistDb() {
   };
   return {DB, calls, get row() { return row; }};
 }
+
+test("skips redundant recent-candle backfill on a healthy one-minute poll", async () => {
+  let dbCalls = 0;
+  const DB = {
+    prepare() {
+      dbCalls++;
+      throw new Error("backfill_database_read_not_expected");
+    },
+    async batch() {
+      dbCalls++;
+      throw new Error("backfill_batch_not_expected");
+    }
+  };
+  const skipped = await persistTabdealRecentTradeBackfill(
+    {DB}, [], NOW, 0, "lease-token", {
+      recent_backfill_epoch: 0,
+      last_successful_poll_at_ms: NOW - 60_000
+    }, "BTCUSDT"
+  );
+  assert.equal(skipped, 0);
+  assert.equal(dbCalls, 0);
+});
 
 test("runtime canary caps dynamic symbols at two and prioritizes an open Paper position", () => {
   const symbols = buildTabdealPaperWatchlist(["SUIUSDT", "AVAXUSDT", "ADAUSDT"], "MATICUSDT");
@@ -192,6 +215,48 @@ test("keeps dynamic symbols outside the default poll allowlist until the active 
   assert.equal(fetchCount, 1);
 });
 
+
+test("does not reread 240 candles when the current five-minute candle was already evaluated", async () => {
+  const latestOpenMs = Date.parse("2026-11-29T04:29:00.000Z");
+  const queries = [];
+  const DB = {
+    prepare(sql) {
+      const statement = {
+        bind() { return statement; },
+        async first() {
+          queries.push(sql);
+          if (sql.includes("SELECT last_successful_poll_at_ms")) {
+            return {
+              last_successful_poll_at_ms: NOW - 5_000,
+              last_trade_time_ms: NOW - 5_000,
+              continuity_epoch: 0,
+              last_poll_status: "captured"
+            };
+          }
+          if (sql.includes("SELECT minute_open_ms FROM tabdeal_spot_candles_1m")) {
+            return {minute_open_ms: latestOpenMs};
+          }
+          if (sql.includes("SELECT candle_open_ms FROM tabdeal_local_paper_signals")) {
+            return {candle_open_ms: latestOpenMs};
+          }
+          throw new Error("unexpected_first_query");
+        },
+        async all() {
+          queries.push(sql);
+          throw new Error("240_candle_query_must_not_run");
+        }
+      };
+      return statement;
+    }
+  };
+  const result = await runTabdealLocalPaperCapture({DB}, {
+    nowMs: NOW, symbol: "SUIUSDT", allowedSymbols: [...TABDEAL_PAPER_WATCHLIST, "SUIUSDT"]
+  });
+  assert.equal(result.status, "skipped");
+  assert.equal(result.reason, "five_minute_candle_already_evaluated");
+  assert.equal(result.exchangeOrdersCreated, 0);
+  assert.equal(queries.length, 3);
+});
 
 test("runs five-minute Paper gating for an explicitly active dynamic symbol", async () => {
   const nowMs = NOW;
