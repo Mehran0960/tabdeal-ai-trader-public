@@ -135,3 +135,12 @@ At 2026-11-29 10:28 UTC:
 - The forward-Paper portfolio engine is also invoked immediately after a new local evaluation is recorded, in addition to its regular five-minute tick. Live trading remains disabled.
 - Verified that the D1 binding and all three existing `secret_text` bindings were preserved. Worker Observability remains at 100% sampling with invocation logs enabled; traces remain disabled. Cron remains `* * * * *`.
 - Account-level D1 insights for 2026-11-29 at the measurement point: Tabdeal `2,296,552` rows read / `5,000,000` and `39,505` rows written / `100,000`; Goushibaaz D1 `262` rows read and `834` written. No Filo or OfferChin schedules or resource settings were reduced.
+
+
+## Worker v28 and targeted candle recovery — 2026-11-29 11:06 UTC
+
+- Worker v28 `c72d219b-4000-4b74-af35-2ee9b1314ddd` is active at 100% traffic (deployment `c0bbbaa4-f560-4760-8654-2c2094d90d79`). CI run `46255454981` passed Syntax Checks and Unit Tests.
+- The existing D1/three `secret_text` bindings, 100% Observability sampling, invocation logs, disabled traces, and `* * * * *` Cron were rechecked after upload.
+- Targeted recent-trade reconstruction for BTCUSDT and ETHUSDT completed through the normal Worker recovery path: both `recent_backfill_epoch` markers returned to epoch 0 and each has 240/240 closed one-minute bars with no epoch mismatch. No guessed trade bars were inserted.
+- Official D1 insights at 11:02 UTC: Tabdeal 2,302,742 rows read / 5M (46.1%) and 39,918 written / 100k (39.9%); Goushibaaz D1 262 read / 834 written. Observability 4,414 / 200k (2.2%). D1 file size 9,547,776 bytes.
+- No resource reduction or schedule change was required for Goushibaaz or OfferChin.
