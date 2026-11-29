@@ -389,8 +389,10 @@ test("paper markouts query and persist only the requested symbol",async()=>{
   ],base+500_000,"ETHUSDT");
   assert.equal(result.resolvedMarkouts,1);
   const query=writes.find(row=>row.sql?.includes("SELECT symbol,strategy_version,candle_open_ms"));
-  assert.ok(query.sql.includes("WHERE symbol=? AND paper_eligible=1"));
+  assert.ok(query.sql.includes("WHERE symbol=? AND strategy_version=? AND paper_eligible=1"));
   assert.equal(query.params[0],"ETHUSDT");
+  assert.equal(query.params[1],"ema9-21-50-macd-v1");
+  assert.equal(query.params[2],base+500_000-65*60_000);
 });
 
 test("paper capture records the requested symbol independently",async()=>{
