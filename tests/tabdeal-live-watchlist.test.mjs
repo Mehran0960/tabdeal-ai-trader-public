@@ -240,3 +240,27 @@ test("collects recent local trade activity with rate-spaced public GET requests"
   assert.deepEqual(calls.map(x => x.value.searchParams.get("symbol")), ["AAAUSDT", "BBBUSDT"]);
   assert.ok(calls.every(x => x.init.method === "GET"));
 });
+
+test("collects local trade activity across the full 500-market USDT universe",async()=>{
+  const symbols=Array.from({length:500},(_,index)=>"ALT"+String(index).padStart(3,"0")+"USDT");
+  let calls=0;
+  const result=await collectTabdealRecentTradeActivity({
+    symbols,
+    apiBase:"https://api1.tabdeal.org/r/api/v1",
+    fetchImpl:async(url)=>{
+      calls++;
+      assert.equal(new URL(String(url)).pathname,"/r/api/v1/trades");
+      return {ok:true,status:200,json:async()=>[
+        trade(1,NOW-2_000),trade(2,NOW-1_000)
+      ]};
+    },
+    sleepImpl:async()=>{},
+    now:()=>NOW,
+    requestSpacingMs:0
+  });
+  assert.equal(calls,500);
+  assert.equal(result.summary.requestedSymbols,500);
+  assert.equal(result.summary.completedSymbols,500);
+  assert.equal(result.summary.activeSymbols,500);
+  assert.equal(result.activities.length,500);
+});
