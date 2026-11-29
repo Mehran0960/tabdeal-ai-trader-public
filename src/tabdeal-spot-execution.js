@@ -23,6 +23,21 @@ function safeSymbol(value, allowedSymbols) {
   }
   return symbol;
 }
+const DEFAULT_TABDEAL_SYMBOL_BY_PUBLIC_SYMBOL = Object.freeze({BTCUSDT: "BTC_USDT"});
+
+/** Resolve the official private symbol from fresh exchangeInfo. The BTCUSDT
+ * entry preserves the legacy single-symbol path; other markets must pass their
+ * exact tabdealSymbol from the current exchangeInfo response. */
+function safeTabdealSymbol(symbol, tabdealSymbol, allowedSymbols) {
+  const pair = safeSymbol(symbol, allowedSymbols);
+  const privateSymbol = String(tabdealSymbol ?? DEFAULT_TABDEAL_SYMBOL_BY_PUBLIC_SYMBOL[pair] ?? "")
+    .trim().toUpperCase();
+  if (!/^[A-Z0-9]+_[A-Z0-9]+$/.test(privateSymbol) ||
+      privateSymbol.replace("_", "") !== pair) {
+    fail("tabdeal_private_symbol_mapping_missing_or_mismatched");
+  }
+  return privateSymbol;
+}
 function toQuery(params) {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -77,11 +92,11 @@ export const TABDEAL_SPOT_EXECUTION_DEFAULTS = Object.freeze({
 });
 
 export async function buildTabdealLimitOrderRequest({
-  symbol, side, quantity, price, clientOrderId,
+  symbol, tabdealSymbol, side, quantity, price, clientOrderId,
   apiKey, apiSecret, timestamp = Date.now(), receiveWindowMs = 5_000,
   allowedSymbols = TABDEAL_SPOT_EXECUTION_DEFAULTS.allowedSymbols
 } = {}) {
-  const pair = safeSymbol(symbol, allowedSymbols);
+  const privatePair = safeTabdealSymbol(symbol, tabdealSymbol, allowedSymbols);
   const direction = String(side ?? "").toUpperCase();
   if (!["BUY", "SELL"].includes(direction)) fail("tabdeal_order_side_invalid");
   const qty = decimal(quantity, "order_quantity");
@@ -93,7 +108,7 @@ export async function buildTabdealLimitOrderRequest({
     method: "POST",
     path: "/order",
     params: {
-      symbol: pair,
+      tabdealSymbol: privatePair,
       side: direction,
       type: "LIMIT",
       quantity: qty,
@@ -106,11 +121,11 @@ export async function buildTabdealLimitOrderRequest({
 }
 
 export async function buildTabdealGetOrderRequest({
-  symbol, orderId, clientOrderId, apiKey, apiSecret,
+  symbol, tabdealSymbol, orderId, clientOrderId, apiKey, apiSecret,
   timestamp = Date.now(), receiveWindowMs = 5_000,
   allowedSymbols = TABDEAL_SPOT_EXECUTION_DEFAULTS.allowedSymbols
 } = {}) {
-  const pair = safeSymbol(symbol, allowedSymbols);
+  const privatePair = safeTabdealSymbol(symbol, tabdealSymbol, allowedSymbols);
   if ((orderId === undefined || orderId === null || orderId === "") &&
       (clientOrderId === undefined || clientOrderId === null || clientOrderId === "")) {
     fail("tabdeal_order_lookup_id_required");
@@ -121,7 +136,7 @@ export async function buildTabdealGetOrderRequest({
     method: "GET",
     path: "/order",
     params: {
-      symbol: pair,
+      tabdealSymbol: privatePair,
       ...(orderId !== undefined && orderId !== null && orderId !== "" ? {orderId: String(orderId)} : {}),
       ...(clientOrderId ? {origClientOrderId: String(clientOrderId)} : {})
     },
@@ -130,11 +145,11 @@ export async function buildTabdealGetOrderRequest({
 }
 
 export async function buildTabdealCancelOrderRequest({
-  symbol, orderId, clientOrderId, apiKey, apiSecret,
+  symbol, tabdealSymbol, orderId, clientOrderId, apiKey, apiSecret,
   timestamp = Date.now(), receiveWindowMs = 5_000,
   allowedSymbols = TABDEAL_SPOT_EXECUTION_DEFAULTS.allowedSymbols
 } = {}) {
-  const pair = safeSymbol(symbol, allowedSymbols);
+  const privatePair = safeTabdealSymbol(symbol, tabdealSymbol, allowedSymbols);
   if ((orderId === undefined || orderId === null || orderId === "") &&
       (clientOrderId === undefined || clientOrderId === null || clientOrderId === "")) {
     fail("tabdeal_order_cancel_id_required");
@@ -145,7 +160,7 @@ export async function buildTabdealCancelOrderRequest({
     method: "DELETE",
     path: "/order",
     params: {
-      symbol: pair,
+      tabdealSymbol: privatePair,
       ...(orderId !== undefined && orderId !== null && orderId !== "" ? {orderId: String(orderId)} : {}),
       ...(clientOrderId ? {origClientOrderId: String(clientOrderId)} : {})
     },
@@ -155,12 +170,12 @@ export async function buildTabdealCancelOrderRequest({
 
 
 export async function buildTabdealOcoSellOrderRequest({
-  symbol, quantity, price, stopPrice, stopLimitPrice,
+  symbol, tabdealSymbol, quantity, price, stopPrice, stopLimitPrice,
   listClientOrderId, limitClientOrderId, stopClientOrderId,
   apiKey, apiSecret, timestamp = Date.now(), receiveWindowMs = 5_000,
   allowedSymbols = TABDEAL_SPOT_EXECUTION_DEFAULTS.allowedSymbols
 } = {}) {
-  const pair = safeSymbol(symbol, allowedSymbols);
+  const privatePair = safeTabdealSymbol(symbol, tabdealSymbol, allowedSymbols);
   const qty = decimal(quantity, "oco_quantity");
   const limitPrice = decimal(price, "oco_limit_price");
   const triggerPrice = decimal(stopPrice, "oco_stop_price");
@@ -181,7 +196,7 @@ export async function buildTabdealOcoSellOrderRequest({
     method: "POST",
     path: "/order/oco",
     params: {
-      symbol: pair,
+      tabdealSymbol: privatePair,
       side: "SELL",
       quantity: qty,
       price: limitPrice,
@@ -215,11 +230,11 @@ export async function buildTabdealGetOcoOrderRequest({
 }
 
 export async function buildTabdealCancelOcoOrderRequest({
-  symbol, orderListId, listClientOrderId, apiKey, apiSecret,
+  symbol, tabdealSymbol, orderListId, listClientOrderId, apiKey, apiSecret,
   timestamp = Date.now(), receiveWindowMs = 5_000,
   allowedSymbols = TABDEAL_SPOT_EXECUTION_DEFAULTS.allowedSymbols
 } = {}) {
-  const pair = safeSymbol(symbol, allowedSymbols);
+  const privatePair = safeTabdealSymbol(symbol, tabdealSymbol, allowedSymbols);
   const hasId = orderListId !== undefined && orderListId !== null && orderListId !== "";
   const hasClientId = listClientOrderId !== undefined && listClientOrderId !== null && listClientOrderId !== "";
   if (hasId === hasClientId) fail("tabdeal_oco_cancel_exactly_one_id_required");
@@ -231,7 +246,7 @@ export async function buildTabdealCancelOcoOrderRequest({
     method: "DELETE",
     path: "/orderList",
     params: {
-      symbol: pair,
+      tabdealSymbol: privatePair,
       ...(hasId ? {orderListId: String(orderListId)} : {listClientOrderId: String(listClientOrderId)})
     },
     apiKey, apiSecret, timestamp, receiveWindowMs
@@ -319,9 +334,9 @@ export function createTabdealSpotExecutionClient({
     }
   };
 
-  const getOrder = async ({symbol, clientOrderId, timestamp = Date.now()} = {}) => {
+  const getOrder = async ({symbol, tabdealSymbol, clientOrderId, timestamp = Date.now()} = {}) => {
     const request = await buildTabdealGetOrderRequest({
-      symbol, clientOrderId, apiKey, apiSecret, timestamp, receiveWindowMs, allowedSymbols
+      symbol, tabdealSymbol, clientOrderId, apiKey, apiSecret, timestamp, receiveWindowMs, allowedSymbols
     });
     const response = await fetchImpl(request.url, {
       method: request.method,
@@ -392,6 +407,7 @@ export function createTabdealSpotExecutionClient({
       try {
         priorOrder = await getOrder({
           symbol: intent.symbol,
+          tabdealSymbol: intent.tabdealSymbol,
           clientOrderId: intent.clientOrderId
         });
       } catch {
@@ -422,6 +438,7 @@ export function createTabdealSpotExecutionClient({
           try {
             const reconciled = await getOrder({
               symbol: intent.symbol,
+              tabdealSymbol: intent.tabdealSymbol,
               clientOrderId: intent.clientOrderId
             });
             if (reconciled) {
@@ -448,6 +465,7 @@ export function createTabdealSpotExecutionClient({
       try {
         const order = await getOrder({
           symbol: intent.symbol,
+          tabdealSymbol: intent.tabdealSymbol,
           clientOrderId: intent.clientOrderId
         });
         if (order) return {status: "reconciled_after_uncertain_submit", order, automaticRetry: false};
@@ -549,10 +567,10 @@ export function createTabdealSpotExecutionClient({
       };
     },
 
-    async cancelOcoOrder({symbol, orderListId, listClientOrderId, timestamp = Date.now()} = {}) {
+    async cancelOcoOrder({symbol, tabdealSymbol, orderListId, listClientOrderId, timestamp = Date.now()} = {}) {
       assertCancelGate();
       const request = await buildTabdealCancelOcoOrderRequest({
-        symbol, orderListId, listClientOrderId, apiKey, apiSecret, timestamp,
+        symbol, tabdealSymbol, orderListId, listClientOrderId, apiKey, apiSecret, timestamp,
         receiveWindowMs, allowedSymbols
       });
       const response = await fetchImpl(request.url, {
@@ -573,10 +591,10 @@ export function createTabdealSpotExecutionClient({
       return {status: "oco_cancel_response_received", order};
     },
 
-    async cancelOrder({symbol, orderId, clientOrderId, timestamp = Date.now()} = {}) {
+    async cancelOrder({symbol, tabdealSymbol, orderId, clientOrderId, timestamp = Date.now()} = {}) {
       assertCancelGate();
       const request = await buildTabdealCancelOrderRequest({
-        symbol, orderId, clientOrderId, apiKey, apiSecret, timestamp,
+        symbol, tabdealSymbol, orderId, clientOrderId, apiKey, apiSecret, timestamp,
         receiveWindowMs, allowedSymbols
       });
       const response = await fetchImpl(request.url, {
