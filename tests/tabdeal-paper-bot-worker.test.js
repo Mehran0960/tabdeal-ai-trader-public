@@ -88,7 +88,7 @@ function signalRow() {
     candle_open_ms:candleOpenMs,
     open_price:"60000",high_price:"60100",low_price:"59900",close_price:"60050",is_closed:1,
     indicators_json:JSON.stringify({
-      latestClose:60050,atr14:100,ema9:60100,ema21:60080,ema50:60020,
+      latestClose:60050,atr14:200,ema9:60100,ema21:60080,ema50:60020,
       ema5m12:60090,ema5m26:60050,rsi14:58,macdHistogram:20,return60mPct:0.2
     }),
     quality_json:JSON.stringify({
