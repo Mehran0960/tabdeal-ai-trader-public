@@ -1318,6 +1318,14 @@ export function isTabdealFiveMinuteEvaluationDue(latestClosedMinuteOpenMs) {
     (minuteOpenMs + TRADE_CANDLE_MS) % (5 * TRADE_CANDLE_MS) === 0;
 }
 
+export function latestTabdealFiveMinuteEvaluationCandleOpenMs(nowMs = Date.now()) {
+  const timestamp = Number(nowMs);
+  if (!Number.isSafeInteger(timestamp) || timestamp <= TRADE_CANDLE_MS) return null;
+  const boundaryMs = Math.floor(timestamp / (5 * TRADE_CANDLE_MS)) * (5 * TRADE_CANDLE_MS);
+  const candleOpenMs = boundaryMs - TRADE_CANDLE_MS;
+  return Number.isSafeInteger(candleOpenMs) && candleOpenMs > 0 ? candleOpenMs : null;
+}
+
 export async function runTabdealLocalPaperCapture(env, {
   nowMs = Date.now(), symbol = TRADE_STREAM_SYMBOL, allowedSymbols = TABDEAL_PAPER_WATCHLIST
 } = {}) {
@@ -1325,52 +1333,66 @@ export async function runTabdealLocalPaperCapture(env, {
   if (!Array.isArray(allowedSymbols) || !normalizeTabdealPaperSymbols(allowedSymbols).includes(symbol)) {
     return {status: "blocked", reason: "symbol_not_allowlisted", symbol, liveTradingEnabled: false};
   }
-  const [state, latestCandle] = await Promise.all([
+  const evaluationCandleOpenMs = latestTabdealFiveMinuteEvaluationCandleOpenMs(nowMs);
+  if (evaluationCandleOpenMs === null) {
+    return {status:"not_ready",reason:"paper_evaluation_clock_invalid",symbol,liveTradingEnabled:false};
+  }
+  const [state, evaluationCandle] = await Promise.all([
     env.DB.prepare(
       "SELECT last_successful_poll_at_ms,last_trade_time_ms,continuity_epoch,last_poll_status " +
       "FROM tabdeal_spot_trade_state WHERE symbol=?"
     ).bind(symbol).first(),
     env.DB.prepare(
       "SELECT minute_open_ms FROM tabdeal_spot_candles_1m " +
-      "WHERE symbol=? AND is_closed=1 ORDER BY minute_open_ms DESC LIMIT 1"
-    ).bind(symbol).first()
+      "WHERE symbol=? AND minute_open_ms=? AND is_closed=1"
+    ).bind(symbol, evaluationCandleOpenMs).first()
   ]);
-  if (!state || !latestCandle) {
-    return {status: "not_ready", reason: "local_candle_history_unavailable", symbol, liveTradingEnabled: false};
+  if (!state) {
+    return {status:"not_ready",reason:"local_trade_state_unavailable",symbol,liveTradingEnabled:false};
   }
   if (!["captured", "no_new_trades", "stale_latest_trade"].includes(state.last_poll_status)) {
-    return {status: "blocked", reason: "latest_market_poll_not_usable", symbol, liveTradingEnabled: false};
+    return {status:"blocked",reason:"latest_market_poll_not_usable",symbol,liveTradingEnabled:false};
   }
-  if (!isTabdealFiveMinuteEvaluationDue(latestCandle.minute_open_ms)) {
+  if (!evaluationCandle || Number(evaluationCandle.minute_open_ms) !== evaluationCandleOpenMs ||
+      !isTabdealFiveMinuteEvaluationDue(evaluationCandle.minute_open_ms)) {
     return {
-      status: "skipped",
-      reason: "awaiting_five_minute_close",
-      symbol,
-      latestCandleOpenMs: Number(latestCandle.minute_open_ms),
-      liveTradingEnabled: false,
-      exchangeOrdersCreated: 0
+      status:"skipped",reason:"awaiting_five_minute_close",symbol,
+      latestCandleOpenMs:evaluationCandleOpenMs,
+      liveTradingEnabled:false,exchangeOrdersCreated:0
+    };
+  }
+  const evaluationDelayMs = nowMs - (evaluationCandleOpenMs + TRADE_CANDLE_MS);
+  if (!Number.isFinite(evaluationDelayMs) || evaluationDelayMs < 0) {
+    return {
+      status:"skipped",reason:"awaiting_five_minute_close",symbol,
+      latestCandleOpenMs:evaluationCandleOpenMs,
+      liveTradingEnabled:false,exchangeOrdersCreated:0
+    };
+  }
+  if (evaluationDelayMs > 120_000) {
+    return {
+      status:"skipped",reason:"five_minute_evaluation_candle_too_old",symbol,
+      latestCandleOpenMs:evaluationCandleOpenMs,evaluationDelayMs,
+      liveTradingEnabled:false,exchangeOrdersCreated:0
     };
   }
   const priorEvaluation = await env.DB.prepare(
     "SELECT candle_open_ms FROM tabdeal_local_paper_signals WHERE symbol=? AND strategy_version=? " +
     "ORDER BY candle_open_ms DESC LIMIT 1"
   ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY).first();
-  if (Number(priorEvaluation?.candle_open_ms) >= Number(latestCandle.minute_open_ms)) {
+  if (Number(priorEvaluation?.candle_open_ms) >= evaluationCandleOpenMs) {
     return {
-      status: "skipped",
-      reason: "five_minute_candle_already_evaluated",
-      symbol,
-      latestCandleOpenMs: Number(latestCandle.minute_open_ms),
-      liveTradingEnabled: false,
-      exchangeOrdersCreated: 0
+      status:"skipped",reason:"five_minute_candle_already_evaluated",symbol,
+      latestCandleOpenMs:evaluationCandleOpenMs,
+      liveTradingEnabled:false,exchangeOrdersCreated:0
     };
   }
   const result = await env.DB.prepare(
     "SELECT minute_open_ms,open_price,high_price,low_price,close_price,quote_volume," +
     "trade_count,continuity_epoch,coverage_status,is_closed " +
-    "FROM tabdeal_spot_candles_1m WHERE symbol=? AND is_closed=1 " +
+    "FROM tabdeal_spot_candles_1m WHERE symbol=? AND is_closed=1 AND minute_open_ms<=? " +
     "ORDER BY minute_open_ms DESC LIMIT 240"
-  ).bind(symbol).all();
+  ).bind(symbol, evaluationCandleOpenMs).all();
   if (!result.results?.length) {
     return {status: "not_ready", reason: "local_candle_history_unavailable", symbol, liveTradingEnabled: false};
   }
@@ -1957,6 +1979,7 @@ export default {
       lastErrorCode: operationalWatchlist.lastErrorCode || null
     }));
     const symbolBatches = chunkTabdealPaperSymbols(activeSymbols, MAX_CONCURRENT_MARKET_POLLS);
+    let paperEvaluationProcessed = false;
     for (const batch of symbolBatches) {
       const symbolTasks = batch.map(async symbol => {
         let poll;
@@ -1974,23 +1997,38 @@ export default {
           }));
           return;
         }
-        if (shouldRunTabdealPaperBot(event)) {
-          try {
-            const result = await runTabdealLocalPaperCapture(env, {symbol, allowedSymbols: activeSymbols});
-            console.info("TABDEAL_LOCAL_PAPER_EVALUATION " + JSON.stringify({
+        try {
+          const result = await runTabdealLocalPaperCapture(env, {symbol, allowedSymbols: activeSymbols});
+          if (result.indicators && result.paper) paperEvaluationProcessed = true;
+          const routineSkips = [
+            "awaiting_five_minute_close",
+            "five_minute_candle_already_evaluated",
+            "five_minute_evaluation_candle_too_old"
+          ];
+          if (result.reason === "five_minute_evaluation_candle_too_old" &&
+              shouldRunTabdealPaperBot(event)) {
+            console.warn("tabdeal_local_paper_evaluation_late", JSON.stringify({
+              symbol, evaluationDelayMs: result.evaluationDelayMs
+            }));
+          } else if (!routineSkips.includes(result.reason)) {
+            const message = {
               symbol,
               status: result.status,
               signal: result.signal || "WAIT",
               reason: result.reason || null,
               candleCloseAt: result.indicators?.latestCandleCloseAt || null,
-              paperEntryRecorded: result.paper?.eligibleEntryRecorded === true,
-              evaluationCount: result.paper?.summary?.evaluation_count ?? null
-            }));
-          } catch (error) {
-            console.error("tabdeal_local_paper_capture_failed", JSON.stringify({
-              symbol, error: String(error?.message || error)
-            }));
+              paperEntryRecorded: result.paper?.eligibleEntryRecorded === true
+            };
+            if (result.indicators && result.paper) {
+              console.info("TABDEAL_LOCAL_PAPER_EVALUATION " + JSON.stringify(message));
+            } else {
+              console.warn("TABDEAL_LOCAL_PAPER_EVALUATION_SKIPPED " + JSON.stringify(message));
+            }
           }
+        } catch (error) {
+          console.error("tabdeal_local_paper_capture_failed", JSON.stringify({
+            symbol, error: String(error?.message || error)
+          }));
         }
       });
       await Promise.allSettled(symbolTasks);
@@ -2003,7 +2041,7 @@ export default {
         console.error("tabdeal_paper_retention_failed", String(error?.message || error));
       }
     }
-    if (shouldRunTabdealPaperBot(event)) {
+    if (shouldRunTabdealPaperBot(event) || paperEvaluationProcessed) {
       try {
         const paperBot = await runTabdealPaperBot(env, {symbols: activeSymbols});
         console.info("TABDEAL_FORWARD_PAPER_BOT " + JSON.stringify(paperBot));
