@@ -649,8 +649,10 @@ export function evaluateTabdealRelativeWatch({
         row.bidDepthTop5Quote>=row.minimumDepthTop5Quote;
       const askDepthGatePassed=Number.isFinite(row.minimumDepthTop5Quote)&&
         row.askDepthTop5Quote>=row.minimumDepthTop5Quote;
-      const bookQualityGatePassed=spreadGatePassed&&bidDepthGatePassed&&askDepthGatePassed;
+      const quoteBridgeGatePassed=row.quoteBridgeReady!==false;
+      const bookQualityGatePassed=quoteBridgeGatePassed&&spreadGatePassed&&bidDepthGatePassed&&askDepthGatePassed;
       const blockedReasons=[];
+      if(!quoteBridgeGatePassed)blockedReasons.push("usdt_irt_bridge_unavailable_or_stale");
       if(!spreadGatePassed)blockedReasons.push("spread_above_discovery_gate");
       if(!bidDepthGatePassed)blockedReasons.push("bid_depth_below_discovery_gate");
       if(!askDepthGatePassed)blockedReasons.push("ask_depth_below_discovery_gate");
