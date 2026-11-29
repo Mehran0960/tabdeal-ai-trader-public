@@ -2407,7 +2407,7 @@ export default {
       });
       await Promise.allSettled(symbolTasks);
     }
-    // One IRT canary is captured separately: no IRT balance, notional or PnL enters the USDT bot.
+    // The small IRT canary set is captured separately: no IRT balance, notional or PnL enters the USDT bot.
     for(const symbol of TABDEAL_IRT_PAPER_WATCHLIST){
       try{
         const poll=await pollTabdealSpotTrades(env,{symbol,allowedSymbols:TABDEAL_IRT_PAPER_WATCHLIST});
