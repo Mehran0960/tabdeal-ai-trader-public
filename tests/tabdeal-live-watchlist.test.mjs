@@ -15,6 +15,7 @@ function market(symbol, overrides = {}) {
     tabdealMarketStatus: "TRADING",
     isSpotTradingAllowed: true,
     marketRulesReady: true,
+    marketDataEligible: true,
     binanceHistoryAvailable: false,
     ...overrides
   };
@@ -33,7 +34,7 @@ function book(symbol, bidDepth, askDepth, spreadBps, overrides = {}) {
 }
 
 test("ranks candidates using Tabdeal two-sided depth and spread, not external turnover", () => {
-  const universe = {markets: [
+  const universe = {coverageComplete: true, markets: [
     market("BTCUSDT"),
     market("ETHUSDT", {binanceHistoryAvailable: true}),
     market("SOLUSDT"),
@@ -50,7 +51,7 @@ test("ranks candidates using Tabdeal two-sided depth and spread, not external tu
     maxSymbols: 10, coreSymbols: []
   });
   assert.equal(result.status, "ready");
-  assert.deepEqual(result.symbols.map(x => x.symbol), ["SOLUSDT", "BTCUSDT", "ETHUSDT", "XRPUSDT"]);
+  assert.deepEqual(result.symbols.map(x => x.symbol), ["ETHUSDT", "SOLUSDT", "BTCUSDT", "XRPUSDT"]);
   assert.equal(result.symbols[0].twoSidedDepthUsdt, 35_000);
   assert.equal(result.symbols[2].binanceHistoryAvailable, true);
   assert.equal(result.source.externalTurnoverUsed, false);
@@ -115,7 +116,7 @@ test("selects only the requested maximum and keeps deterministic tie ordering", 
 
 test("uses a bounded validity window and emits no execution authorization", () => {
   const result = buildTabdealDynamicSpotWatchlist({
-    universe: {markets: [market("NEWUSDT")]},
+    universe: {coverageComplete: true, markets: [market("NEWUSDT")]},
     books: [book("NEWUSDT", 2_000, 3_000, 15)],
     capturedAtMs: NOW
   });
@@ -126,10 +127,29 @@ test("uses a bounded validity window and emits no execution authorization", () =
   assert.equal(result.safety.liveTradingEnabled, false);
 });
 
+test("rejects a capped or incomplete point-in-time market universe", () => {
+  assert.throws(() => buildTabdealDynamicSpotWatchlist({
+    universe: {coverageComplete: false, markets: [market("AUSDT")]},
+    books: [book("AUSDT", 10_000, 10_000, 5)],
+    capturedAtMs: NOW
+  }), /tabdeal_dynamic_watchlist_input_invalid/);
+});
+
+test("rejects duplicate market metadata rather than ranking the same symbol twice", () => {
+  const result = buildTabdealDynamicSpotWatchlist({
+    universe: {coverageComplete: true, markets: [market("AUSDT"), market("AUSDT")]},
+    books: [book("AUSDT", 10_000, 10_000, 5)],
+    capturedAtMs: NOW,
+    coreSymbols: []
+  });
+  assert.equal(result.symbols.length, 1);
+  assert.equal(result.coverage.rejected.duplicateMarket, 1);
+});
+
 test("fails closed on malformed parameters", () => {
   assert.throws(() => buildTabdealDynamicSpotWatchlist({universe: null, books: []}),
     /tabdeal_dynamic_watchlist_input_invalid/);
   assert.throws(() => buildTabdealDynamicSpotWatchlist({
-    universe: {markets: []}, books: [], capturedAtMs: NOW, maxSymbols: 101
+    universe: {coverageComplete: true, markets: []}, books: [], capturedAtMs: NOW, maxSymbols: 101
   }), /tabdeal_dynamic_watchlist_input_invalid/);
 });
