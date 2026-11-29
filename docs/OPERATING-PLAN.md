@@ -1,3 +1,12 @@
+## Verified account and scanner readiness update — 2026-11-29
+
+- A signed read-only Tabdeal Spot account audit was completed separately from public market discovery. Account balance values and positive-asset flags are private and are not retained in public scanner reports or documentation. Account read permission does not prove that every pair accepts the live order route.
+- The current configured Maker/Taker commission assumption is 40 bps (0.40%) per side. This is not the realized execution cost: spread, book reconstruction, partial fills and slippage remain additional costs and must be measured per symbol.
+- The broad watcher covers IRT/Toman and USDT markets as separate quote-unit groups. Its latest 3-minute post-merge probe received updates for all 1,017 active Spot symbols (507 IRT, 510 USDT), with no market omitted by the safety cap. The run is a coverage check, not a strategy-profit test.
+- The probe remained `warming_up` because repeated 3-minute push probes leave gaps and do not produce 16/61 contiguous one-minute bars. The workflow now runs a 70-minute continuous session after scanner-code changes, enough to build 60-minute windows when updates are continuous. Scheduled sessions remain 335 minutes.
+- The report exposes per-quote readiness counts for symbols with 16 and 61 contiguous bars, fresh latest bars, fresh books, complete market rules and a fresh USDTIRT liquidity bridge. This separates data warm-up from lack of market opportunity.
+- The IRT balance and quote denomination are verified, but IRT is not yet enabled in the deployed Worker Paper engine. The USDT Paper ledger must never receive IRT/Toman values. Implement and forward-test a separate IRT Paper ledger before any live trade can be promoted.
+
 ## Current execution mandate and IRT unit status — 2026-11-29
 
 - Tabdeal Spot market quote asset `IRT` is denominated in Iranian Toman (`TOMAN`), not Rial. Official API examples show BTCIRT order price × executed BTC quantity = cumulative IRT quote notional; the exchange records the trading fee in IRT. Live USDTIRT/BTCIRT books independently corroborate the Toman scale. Do **not** apply the external-UDF Toman→Rial ×10 normalization to native Tabdeal IRT prices, balances, quantities, turnover or order values.

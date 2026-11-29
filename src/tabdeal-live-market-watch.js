@@ -290,6 +290,126 @@ export function updateTabdealLiveMinuteBar(state,message) {
   return {accepted:true,symbol,time};
 }
 
+function trailingContiguousMinuteBarCount(rows) {
+  if(!Array.isArray(rows)||!rows.length)return 0;
+  let count=1;
+  for(let index=rows.length-1;index>0;index--){
+    if(Number(rows[index].time)-Number(rows[index-1].time)!==
+       TABDEAL_LIVE_WATCH_POLICY.barIntervalMs)break;
+    count++;
+  }
+  return count;
+}
+
+function buildHistoryReadiness({markets,state,nowMs}) {
+  const groups=new Map([
+    ["IRT",[]],
+    ["USDT",[]]
+  ]);
+  const books=state.latestBooks||{};
+  const fxBook=books.USDTIRT;
+  const fxAge=nowMs-Number(fxBook?.receivedAtMs);
+  const fxSpread=Number(fxBook?.spreadBps);
+  const fxBridgeReady=Boolean(fxBook&&positive(fxBook.midPrice)&&
+    fxAge>=0&&fxAge<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs&&
+    Number.isFinite(fxSpread)&&fxSpread<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps);
+
+  for(const market of markets){
+    const quote=String(market.quoteAsset||"").toUpperCase();
+    const base=String(market.baseAsset||"").toUpperCase();
+    if(!groups.has(quote)||base==="USDT"||
+       TABDEAL_LIVE_WATCH_POLICY.excludedBaseAssets.includes(base))continue;
+    groups.get(quote).push(market);
+  }
+
+  const byQuoteAsset={};
+  for(const [quote,rows] of groups){
+    const counters={
+      symbolsWithAnyHistory:0,
+      symbolsWith16OrMoreBars:0,
+      symbolsWith16ContiguousBars:0,
+      symbolsWith61ContiguousBars:0,
+      symbolsWithFreshMinuteBar:0,
+      symbolsWithFreshBook:0,
+      symbolsWithMarketRulesReady:0,
+      symbolsWithVerifiedQuoteUnit:0,
+      symbolsReadyFor15mWatch:0,
+      symbolsReadyFor60mFamilies:0
+    };
+    const blockers={
+      missingMinuteHistory:0,
+      fewerThan16ContiguousBars:0,
+      fewerThan61ContiguousBars:0,
+      staleMinuteBar:0,
+      staleOrMissingBook:0,
+      marketRulesUnavailable:0,
+      quoteUnitUnverified:0,
+      staleOrWideUsdtIrtBridge:0
+    };
+    for(const market of rows){
+      const symbol=String(market.symbol).toUpperCase();
+      const bars=state.barsBySymbol?.[symbol]||[];
+      const contiguous=trailingContiguousMinuteBarCount(bars);
+      const last=bars.at(-1);
+      const latestBarAge=last
+        ?nowMs-(Number(last.time)+TABDEAL_LIVE_WATCH_POLICY.barIntervalMs)
+        :null;
+      const latestBarFresh=Number.isFinite(latestBarAge)&&
+        latestBarAge>=-TABDEAL_LIVE_WATCH_POLICY.barIntervalMs&&
+        latestBarAge<=TABDEAL_LIVE_WATCH_POLICY.maximumLatestBarAgeMs;
+      const book=books[symbol];
+      const bookAge=nowMs-Number(book?.receivedAtMs);
+      const bookFresh=Boolean(book&&Number.isFinite(bookAge)&&bookAge>=0&&
+        bookAge<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs);
+      const rulesReady=market.marketRulesReady===true&&positive(market.minNotional);
+      const quoteVerified=market.quoteUnitVerified===true;
+      const bridgeReady=quote!=="IRT"||fxBridgeReady;
+      const ready15=contiguous>=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1&&
+        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified&&bridgeReady;
+      const ready60=contiguous>=TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars+1&&
+        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified&&bridgeReady;
+
+      if(bars.length)counters.symbolsWithAnyHistory++;
+      if(bars.length>=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1)
+        counters.symbolsWith16OrMoreBars++;
+      if(contiguous>=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1)
+        counters.symbolsWith16ContiguousBars++;
+      if(contiguous>=TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars+1)
+        counters.symbolsWith61ContiguousBars++;
+      if(latestBarFresh)counters.symbolsWithFreshMinuteBar++;
+      if(bookFresh)counters.symbolsWithFreshBook++;
+      if(rulesReady)counters.symbolsWithMarketRulesReady++;
+      if(quoteVerified)counters.symbolsWithVerifiedQuoteUnit++;
+      if(ready15)counters.symbolsReadyFor15mWatch++;
+      if(ready60)counters.symbolsReadyFor60mFamilies++;
+
+      if(!bars.length)blockers.missingMinuteHistory++;
+      if(contiguous<TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1)
+        blockers.fewerThan16ContiguousBars++;
+      if(contiguous<TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars+1)
+        blockers.fewerThan61ContiguousBars++;
+      if(!latestBarFresh)blockers.staleMinuteBar++;
+      if(!bookFresh)blockers.staleOrMissingBook++;
+      if(!rulesReady)blockers.marketRulesUnavailable++;
+      if(!quoteVerified)blockers.quoteUnitUnverified++;
+      if(quote==="IRT"&&!bridgeReady)blockers.staleOrWideUsdtIrtBridge++;
+    }
+    byQuoteAsset[quote]={
+      quoteAsset:quote,
+      symbolCount:rows.length,
+      ...counters,
+      blockers
+    };
+  }
+  return {
+    minimumBarsFor15mWatch:TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1,
+    minimumBarsFor60mFamilies:TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars+1,
+    usdtIrtBridge:{ready:fxBridgeReady,ageMs:Number.isFinite(fxAge)?fxAge:null,
+      spreadBps:Number.isFinite(fxSpread)?fxSpread:null},
+    byQuoteAsset
+  };
+}
+
 function alignedPriceRows(symbol,market,barsBySymbol,btcUsdtBars) {
   const direct=barsBySymbol[symbol]||[];
   if(market.quoteAsset==="USDT"||market.quoteAsset==="IRT"){
@@ -319,6 +439,7 @@ export function evaluateTabdealRelativeWatch({
      !nonNegative(feeBpsPerOrder)||!nonNegative(slippageBpsPerOrder)){
     fail("tabdeal_live_watch_evaluation_input_invalid");
   }
+  const historyReadiness=buildHistoryReadiness({markets,state,nowMs});
   const marketBySymbol=new Map(markets.map(row=>[String(row.symbol).toUpperCase(),row]));
   const btcMarket=marketBySymbol.get("BTCUSDT");
   const btcBars=state.barsBySymbol?.BTCUSDT||[];
@@ -606,6 +727,7 @@ export function evaluateTabdealRelativeWatch({
     discoveryCandidates:boundedDiscovery,
     observationOnlyDiscoveryCandidates:boundedObservationOnlyDiscovery,
     quoteGroups:groupResults.concat(warmingGroups),
+    historyReadiness,
     // Keep every fresh, market-rule-ready asset in the watch report. A top-N
     // summary can be derived by consumers, but must not hide valid candidates.
     assets:latestRows.sort((a,b)=>
@@ -619,9 +741,10 @@ export function evaluateTabdealRelativeWatch({
       "This is a watch candidate, not an expected-profit forecast.",
       "Relative performance is compared only within a common quote-asset group; IRT is never joined to USDT or BTC prices.",
       "Tabdeal IRT quote prices are Iranian Toman; the live USDTIRT midpoint is used only to normalize IRT order-book depth to USDT-equivalent liquidity.",
-      "The IRT quote unit is verified for public market analysis; account balance denomination and funding settlement still require a separate read-only account verification.",
-      "The Spot depth stream snapshot/delta semantics have not been independently confirmed by Tabdeal.",
-      "Fees and slippage are provisional assumptions, not account-specific verified costs.",
+      "Public market discovery never reads or publishes account balances. Private account funding and per-symbol POST permissions must be checked in the owner's separate execution preflight.",
+      "The configured commission assumption is 40 bps per side; symbol-specific fee overrides, spread, partial fills and slippage remain additional costs that must be measured.",
+      "The Spot depth stream snapshot/delta semantics have not been independently confirmed by Tabdeal; therefore streamed books are discovery evidence, not execution-grade order books.",
+      "The deployed Worker Paper ledger is still USDT-only. IRT candidates must remain out of that ledger until an independent Toman-denominated Paper ledger and execution-grade capture path are deployed.",
       "Multi-family candidates are based on one-minute order-book midpoint bars, not executed trades; their move-to-cost ratios are historical window diagnostics, not expected returns.",
       "Each multi-family candidate requires a fresh Tabdeal trade-tape confirmation and execution-grade local book reconciliation before any Paper or live qualification.",
       "The 60-minute and breakout families require sufficient uninterrupted rolling history; they remain unavailable during warm-up.",
@@ -751,6 +874,7 @@ export function buildTabdealPointInTimeMarketSnapshot({
         ?evaluation.discoveryCandidates.map(cleanDiscoveryCandidate):[],
       observationOnlyDiscoveryCandidates:Array.isArray(evaluation.observationOnlyDiscoveryCandidates)
         ?evaluation.observationOnlyDiscoveryCandidates.map(cleanDiscoveryCandidate):[],
+      historyReadiness:evaluation.historyReadiness??null,
       tradeAuthorized:false
     }:null,
     marketCount:snapshotMarkets.length,
@@ -806,7 +930,8 @@ export function summarizeTabdealLiveWatch({
     history:{
       retainedBarsPerSymbol:TABDEAL_LIVE_WATCH_POLICY.retainedBars,
       symbolsWithMinuteHistory:Object.keys(state.barsBySymbol||{}).length,
-      restoredSymbols:Number(state.historyRestoredSymbols)||0
+      restoredSymbols:Number(state.historyRestoredSymbols)||0,
+      readiness:buildHistoryReadiness({markets:universe.markets,state,nowMs})
     },
     safety:{publicWebsocketOnly:true,privateCredentialsUsed:false,accountDataRead:false,
       privateEndpointsUsed:false,exchangeOrdersPlaced:0,fundsMoved:false,
