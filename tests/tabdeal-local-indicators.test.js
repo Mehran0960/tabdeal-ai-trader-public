@@ -60,6 +60,31 @@ test("local indicator engine accepts a complete 240-minute window with explicit 
   assert.equal(TABDEAL_LOCAL_PAPER_NOTIONAL_USDT,50);
 });
 
+test("verified terminal no-trade candle is usable when rolling activity and freshness gates pass",()=>{
+  const rows=sampleCandles();
+  const previousClose=Number(rows.at(-2).close_price);
+  Object.assign(rows.at(-1),{
+    open_price:String(previousClose),
+    high_price:String(previousClose),
+    low_price:String(previousClose),
+    close_price:String(previousClose),
+    quote_volume:"0",
+    trade_count:0,
+    coverage_status:"no_trade",
+    is_closed:1
+  });
+  const result=computeTabdealLocalIndicators(rows,{
+    nowMs:Number(rows.at(-1).minute_open_ms)+minuteMs+5_000,
+    pollAgeMs:5_000,lastTradeAgeMs:20_000,expectedBars:240
+  });
+  assert.equal(result.status,"ready");
+  assert.equal(result.dataQuality.status,"usable");
+  assert.equal(result.dataQuality.noTradeMinutes240m,49);
+  assert.equal(result.dataQuality.tradeCount60m,48);
+  assert.equal(result.dataQuality.tradeCount15m,24);
+});
+
+
 test("local indicator engine fails closed on a minute gap",()=>{
   const rows=sampleCandles(240,{gapAt:100});
   const result=computeTabdealLocalIndicators(rows,{
