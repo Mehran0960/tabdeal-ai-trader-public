@@ -149,8 +149,8 @@ export async function runTabdealTradeReadAudit({
     commissionScheduleAvailable,
     symbolChecked:"PAXGUSDT",orderLookupUsedSyntheticClientOrderId:true,
     securityClass:"TRADE",ordersSubmitted:false,cancelAttempted:false,fundsMoved:false,
-    balancesExtracted:false,balanceValuesExtracted:false,balanceValuesLogged:false,
-    irtBalanceStatusOnly:true,orderDetailsLogged:false,credentialsLogged:false
+    balanceStatusExtracted:true,balanceAmountDisclosed:false,balanceAmountPersisted:false,
+    balanceAmountLogged:false,irtBalanceStatusOnly:true,orderDetailsLogged:false,credentialsLogged:false
   };
 }
 
@@ -171,8 +171,8 @@ export function safeAuditSummary(report) {
       report.accountRead?.irtFreeBalanceStatus==="positive",
     securityClass:report.securityClass,
     ordersSubmitted:false,cancelAttempted:false,fundsMoved:false,
-    balancesExtracted:false,balanceValuesExtracted:false,balanceValuesLogged:false,
-    irtBalanceStatusOnly:true,orderDetailsLogged:false,credentialsLogged:false,
+    balanceStatusExtracted:true,balanceAmountDisclosed:false,balanceAmountPersisted:false,
+    balanceAmountLogged:false,irtBalanceStatusOnly:true,orderDetailsLogged:false,credentialsLogged:false,
     note:"Only signed GET requests were sent. This audit extracts accountType, canTrade, maker/taker commission rates, and only the presence/positive-or-zero status of the native IRT balance. No balance amount, order detail, or credential is persisted or logged. GET access does not prove POST /order permission."
   };
 }
