@@ -3,7 +3,7 @@ const finite=value=>Number.isFinite(Number(value));
 const positive=value=>finite(value)&&Number(value)>0;
 
 export const TABDEAL_TOURNAMENT_SELECTION_POLICY=Object.freeze({
-  maximumSymbols:20,
+  maximumSymbols:400,
   minimumHistoryBars:2_000,
   maximumBookAgeMs:12*60*60*1000,
   minimumBookSnapshots:2,
