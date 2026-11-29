@@ -408,13 +408,12 @@ test("appends point-in-time snapshots once per capture ID and rejects corrupted 
   };
   const first=appendPointInTimeMarketSnapshot("",sample);
   assert.equal(first.appended,true);
-  assert.equal(first.content.trim().split("\\n").length,1);
+  assert.equal(first.content.trim().split("\n").length,1);
   const duplicate=appendPointInTimeMarketSnapshot(first.content,sample);
   assert.equal(duplicate.appended,false);
   assert.equal(duplicate.reason,"capture_already_persisted");
   assert.equal(duplicate.content,first.content);
-  const conflict=appendPointInTimeMarketSnapshot(first.content,{...sample,markets:[{symbol:"ETHUSDT"}]});
-  assert.throws(()=>conflict,/point_in_time_snapshot_capture_id_conflict/);
+  assert.throws(()=>appendPointInTimeMarketSnapshot(first.content,{...sample,markets:[{symbol:"ETHUSDT"}]}),/point_in_time_snapshot_capture_id_conflict/);
   assert.throws(()=>appendPointInTimeMarketSnapshot("{bad json}\\n",{
     ...sample,captureId:"another-capture"
   }),/point_in_time_snapshot_history_corrupt/);
