@@ -15,6 +15,33 @@ function safeCommissionBps(value) {
   return Number.isSafeInteger(number)&&number>=0&&number<=10_000?number:null;
 }
 
+// Extract only whether the native IRT asset code exists and whether its
+// available balance is positive. Never return, persist, or log the amount.
+function readIrtBalanceStatus(data) {
+  if(!Array.isArray(data?.balances)) {
+    return {irtBalanceAssetCodeStatus:"not_returned",irtFreeBalanceStatus:"not_returned"};
+  }
+  const matches=data.balances.filter(row=>
+    row&&typeof row==="object"&&!Array.isArray(row)&&
+    String(row.asset??"").trim().toUpperCase()==="IRT"
+  );
+  if(matches.length===0) {
+    return {irtBalanceAssetCodeStatus:"absent",irtFreeBalanceStatus:"not_applicable"};
+  }
+  if(matches.length!==1) {
+    return {irtBalanceAssetCodeStatus:"ambiguous",irtFreeBalanceStatus:"ambiguous"};
+  }
+  const raw=matches[0].free;
+  if((typeof raw!=="string"&&typeof raw!=="number")||
+     String(raw).trim()===""||!Number.isFinite(Number(raw))||Number(raw)<0) {
+    return {irtBalanceAssetCodeStatus:"present",irtFreeBalanceStatus:"unreadable"};
+  }
+  return {
+    irtBalanceAssetCodeStatus:"present",
+    irtFreeBalanceStatus:Number(raw)>0?"positive":"zero"
+  };
+}
+
 async function readOnlyGet({apiKey,apiSecret,path,params,fetchImpl}) {
   try {
     const request=buildTabdealSignedReadRequest({apiKey,apiSecret,path,params});
@@ -52,7 +79,8 @@ async function readOnlyGet({apiKey,apiSecret,path,params,fetchImpl}) {
         canTrade:typeof data.canTrade==="boolean"?data.canTrade:null,
         makerCommissionBps,
         takerCommissionBps,
-        commissionFieldsAvailable:makerCommissionBps!==null&&takerCommissionBps!==null
+        commissionFieldsAvailable:makerCommissionBps!==null&&takerCommissionBps!==null,
+        ...readIrtBalanceStatus(data)
       };
     }
     if(path==="/openOrders") {
@@ -121,7 +149,8 @@ export async function runTabdealTradeReadAudit({
     commissionScheduleAvailable,
     symbolChecked:"PAXGUSDT",orderLookupUsedSyntheticClientOrderId:true,
     securityClass:"TRADE",ordersSubmitted:false,cancelAttempted:false,fundsMoved:false,
-    balancesExtracted:false,balancesLogged:false,orderDetailsLogged:false,credentialsLogged:false
+    balancesExtracted:false,balanceValuesExtracted:false,balanceValuesLogged:false,
+    irtBalanceStatusOnly:true,orderDetailsLogged:false,credentialsLogged:false
   };
 }
 
@@ -136,11 +165,15 @@ export function safeAuditSummary(report) {
     commissionScheduleAvailable:report.commissionScheduleAvailable===true,
     makerCommissionBps:report.accountRead?.makerCommissionBps??null,
     takerCommissionBps:report.accountRead?.takerCommissionBps??null,
+    irtBalanceAssetCodeStatus:report.accountRead?.irtBalanceAssetCodeStatus??"not_returned",
+    irtFreeBalanceStatus:report.accountRead?.irtFreeBalanceStatus??"not_returned",
+    irtBalanceVerified:report.accountRead?.irtBalanceAssetCodeStatus==="present"&&
+      report.accountRead?.irtFreeBalanceStatus==="positive",
     securityClass:report.securityClass,
     ordersSubmitted:false,cancelAttempted:false,fundsMoved:false,
-    balancesExtracted:false,balancesLogged:false,
-    orderDetailsLogged:false,credentialsLogged:false,
-    note:"Only signed GET requests were sent. The account response can contain balance fields; this audit extracts only accountType, canTrade and maker/taker commission rates and does not persist or log balance values. Commission rates are reported in basis points. GET access does not prove POST /order permission."
+    balancesExtracted:false,balanceValuesExtracted:false,balanceValuesLogged:false,
+    irtBalanceStatusOnly:true,orderDetailsLogged:false,credentialsLogged:false,
+    note:"Only signed GET requests were sent. This audit extracts accountType, canTrade, maker/taker commission rates, and only the presence/positive-or-zero status of the native IRT balance. No balance amount, order detail, or credential is persisted or logged. GET access does not prove POST /order permission."
   };
 }
 
@@ -157,6 +190,8 @@ async function main() {
       "- Account canTrade flag: "+(report.accountRead.canTrade??"not returned")+"\n"+
       "- Account maker commission: "+(report.accountRead.makerCommissionBps===null?"not returned":report.accountRead.makerCommissionBps+" bps ("+(report.accountRead.makerCommissionBps/100).toFixed(4)+"%)")+"\n"+
       "- Account taker commission: "+(report.accountRead.takerCommissionBps===null?"not returned":report.accountRead.takerCommissionBps+" bps ("+(report.accountRead.takerCommissionBps/100).toFixed(4)+"%)")+"\n"+
+      "- IRT asset code present: "+(report.accountRead.irtBalanceAssetCodeStatus??"not returned")+"\n"+
+      "- IRT free-balance status (amount withheld): "+(report.accountRead.irtFreeBalanceStatus??"not returned")+"\n"+
       "- GET /openOrders?symbol=PAXGUSDT: "+(report.openOrdersRead.ok?"success":"not confirmed")+"\n"+
       "- Open-order count: "+(report.openOrdersRead.openOrderCount??"not returned")+"\n"+
       "- GET /order with synthetic client ID: "+(report.orderLookupRead.ok?"success":"not confirmed")+"\n"+
