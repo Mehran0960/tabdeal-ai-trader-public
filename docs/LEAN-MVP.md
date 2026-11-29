@@ -60,6 +60,8 @@ This is a forward predictive mark-out study, not a complete simulated wallet wit
 
 ## Execution adapter
 
+The project-wide no-per-order-confirmation authorization and its exclusions are documented in [the standing live-trading mandate](STANDING-LIVE-TRADING-MANDATE.md). It does not activate the live adapter or bypass strategy qualification.
+
 src/tabdeal-spot-execution.js adds a small signed Spot LIMIT request adapter based on the exchange's official SDK contract. It supports only:
 - submit LIMIT order with caller-supplied unique newClientOrderId;
 - query an order by exchange ID or client order ID;
@@ -67,7 +69,7 @@ src/tabdeal-spot-execution.js adds a small signed Spot LIMIT request adapter bas
 
 It intentionally excludes market orders, futures, margin, withdrawal, deposit, transfers and bulk cancellation. It never retries a POST. If a submit times out or returns an uncertain server response, it queries the same client order ID once and returns unknown_submission_state_halt if it cannot reconcile. The adapter does not read, print or store credentials.
 
-Live submission requires all of the following at runtime: explicit live flag, kill switch off, separate owner approval, portfolio risk checks passed, a positive max-notional cap and an approved risk plan matching the submitted quantity. Defaults make live submission impossible. Tests use fake credentials and mocked network responses; they do not call Tabdeal.
+Live submission requires all of the following at runtime: explicit live flag, kill switch off, the standing owner authorization in [STANDING-LIVE-TRADING-MANDATE.md](STANDING-LIVE-TRADING-MANDATE.md), portfolio risk checks passed, a dynamically calculated positive notional within current exposure and loss budgets, and an approved risk plan matching the submitted quantity. A fixed 1.50 USDT ceiling is not part of project-wide policy. Defaults and the strategy-qualification gate keep live submission impossible until separately enabled. Tests use fake credentials and mocked network responses; they do not call Tabdeal.
 
 Official interface references:
 - Kraken public Spot OHLC (4h, max 720 entries; last candle uncommitted): https://docs.kraken.com/api-reference/market-data/get-ohlc-data
@@ -92,6 +94,6 @@ A positive historical result is not a guarantee. The next acceptance sequence is
 2. Read-only Tabdeal account preflight verifies API scope, actual Spot eligibility, pair filters and fee schedule without printing balances or credentials.
 3. A forward Shadow/Paper record confirms signals against fresh local Tabdeal books and reconciles simulated fills and fees.
 4. A separate deployment review moves the public Worker source to Cloudflare with the API credentials stored only as Worker secrets; live order code remains off.
-5. Only after a stable Paper record and explicit dated owner approval may a small capped live pilot be enabled.
+5. Only after a stable prospective Paper record and all execution/risk gates pass may the live pilot be enabled. The standing owner authorization is already recorded; no separate confirmation is required for each order.
 
 No order, account read, deposit, withdrawal, transfer, D1 write, Worker deployment or schedule change is authorized by this source PR.
