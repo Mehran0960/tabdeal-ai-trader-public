@@ -126,3 +126,12 @@ At 2026-11-29 10:28 UTC:
 - The partial `idx_tabdeal_local_paper_markout_pending` created in migration 0009 was not selected by either query. It was removed from production to avoid maintaining an unused secondary index on every Paper-signal write.
 - Post-drop query plans still select `idx_tabdeal_local_paper_pending` for both queries; the retention index remains present. The production database measured 9,519,104 bytes at recheck. The drop is recorded as migration `0011_drop_unused_paper_markout_index.sql`.
 - Account Observability was 4,354 / 200,000 events at the measurement point. Tabdeal remains at 100% log sampling with invocation logs enabled; no secondary-project delivery schedules were changed.
+
+
+## Worker v27 and observed Cloudflare usage — 2026-11-29 10:59 UTC
+
+- Production Worker v27 is deployed at 100% traffic (version `c0f646ff-9f04-445f-a0e0-e66e4ff3ab6c`, deployment `5a3b9428-fd65-44ac-8967-0ee421f87e73`); CI run `46254805338` passed syntax checks and unit tests.
+- Paper-capture checks now run after every successful symbol poll, but only the exact closed one-minute candle that closes on the latest five-minute boundary can be evaluated. Evaluation is limited to 120 seconds after that close, duplicate evaluations remain blocked, and the 240-bar indicator window is capped at the evaluation candle to avoid look-ahead data.
+- The forward-Paper portfolio engine is also invoked immediately after a new local evaluation is recorded, in addition to its regular five-minute tick. Live trading remains disabled.
+- Verified that the D1 binding and all three existing `secret_text` bindings were preserved. Worker Observability remains at 100% sampling with invocation logs enabled; traces remain disabled. Cron remains `* * * * *`.
+- Account-level D1 insights for 2026-11-29 at the measurement point: Tabdeal `2,296,552` rows read / `5,000,000` and `39,505` rows written / `100,000`; Goushibaaz D1 `262` rows read and `834` written. No Filo or OfferChin schedules or resource settings were reduced.
