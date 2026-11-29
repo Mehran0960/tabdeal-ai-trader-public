@@ -38,7 +38,7 @@ function paperDbMock(signalRow) {
         return leaseToken===args[1] ? {state_json:stateJson} : null;
       }
       if (sql.includes("FROM tabdeal_local_paper_signals s")) {
-        return args[0]==="BTCUSDT" ? signalRow : null;
+        return args[0]===signalRow.symbol ? signalRow : null;
       }
       throw new Error("paper_db_unexpected_first");
     },
@@ -78,10 +78,10 @@ function paperDbMock(signalRow) {
   };
 }
 
-function signalRow() {
+function signalRow(symbol = "BTCUSDT") {
   const candleOpenMs=nowMs-60_000;
   return {
-    symbol:"BTCUSDT",signal:"BUY_CANDIDATE",reason:"registered_ema_mtf_momentum_conditions_met",
+    symbol,signal:"BUY_CANDIDATE",reason:"registered_ema_mtf_momentum_conditions_met",
     candle_open_ms:candleOpenMs,
     open_price:"60000",high_price:"60100",low_price:"59900",close_price:"60050",is_closed:1,
     indicators_json:JSON.stringify({
@@ -95,9 +95,9 @@ function signalRow() {
   };
 }
 
-function exchangeInfo() {
+function exchangeInfo(symbol = "BTCUSDT") {
   return [{
-    symbol:"BTCUSDT",status:"TRADING",baseAsset:"BTC",quoteAsset:"USDT",
+    symbol,status:"TRADING",baseAsset:symbol.replace(/USDT$/,""),quoteAsset:"USDT",
     isSpotTradingAllowed:true,permissions:["SPOT"],
     filters:[
       {filterType:"LOT_SIZE",minQty:"0.00001",maxQty:"100",stepSize:"0.00001"},
@@ -141,6 +141,25 @@ test("Worker scheduled paper portfolio opens one virtual position and persists a
   assert.equal(stored.events[0].side,"BUY");
   assert.equal(stored.leaseToken,null);
   assert.equal(stored.state.portfolioId,TABDEAL_PAPER_BOT_POLICY.portfolioId);
+});
+
+test("Worker paper portfolio can evaluate a dynamically approved Paper symbol",async()=>{
+  const row=signalRow("SUIUSDT");
+  const db=paperDbMock(row);
+  const env={DB:db.DB};
+  const fetchImpl=async url=>{
+    const value=String(url);
+    if(value.endsWith("/exchangeInfo")) return response(exchangeInfo("SUIUSDT"));
+    if(value.includes("/depth?symbol=SUIUSDT")) return response(depth());
+    throw new Error("unexpected_public_request");
+  };
+  const result=await runTabdealPaperBot(env,{nowMs,fetchImpl,symbols:["SUIUSDT"]});
+  assert.equal(result.status,"evaluated");
+  assert.equal(result.action,"BUY");
+  assert.equal(result.openPosition,"SUIUSDT");
+  assert.equal(result.events,1);
+  assert.equal(result.liveTradingEnabled,false);
+  assert.equal(db.inspect().state.position.symbol,"SUIUSDT");
 });
 
 test("Worker paper portfolio skips overlapping cron tick while lease is held",async()=>{
