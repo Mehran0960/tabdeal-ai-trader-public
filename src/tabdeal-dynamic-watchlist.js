@@ -1,7 +1,7 @@
 export const TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY = Object.freeze({
   sourceUrl: "https://raw.githubusercontent.com/Mehran0960/tabdeal-ai-trader-public/signal-history/data/dynamic-tabdeal-rotation-universe/latest-watchlist.json",
   maxSymbols: 20,
-  maxBookCandidateRank: 60,
+  maxBookCandidateRank: 200,
   maxRuntimeSymbols: 2,
   maxAgeMs: 8 * 60 * 60_000,
   maxFutureSkewMs: 30_000,
