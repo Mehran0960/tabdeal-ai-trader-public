@@ -1251,7 +1251,8 @@ export function shouldRunTabdealQuarterHourScan(event, nowMs = Date.now()) {
 
 // Keep one-minute trade capture intact, but evaluate local Paper signals and
 // the persistent portfolio only every five minutes to avoid redundant D1 reads.
-export function shouldRunTabdealPaperBot(event, nowMs = Date.now()) {
+export function shouldRunTabdealPaperBot(event, nowMs = Date.now(), hasOpenPosition = false) {
+  if (hasOpenPosition) return true;
   const rawScheduledTime = Number(event?.scheduledTime);
   const scheduledAtMs = Number.isSafeInteger(rawScheduledTime) && rawScheduledTime > 0
     ? (rawScheduledTime < 1_000_000_000_000 ? rawScheduledTime * 1000 : rawScheduledTime)
@@ -2075,7 +2076,8 @@ export default {
         console.error("tabdeal_paper_retention_failed", String(error?.message || error));
       }
     }
-    if (shouldRunTabdealPaperBot(event) || paperEvaluationProcessed) {
+    const hasOpenPaperPosition = Boolean(operationalWatchlist.positionSymbol);
+    if (shouldRunTabdealPaperBot(event, Date.now(), hasOpenPaperPosition) || paperEvaluationProcessed) {
       try {
         const paperBot = await runTabdealPaperBot(env, {symbols: activeSymbols});
         console.info("TABDEAL_FORWARD_PAPER_BOT " + JSON.stringify(paperBot));

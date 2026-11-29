@@ -361,3 +361,17 @@ Run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/4621693
 - The frictionless-only diagnostic showed mean reversion at +130.51% gross return, +137.94 percentage points versus equal-weight, and 14.94% maximum drawdown; hybrid was +1.86% gross. These diagnostics are explicitly excluded from FDR and promotion gates and are not executable performance estimates.
 - With the base assumed costs, mean reversion fell to −39.17% total return and 45.30% maximum drawdown; hybrid fell to −43.02% and 43.85% drawdown. Moderate and severe cost cases deteriorated further.
 - This identifies turnover and execution friction as a major failure mode. The correct next hypothesis is a separately pre-registered lower-turnover design with Tabdeal-native spread/depth, actual fee tier, and prospective forward observations. Do not retrofit parameters against this already-consumed OOS set.
+
+
+## Open-position stop monitoring — 2026-11-29
+
+A real-time operational review of the first virtual BTC position found that its stored best Bid was already below the model stop, while the closed-trade candle low had not reflected that move. The previous manager only checked candle low and was scheduled primarily every five minutes. This was not acceptable for an automated execution path.
+
+The Paper manager now:
+1. Runs every minute while a virtual position is open (flat-state candidate creation remains on the existing 5-minute boundary).
+2. Checks a fresh executable best Bid after latency buffer against the stop, independently of stale/degraded indicators.
+3. Requires fresh valid analytical data for trend/target decisions, but does not let stale analytics suppress stop monitoring.
+4. Refuses new Paper entries when the modeled executable Bid is already below the post-fill stop.
+5. Fill-tests a stop against fresh bid depth, slippage and exchange quantity/notional rules; insufficient executable liquidity leaves the position explicitly pending rather than inventing a fill.
+
+This was discovered and corrected in the virtual Paper environment. It did not create an exchange order or move user funds. Live trading remains disabled.

@@ -14,12 +14,14 @@ import {
 const interval = 4 * 60 * 60 * 1000;
 const nowMs = Date.parse("2026-11-27T08:00:00.000Z");
 
-test("persistent Paper portfolio runs only on five-minute UTC boundaries", () => {
+test("new Paper entries run on five-minute boundaries while open positions are monitored each minute", () => {
   const boundary = Date.parse("2026-11-28T19:10:00.000Z");
   assert.equal(shouldRunTabdealPaperBot({scheduledTime: boundary}), true);
   assert.equal(shouldRunTabdealPaperBot({scheduledTime: boundary / 1000}), true);
   assert.equal(shouldRunTabdealPaperBot({scheduledTime: boundary + 60_000}), false);
   assert.equal(shouldRunTabdealPaperBot({}, boundary + 60_000), false);
+  assert.equal(shouldRunTabdealPaperBot({scheduledTime: boundary + 60_000}, boundary + 60_000, true), true);
+  assert.equal(shouldRunTabdealPaperBot({scheduledTime: boundary + 2 * 60_000}, boundary + 2 * 60_000, true), true);
 });
 
 test("latest closed five-minute evaluation candle remains discoverable after a delayed poll", () => {

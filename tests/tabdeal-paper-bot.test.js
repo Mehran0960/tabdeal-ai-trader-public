@@ -277,3 +277,69 @@ test("when all targets are crossed, the paper simulator consumes shared bid dept
   assert.equal(result.exchangeOrdersCreated, 0);
   assert.equal(result.fundsMoved, false);
 });
+
+
+test("exits when the fresh executable best bid breaches the stop even if candle low does not", () => {
+  const state = createTabdealPaperBotState({nowMs});
+  const entered = evaluateTabdealPaperBotTick({state, signals: [goodSignal()], nowMs});
+  assert.equal(entered.action, "BUY");
+  const position = entered.state.position;
+  const nextNow = nowMs + 60_000;
+  const exitSignal = goodSignal(position.symbol, nowMs);
+  exitSignal.candle.low = position.stopPrice + 25;
+  exitSignal.candle.high = position.stopPrice + 75;
+  exitSignal.book = {
+    bids: [[String(position.stopPrice - 2), "0.03"], [String(position.stopPrice - 12), "0.03"]],
+    asks: [[String(position.stopPrice + 8), "0.03"], [String(position.stopPrice + 18), "0.03"]]
+  };
+  exitSignal.bookObservedAtMs = nextNow;
+  const exited = evaluateTabdealPaperBotTick({
+    state: entered.state, signals: [exitSignal], nowMs: nextNow
+  });
+  assert.equal(exited.action, "SELL");
+  assert.equal(exited.reason, "stop_loss");
+  assert.equal(exited.state.position, null);
+  assert.equal(exited.events.length, 1);
+  assert.equal(exited.events[0].reason, "stop_loss");
+  assert.ok(exited.state.realizedPnlUsdt < 0);
+});
+
+test("a fresh executable Bid stop is monitored even when the signal and indicator snapshot are stale", () => {
+  const entered = evaluateTabdealPaperBotTick({
+    state: createTabdealPaperBotState({nowMs}), signals: [goodSignal()], nowMs
+  });
+  const position = entered.state.position;
+  const nextNow = nowMs + 6 * 60_000;
+  const stale = goodSignal(position.symbol, nowMs - 5 * 60_000);
+  stale.analysis.status = "blocked";
+  stale.analysis.dataQuality.status = "degraded";
+  stale.book = {
+    bids: [[String(position.stopPrice - 3), "0.03"], [String(position.stopPrice - 13), "0.03"]],
+    asks: [[String(position.stopPrice + 7), "0.03"], [String(position.stopPrice + 17), "0.03"]]
+  };
+  stale.bookObservedAtMs = nextNow;
+  const exited = evaluateTabdealPaperBotTick({
+    state: entered.state, signals: [stale], nowMs: nextNow
+  });
+  assert.equal(exited.action, "SELL");
+  assert.equal(exited.reason, "stop_loss");
+  assert.equal(exited.state.position, null);
+});
+
+test("blocks a new Paper entry when the executable best Bid is already below its planned stop", () => {
+  const signal = goodSignal();
+  signal.book = {
+    bids: [["59835", "0.03"], ["59825", "0.03"]],
+    asks: [["60010", "0.03"], ["60020", "0.03"]]
+  };
+  const result = evaluateTabdealPaperBotTick({
+    state: createTabdealPaperBotState({nowMs}), signals: [signal], nowMs
+  });
+  assert.equal(result.action, "WAIT");
+  assert.equal(result.state.position, null);
+  assert.equal(result.events.length, 0);
+  assert.deepEqual(result.entryGuardFailures, [{
+    symbol: "BTCUSDT",
+    reason: "paper_bot_entry_bid_already_below_stop_after_latency"
+  }]);
+});

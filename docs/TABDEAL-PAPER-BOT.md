@@ -124,3 +124,13 @@ Two historical signal-level references were pending because the first real-trade
 All figures use the stored signal-time entry reference, the first observed real-trade close within the 15-minute delay cap, half the measured entry spread plus a 5 bps latency buffer on exit, and 10 bps fee per side. The two 5m and two 15m observations are delayed and excluded from strict-horizon averages; the 60m BTC observation is timely under the +3m tolerance, while XRP is delayed. These are six synthetic evaluation marks, not real exchange fills or portfolio trades.
 
 This sample is only two entries and is not sufficient to estimate a win rate or a durable edge. Both references were negative after the base assumed fees. The persistent virtual portfolio still has 100 USDT cash, no position, and zero fills/events. Live trading remains disabled.
+
+
+## Stop execution and open-position monitoring hardening — 2026-11-29
+
+- An open Paper position is now re-evaluated on every one-minute Worker invocation. Flat-state candidate entries and strategy evaluations remain on the existing five-minute cadence.
+- A stop can be triggered by either a fresh quality-valid candle low or the fresh executable best bid after the modeled latency buffer. This prevents a quiet/no-trade candle from masking a crossed sell-side stop.
+- If signal/indicator data is stale or degraded, that must not suppress a safety stop check using a fresh book. Trend exits and candle-high take-profit fills still require fresh, quality-valid analysis; TP fills still require executable bids.
+- New entries are rejected when the modeled executable best bid, after latency buffer, is already at or below the proposed post-fill stop.
+- Stop exits are fill-tested against current actual bid depth, with the existing maximum-slippage, quantity and market-notional checks. If full liquidation cannot be modeled, the position remains `EXIT_PENDING`; the simulator does not fabricate a fill.
+- These changes affect Paper only. Live trading remains disabled and no exchange orders are created.

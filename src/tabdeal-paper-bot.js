@@ -360,41 +360,56 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
       reason: "paper_bot_open_position_signal_missing",
       liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
     };
-    const signalCheck = validSignal(input, nowMs);
-    if (!signalCheck.ok) return {
-      state: current, events, changed: false, action: "HOLD",
-      reason: signalCheck.reason,
-      liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
-    };
 
     const position = current.position;
-    const candle = input.candle;
-    const indicators = input.analysis.indicators;
-    const stopTouched = Number(candle.low) <= Number(position.stopPrice);
-    const trendLost = Number(indicators.ema9) <= Number(indicators.ema21) ||
-      Number(indicators.ema21) <= Number(indicators.ema50) ||
-      Number(indicators.ema5m12) <= Number(indicators.ema5m26);
-
+    const signalCheck = validSignal(input, nowMs);
+    const bookAgeMs = nowMs - Number(input.bookObservedAtMs);
+    const bookIsFresh = Number.isFinite(bookAgeMs) && bookAgeMs >= -10_000 &&
+      bookAgeMs <= TABDEAL_PAPER_BOT_POLICY.maximumBookAgeMs;
+    const executionBook = bookIsFresh ? normalizeBook(input.book) : null;
     const gate = bookGate(input, nowMs);
-    if (!gate.ok) return {
+
+    // A one-minute closed trade candle can be quiet while the executable best
+    // bid has already crossed the stop. Use the live, fresh bid as an additional
+    // trigger; keep candle-low triggering only for a fresh, quality-valid signal.
+    const candleStopTouched = signalCheck.ok &&
+      Number(input.candle.low) <= Number(position.stopPrice);
+    const bidAfterLatency = executionBook
+      ? executionBook.bid * (1 - TABDEAL_PAPER_BOT_POLICY.latencyBufferBps / 10_000)
+      : null;
+    const liveBidStopTouched = Number.isFinite(bidAfterLatency) &&
+      bidAfterLatency <= Number(position.stopPrice);
+    const stopTouched = candleStopTouched || liveBidStopTouched;
+    const indicators = signalCheck.ok ? input.analysis.indicators : null;
+    const trendLost = indicators
+      ? Number(indicators.ema9) <= Number(indicators.ema21) ||
+        Number(indicators.ema21) <= Number(indicators.ema50) ||
+        Number(indicators.ema5m12) <= Number(indicators.ema5m26)
+      : false;
+
+    if (!executionBook) return {
       state: current, events, changed: false,
       action: stopTouched || current.halted || trendLost ? "EXIT_PENDING" : "HOLD",
       reason: stopTouched || current.halted || trendLost
-        ? "exit_pending_" + (stopTouched ? "stop_loss" : current.haltReason || "trend_alignment_lost") + "_" + gate.reason
-        : gate.reason,
+        ? "exit_pending_" + (stopTouched ? "stop_loss" : current.haltReason || "trend_alignment_lost") +
+          "_paper_bot_book_stale_or_invalid"
+        : "paper_bot_book_stale_or_invalid",
       liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
     };
-    const equity = paperEquity(current, {[position.symbol]: gate});
+
+    // Mark equity using the executable bid even when the ordinary entry/TP book
+    // gate rejects the spread or aggregate depth. A stop exit is independently
+    // fill-tested against the live bids and the slippage cap.
+    const equity = paperEquity(current, {[position.symbol]: {book: executionBook}});
     const risk = updateRiskState(current, equity, nowMs);
-    // If stop and one or more targets occur in the same candle, conservatively
-    // assume the stop was hit first. Risk and trend exits also close all remaining quantity.
+    // If stop and targets occur together, conservatively assume the stop came first.
     const finalReason = stopTouched ? "stop_loss"
       : risk.halted ? risk.haltReason
       : trendLost ? "trend_alignment_lost"
       : null;
 
     if (finalReason) {
-      const exit = tryPaperExit(current, input, finalReason, nowMs, gate.book);
+      const exit = tryPaperExit(current, input, finalReason, nowMs, executionBook);
       if (!exit.changed) return {
         state: current, events, changed: false, action: "EXIT_PENDING",
         reason: exit.reason, risk,
@@ -411,35 +426,45 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
       };
     }
 
-    const targetExit = tryPaperTargetExits(current, input, gate, nowMs);
-    if (targetExit.changed) {
-      events.push(...targetExit.events);
-      current.tradeCount += targetExit.events.length;
-      current.lastRunAtMs = nowMs;
-      const equityAfter = current.position
-        ? paperEquity(current, {[position.symbol]: gate})
-        : current.cashBalanceUsdt;
-      const postExitRisk = updateRiskState(current, equityAfter, nowMs);
-      return {
-        state: current, events, changed: true,
-        action: current.position ? "PARTIAL_SELL" : "SELL",
-        reason: targetExit.reason, risk: postExitRisk,
-        liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
-      };
+    // Stale or degraded analysis must never suppress stop monitoring, but it
+    // cannot authorize trend-based or candle-high take-profit decisions.
+    if (signalCheck.ok && gate.ok) {
+      const targetExit = tryPaperTargetExits(current, input, gate, nowMs);
+      if (targetExit.changed) {
+        events.push(...targetExit.events);
+        current.tradeCount += targetExit.events.length;
+        current.lastRunAtMs = nowMs;
+        const equityAfter = current.position
+          ? paperEquity(current, {[position.symbol]: {book: executionBook}})
+          : current.cashBalanceUsdt;
+        const postExitRisk = updateRiskState(current, equityAfter, nowMs);
+        return {
+          state: current, events, changed: true,
+          action: current.position ? "PARTIAL_SELL" : "SELL",
+          reason: targetExit.reason, risk: postExitRisk,
+          liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
+        };
+      }
     }
 
-    current.lastProcessedCandleBySymbol[position.symbol] = Number(candle.minuteOpenMs);
-    current.position.lastMarkPrice = gate.book.bid;
+    const candleOpenMs = Number(input.candle?.minuteOpenMs);
+    if (Number.isSafeInteger(candleOpenMs) && candleOpenMs > 0) {
+      current.lastProcessedCandleBySymbol[position.symbol] = Math.max(
+        candleOpenMs, Number(current.lastProcessedCandleBySymbol[position.symbol] || 0)
+      );
+    }
+    current.position.lastMarkPrice = executionBook.bid;
     current.position.lastUpdatedAtMs = nowMs;
     current.lastRunAtMs = nowMs;
+    const holdReason = !signalCheck.ok
+      ? "paper_bot_position_monitor_only_" + signalCheck.reason
+      : !gate.ok ? gate.reason : "paper_bot_position_within_exit_rules";
     return {
       state: current, events, changed: true, action: "HOLD",
-      reason: targetExit.reason === "paper_bot_target_touched_but_no_executable_bid_at_limit"
-        ? targetExit.reason : "paper_bot_position_within_exit_rules",
-      risk, liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
+      reason: holdReason, risk,
+      liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
     };
   }
-
   const equity = Number(current.cashBalanceUsdt);
   const risk = updateRiskState(current, equity, nowMs);
   if (current.halted) return {
@@ -449,6 +474,7 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
   };
 
   const candidates = [];
+  const rejectedEntryReasons = [];
   for (const input of normalized) {
     const check = validSignal(input, nowMs);
     if (!check.ok || input.analysis.signal !== "BUY_CANDIDATE") continue;
@@ -518,6 +544,16 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
       continue;
     }
     const proposedStopPrice = fill.avgFillPrice - TABDEAL_PAPER_BOT_POLICY.stopAtrMultiple * atr;
+    const executableBidAfterLatency = book.bid *
+      (1 - TABDEAL_PAPER_BOT_POLICY.latencyBufferBps / 10_000);
+    if (!positive(proposedStopPrice) || executableBidAfterLatency <= proposedStopPrice) {
+      current.lastProcessedCandleBySymbol[input.symbol] = Number(input.candle.minuteOpenMs);
+      rejectedEntryReasons.push({
+        symbol: input.symbol,
+        reason: "paper_bot_entry_bid_already_below_stop_after_latency"
+      });
+      continue;
+    }
     const exitLadder = buildSpotTakeProfitLadder({
       symbol: input.symbol,
       quantity: fill.filledQuantity,
@@ -595,6 +631,7 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
   return {
     state: current, events, changed: true, action: "WAIT",
     reason: candidates.length ? "paper_bot_candidates_failed_entry_guards" : "no_fresh_qualified_paper_signal",
+    entryGuardFailures: rejectedEntryReasons,
     risk, liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
   };
 }
