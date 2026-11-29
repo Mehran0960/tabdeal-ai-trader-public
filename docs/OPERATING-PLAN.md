@@ -375,3 +375,10 @@ The Paper manager now:
 5. Fill-tests a stop against fresh bid depth, slippage and exchange quantity/notional rules; insufficient executable liquidity leaves the position explicitly pending rather than inventing a fill.
 
 This was discovered and corrected in the virtual Paper environment. It did not create an exchange order or move user funds. Live trading remains disabled.
+
+
+## First forward Paper lifecycle and v31 stop-monitor proof — 2026-11-29
+
+- A BTCUSDT forward Paper entry at 11:45:09 UTC was closed at 11:55:08 UTC by the v31 executable-Bid stop monitor. Full 0.000338 BTC exit was estimated using current bid depth: average 58,951.859325 USDT. Net realized Paper PnL −0.22498508 USDT; virtual cash after close 99.77501492 USDT. Portfolio is flat again, and the ledger contains the corresponding BUY and SELL events.
+- This is a verified end-to-end Paper execution and risk-management cycle only. It is one losing sample and is not grounds for enabling live trading.
+- The first post-v31 scheduled Worker invocation (11:55 UTC bucket) succeeded: 1 request, 9 subrequests, 100,509 microseconds CPU, zero runtime errors.

@@ -161,3 +161,12 @@ At 2026-11-29 10:28 UTC:
 - Observability at 11:36 UTC: 4,567 / 200,000 daily events (2.28%); Tabdeal 3,710, Affilio dispatcher 832, Goushibaaz 16, affiliate radar 9. Tabdeal retains 100% sampling because these logs are required to audit automated execution; secondary Workers remain at 10%.
 - The Nobitex database is about 30 MB and remains bound to its two research Workers despite no current Cron trigger. Preserve it: inactivity of a schedule does not prove stored research data is disposable. No Filo, OfferChin or Nobitex resource was deleted or throttled.
 - No current quota reading justifies reducing useful secondary-project schedules. Continue alerting before 70% D1 daily read/write usage and 10% Observability usage; do not lower Tabdeal telemetry or market polling to make the dashboard look cheaper.
+
+
+## Quota snapshot after v31 stop-monitor release — 2026-11-29 11:56 UTC
+
+- Tabdeal D1 usage: 2,442,916 rows read (48.86% of 5M), 43,008 rows written (43.01% of 100k), database file 9,687,040 bytes.
+- Workers Observability: 4,655 / 200,000 daily events (2.33%). Tabdeal retains 100% sample/persisted logs; secondary Workers remain at 10%.
+- First post-v31 scheduled Worker invocation: 1 request, 9 subrequests, 100,509 μs CPU, zero errors.
+- Nobitex D1 usage remained 234 reads / 0 writes; Goushibaaz D1 304 reads / 834 writes; affiliate-deal-radar D1 40 reads / 0 writes. No secondary project schedule or resource was removed.
+- Read consumption is near 49% around the day midpoint. Current v30/v31 query patterns are small and indexed, but keep a daily headroom alert and avoid broad diagnostic reads. No emergency sampling reduction is justified at this point.

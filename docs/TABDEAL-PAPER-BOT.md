@@ -134,3 +134,12 @@ This sample is only two entries and is not sufficient to estimate a win rate or 
 - New entries are rejected when the modeled executable best bid, after latency buffer, is already at or below the proposed post-fill stop.
 - Stop exits are fill-tested against current actual bid depth, with the existing maximum-slippage, quantity and market-notional checks. If full liquidation cannot be modeled, the position remains `EXIT_PENDING`; the simulator does not fabricate a fill.
 - These changes affect Paper only. Live trading remains disabled and no exchange orders are created.
+
+
+## First end-to-end live Paper position cycle — 2026-11-29 11:45–11:55 UTC
+
+A fresh BTCUSDT MTF-momentum signal passed the data-quality and public order-book entry gates. The forward Paper portfolio bought 0.000338 BTC at a modeled average 59,145.107775 USDT, with 19.99104643 USDT notional and 0.07996419 USDT entry fee. The position carried a 59,062.66 USDT model stop.
+
+At 11:55:08 UTC, after Worker v31 deployment, the fresh executable Bid (after latency buffer) crossed the stop while the low-trade closed candle itself had not reliably reflected that move. The minute-level Paper manager sold the full 0.000338 BTC at modeled average 58,951.859325 USDT, 19.92572845 USDT notional, and 0.07970291 USDT exit fee. Realized Paper PnL was **−0.22498508 USDT**; virtual cash returned to **99.77501492 USDT**. The portfolio now has no open position and two ledger events (BUY and stop-loss SELL).
+
+This verifies one full forward Paper lifecycle including market-book execution estimates, stop trigger, exit fill accounting and persisted PnL. It is not a real exchange trade or evidence of durable strategy profitability; it is one losing sample. Both event records explicitly say PAPER_ONLY_LOCAL_TABDEAL_ORDERBOOK and exchangeOrderCreated=false. No actual exchange order or funds movement occurred.
