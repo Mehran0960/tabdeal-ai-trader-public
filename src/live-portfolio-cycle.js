@@ -83,10 +83,6 @@ export function buildTabdealSpotExitPlan({
   if(!Number.isSafeInteger(nowMs)||nowMs<=0)return reject("portfolio_cycle_clock_invalid");
   if(!standingAuthorization(mandate,"SELL"))return reject("standing_sell_authorization_missing");
   if(!record(portfolio)||!record(position)||!record(exitCandidate))return reject("exit_snapshot_invalid");
-  if(mandate.activation?.automaticLiveTradingEnabled!==true&&killSwitch!==true&&
-     exitCandidate.exitReason!=="PORTFOLIO_KILL_SWITCH") {
-    return reject("automatic_live_trading_not_activated");
-  }
   if(!validBalanceSnapshot(portfolio,nowMs,policy))return reject("exit_balance_snapshot_stale");
   if(!Array.isArray(portfolio.openOrders))return reject("exit_open_orders_snapshot_missing");
   if(portfolio.openOrders.length!==0)return reject("existing_open_orders_require_reconciliation");
@@ -224,6 +220,12 @@ export async function runTabdealAutonomousPortfolioCycle({
   if(portfolio.openOrders.length>0)return reject("portfolio_cycle_open_orders_need_reconciliation");
   if(portfolio.openPositions.length===1) {
     if(!exitCandidate?.exitTriggered) {
+      const emergencyRequired=killSwitch===true||
+        Number(portfolio.dailyLossFraction)>=0.02||Number(portfolio.drawdownFraction)>=0.20;
+      if(emergencyRequired)return reject("portfolio_kill_switch_exit_market_data_unavailable",{
+        openPositionId:portfolio.openPositions[0].id,
+        requiresFreshExitBook:true
+      });
       return {
         status:"holding_existing_position",reason:"no_qualified_exit_trigger",
         openPositionId:portfolio.openPositions[0].id,tradeAuthorized:false,
