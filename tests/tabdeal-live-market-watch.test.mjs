@@ -9,6 +9,7 @@ import {
   createTabdealLiveWatchState,
   updateTabdealLiveMinuteBar,
   evaluateTabdealRelativeWatch,
+  allocateTabdealDiscoveryCandidatesByQuoteAsset,
   summarizeTabdealLiveWatch,
   resolveTabdealSocketAckWaiters,
   buildTabdealPointInTimeMarketSnapshot
@@ -564,4 +565,39 @@ test("aborts rather than force-pushing when concurrent history changes conflict"
     ["rebase","--abort"]
   ]);
   assert.equal(calls.some(args=>args.includes("--force")),false);
+});
+
+
+test("discovery candidate budget reserves coverage per quote group before global ranking",()=>{
+  const candidates=[
+    ...Array.from({length:100},(_,i)=>({
+      quoteUnit:"USDT",symbol:"U"+String(i).padStart(3,"0"),family:"momentum",
+      recentMoveToCostRatioHistoricalOnly:100-i,tradeAuthorized:false
+    })),
+    ...Array.from({length:10},(_,i)=>({
+      quoteUnit:"IRT",symbol:"I"+String(i).padStart(3,"0"),family:"breakout",
+      recentMoveToCostRatioHistoricalOnly:10-i,tradeAuthorized:false
+    }))
+  ];
+  const selected=allocateTabdealDiscoveryCandidatesByQuoteAsset(candidates,{maximumCandidates:100});
+  const counts=selected.reduce((out,row)=>{
+    out[row.quoteUnit]=(out[row.quoteUnit]||0)+1;
+    return out;
+  },{});
+  assert.equal(selected.length,100);
+  assert.equal(counts.IRT,10);
+  assert.equal(counts.USDT,90);
+  assert.ok(selected.some(row=>row.symbol==="I000"));
+  assert.ok(selected.every(row=>row.tradeAuthorized===false));
+});
+
+test("discovery candidate budget remains bounded and deterministic with one quote group",()=>{
+  const candidates=Array.from({length:150},(_,i)=>({
+    quoteUnit:"IRT",symbol:"PAIR"+i,family:"trend",
+    recentMoveToCostRatioHistoricalOnly:i,tradeAuthorized:false
+  }));
+  const first=allocateTabdealDiscoveryCandidatesByQuoteAsset(candidates,{maximumCandidates:100});
+  const second=allocateTabdealDiscoveryCandidatesByQuoteAsset([...candidates].reverse(),{maximumCandidates:100});
+  assert.equal(first.length,100);
+  assert.deepEqual(first.map(row=>row.symbol),second.map(row=>row.symbol));
 });
