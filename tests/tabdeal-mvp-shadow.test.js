@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   evaluateTabdealMvpShadow, buildShadowHealth, runTabdealLocalPaperCapture,
-  updateTabdealLocalPaperMarkouts, aggregateTabdealTradeCandles,
-  buildTabdealRecentTradeCandles, TABDEAL_PAPER_WATCHLIST,
+  runTabdealLocalIrtPaperCapture, updateTabdealLocalPaperMarkouts, updateTabdealIrtLocalPaperMarkouts,
+  aggregateTabdealTradeCandles, buildTabdealRecentTradeCandles, TABDEAL_PAPER_WATCHLIST,
+  TABDEAL_IRT_PAPER_WATCHLIST, normalizeTabdealSpotCaptureSymbols, getTabdealIrtDepthFloor,
   pollTabdealSpotTrades, fillTabdealNoTradeMinutesSinceLastPoll, shouldRunTabdealDailyRetention,
   shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue,
   latestTabdealFiveMinuteEvaluationCandleOpenMs,
@@ -466,6 +467,133 @@ test("paper capture records the requested symbol independently",async()=>{
   assert.equal(insert.params[0],"ETHUSDT");
 });
 
+
+test("IRT capture canary is capped to one Toman symbol and remains separate from USDT Paper",()=>{
+  assert.deepEqual(TABDEAL_IRT_PAPER_WATCHLIST,["ETHIRT"]);
+  assert.deepEqual(normalizeTabdealSpotCaptureSymbols(["ETHIRT","BTCUSDT","USDTIRT","ETHIRT","BAD"]),[
+    "ETHIRT","BTCUSDT"
+  ]);
+  assert.deepEqual(normalizeTabdealSpotCaptureSymbols(["BTCIRT","SOLIRT"]),["BTCIRT","SOLIRT"]);
+});
+
+test("IRT depth threshold is converted from USDT using the fresh USDTIRT midpoint without x10 scaling",()=>{
+  const bridge={bids:[["299950","10"]],asks:[["299951","10"]]};
+  const floor=getTabdealIrtDepthFloor(bridge,1_000,5);
+  assert.equal(floor.usable,true);
+  assert.equal(floor.midPriceIrt,299950.5);
+  assert.equal(floor.minSideDepthQuoteIrt,299950500);
+  assert.ok(floor.minSideDepthQuoteIrt<400_000_000);
+  assert.equal(getTabdealIrtDepthFloor({
+    bids:[["299000","10"]],asks:[["301000","10"]]
+  },1_000,5).usable,false);
+  assert.equal(getTabdealIrtDepthFloor({bids:[],asks:[]}).usable,false);
+});
+
+test("IRT local forward-paper capture records a Toman WAIT row without private account access or orders",async()=>{
+  const start=Date.parse("2026-11-27T00:00:00.000Z");
+  const rows=[];
+  let prior=60_000;
+  for(let i=0;i<240;i++){
+    const close=prior+0.5;
+    rows.push({
+      minute_open_ms:start+i*60_000,open_price:String(prior),high_price:String(close+1),
+      low_price:String(prior-1),close_price:String(close),quote_volume:"100",
+      trade_count:1,continuity_epoch:0,coverage_status:"complete",is_closed:1
+    });
+    prior=close;
+  }
+  const nowMs=start+240*60_000+5_000;
+  const state={
+    last_successful_poll_at_ms:nowMs-5_000,last_trade_time_ms:nowMs-5_000,
+    continuity_epoch:0,last_poll_status:"captured"
+  };
+  const writes=[];
+  const db={
+    prepare(sql){
+      let params=[];
+      const bound={
+        bind(...values){params=values;return bound;},
+        async first(){
+          if(sql.includes("SELECT last_successful_poll_at_ms"))return state;
+          if(sql.includes("SELECT minute_open_ms FROM tabdeal_spot_candles_1m"))
+            return {minute_open_ms:start+239*60_000};
+          if(sql.includes("FROM tabdeal_irt_local_paper_signals")&&sql.includes("SELECT candle_open_ms"))return null;
+          if(sql.includes("FROM tabdeal_irt_local_paper_signals")&&sql.includes("SELECT COUNT(*)"))return {
+            evaluation_count:1,buy_candidate_count:0,paper_entry_count:0,completed_60m_count:0
+          };
+          throw new Error("unexpected_irt_first_query: "+sql);
+        },
+        async all(){
+          if(sql.includes("SELECT minute_open_ms,open_price"))return {results:[...rows].reverse()};
+          if(sql.includes("FROM tabdeal_irt_local_paper_signals")&&sql.includes("SELECT symbol,strategy_version"))return {results:[]};
+          throw new Error("unexpected_irt_all_query: "+sql);
+        },
+        async run(){writes.push({sql,params});return {meta:{changes:1}};}
+      };
+      return bound;
+    },
+    async batch(){throw new Error("unexpected_irt_batch_for_wait_signal");}
+  };
+  const result=await runTabdealLocalIrtPaperCapture({DB:db},{
+    nowMs,symbol:"ETHIRT",allowedSymbols:TABDEAL_IRT_PAPER_WATCHLIST,
+    fetchImpl:async()=>{throw new Error("WAIT path must not request book or account endpoints");}
+  });
+  assert.equal(result.symbol,"ETHIRT");
+  assert.equal(result.quoteAsset,"IRT");
+  assert.equal(result.quoteUnit,"TOMAN");
+  assert.equal(result.status,"ready");
+  assert.equal(result.signal,"WAIT");
+  assert.equal(result.paper.eligibleEntryRecorded,false);
+  assert.equal(result.liveTradingEnabled,false);
+  assert.equal(result.exchangeOrdersCreated,0);
+  assert.equal(result.fundsMoved,false);
+  const insert=writes.find(row=>row.sql.startsWith("INSERT OR IGNORE INTO tabdeal_irt_local_paper_signals"));
+  assert.ok(insert);
+  assert.equal(insert.params[0],"ETHIRT");
+  assert.equal(insert.params[1],"ema9-21-50-rsi14-macd-5m-irt-v1");
+  assert.equal(insert.params[5],"WAIT");
+  assert.equal(insert.params[7],0);
+  assert.equal(insert.params[9],null);
+});
+
+test("IRT local markouts use the separate IRT table and actual trade-time exits",async()=>{
+  const base=1_800_000_000_000;
+  const writes=[];
+  const db={
+    prepare(sql){
+      const statement={
+        bind(...params){writes.push({sql,params});return statement;},
+        async all(){return {results:[{
+          symbol:"ETHIRT",strategy_version:"ema9-21-50-rsi14-macd-5m-irt-v1",
+          candle_open_ms:base,entry_price:500_000_000,entry_spread_bps:2,
+          entry_observed_at_ms:base+90_000,reference_notional_irt:15_000_000
+        }]};}
+      };
+      return statement;
+    },
+    async batch(items){writes.push(...items);return [];}
+  };
+  const candles=[
+    {minuteOpenMs:base+300_000,close:501_000_000,coverageStatus:"complete",tradeCount:1},
+    {minuteOpenMs:base+360_000,close:500_500_000,coverageStatus:"no_trade",tradeCount:0},
+    {minuteOpenMs:base+420_000,close:502_000_000,coverageStatus:"complete",tradeCount:2}
+  ];
+  const result=await updateTabdealIrtLocalPaperMarkouts({DB:db},candles,base+500_000,"ETHIRT");
+  assert.equal(result.resolvedMarkouts,1);
+  const update=writes.find(row=>row.sql?.includes("UPDATE tabdeal_irt_local_paper_signals")&&row.sql.includes("markout_5m_candle_open_ms"));
+  assert.ok(update);
+  assert.equal(update.params[0],base+420_000);
+  assert.equal(update.params[1],390_000);
+  assert.equal(update.params[2],502_000_000);
+});
+
+test("IRT polling requires an explicit IRT allowlist; default USDT bot cannot poll an IRT pair",async()=>{
+  const now=Date.parse("2026-11-27T12:00:00.000Z");
+  const blocked=await pollTabdealSpotTrades({DB:{}},{
+    symbol:"ETHIRT",now:()=>now,fetchImpl:async()=>{throw new Error("must_not_fetch");}
+  });
+  assert.equal(blocked.status,"symbol_not_allowlisted");
+});
 
 test("no-new-trades polling updates only the selected symbol state",async()=>{
   const now=Date.parse("2026-11-27T12:00:00.000Z");
