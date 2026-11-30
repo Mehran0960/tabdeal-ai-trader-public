@@ -51,6 +51,21 @@ test("allocates dynamic risk-based size above and below the former 1.5 USDT refe
   assert.notEqual(small.status,"sizing_plan_ready");
 });
 
+test("requires a 25 bps net-edge reserve after fee, spread and slippage estimates",()=>{
+  assert.equal(LIVE_PORTFOLIO_ALLOCATOR_POLICY.minimumNetEdgeBps,25);
+  const belowReserve=allocateTabdealSpotEntry({
+    mandate,portfolio:portfolio(),candidates:[candidate({expectedGrossEdgeBps:129})],nowMs:NOW
+  });
+  assert.equal(belowReserve.status,"blocked");
+  assert.equal(belowReserve.evaluatedCandidates[0].reason,
+    "expected_edge_does_not_cover_fee_spread_and_slippage");
+  const aboveReserve=allocateTabdealSpotEntry({
+    mandate,portfolio:portfolio(),candidates:[candidate({expectedGrossEdgeBps:131})],nowMs:NOW
+  });
+  assert.equal(aboveReserve.status,"sizing_plan_ready");
+  assert.ok(aboveReserve.plan.estimatedNetEdgeBps>25);
+});
+
 test("does not apply any fixed 1.5 USDT ceiling when risk, balance and venue minimum allow more",()=>{
   const result=allocateTabdealSpotEntry({
     mandate,portfolio:portfolio(),candidates:[candidate({expectedGrossEdgeBps:400})],nowMs:NOW

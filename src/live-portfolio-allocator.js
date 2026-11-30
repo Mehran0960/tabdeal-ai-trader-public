@@ -15,7 +15,7 @@ export const LIVE_PORTFOLIO_ALLOCATOR_POLICY = Object.freeze({
   maxBookAgeMs: 8_000,
   maxSignalAgeMs: 120_000,
   maxEntryPriceDeviationBps: 5,
-  minimumNetEdgeBps: 0,
+  minimumNetEdgeBps: 25,
   requirePointInTimeUniverse: true,
   requireStrategyQualification: true,
   requireForwardPaperQualification: true,
