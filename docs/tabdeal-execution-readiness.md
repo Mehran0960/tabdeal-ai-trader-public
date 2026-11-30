@@ -1,3 +1,43 @@
+## Current verified production and forward evidence — 2026-11-30 10:25 UTC
+
+This block supersedes older snapshots below for current deployment and forward-Paper facts.
+
+### Production deployment and workflow health
+
+- Cloudflare Worker `tabdeal-mvp-shadow` is deployed on version **43** at **100% traffic**. Its live Cron is still `* * * * *` (once per minute).
+- A read-only Cloudflare inspection confirmed the deployed source includes the 4h, 12h, 24h and 72h local Paper markout functions. The D1 binding and the three existing secret bindings are present. No redeployment or secret change was needed for this verification.
+- The Worker remains a market-data / Paper service, not an autonomous live-order runner. Its source does not call the Spot execution adapter or submit orders. The execution adapter remains fail-closed and disconnected from the recurring Worker.
+- Public Research CI passed on the current main-line operations commit (run `46399798133`). The latest continuous public-market watcher (run `46396855661`) was still executing its long observation session at inspection time; its final coverage/opportunity artifact was not yet available.
+
+### Latest D1 forward signal markouts
+
+The production D1 read returned the following eligible BUY_CANDIDATE references for strategy `ema9-21-50-rsi14-macd-5m-v1`. Net markouts below use the observed account-fee scenario of 40 bps per side and the existing spread/latency model. They are signal-level price observations, not actual filled trades or portfolio PnL.
+
+| Quote group | Eligible references | Resolved 60m | Mean net 60m | Resolved 4h | Mean net 4h | Resolved 12h | Mean net 12h | Resolved 24h | Mean net 24h | Resolved 72h |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| USDT (BTC/ETH/XRP) | 15 | 14 | -112.93 bps | 12 | -65.09 bps | 15 | -74.87 bps | 2 | -213.54 bps | 0 |
+| IRT (ETHIRT) | 1 | 1 | -32.58 bps | 1 | -210.06 bps | 0 | — | 0 | — | 0 |
+
+- The USDT group consisted of BTCUSDT (8 references), ETHUSDT (4) and XRPUSDT (3). Every resolved aggregate horizon was negative after costs. The 24-hour mean has only two observations; there are no 72-hour observations yet.
+- IRT has only one eligible ETHIRT reference. Its gross 60-minute markout was positive (+47.42 bps), but its modeled net was -32.58 bps; the 4-hour markout was -210.06 bps. This is not a usable sample.
+- The combined sample is small and observations are not statistically independent. It is an adverse early warning, not a statistically conclusive estimate of future expectancy. Do not tune the strategy to these observations or lower the data/liquidity gates to force more entries.
+
+### Forward Paper portfolio
+
+- The USDT virtual portfolio remains at 100 USDT initial capital, 99.77501492 USDT cash, no open position, two events (one BUY and one stop-loss SELL), and realized Paper PnL of **-0.22498508 USDT**.
+- This is one completed losing round trip. It verifies the Paper entry/stop lifecycle only; it does not demonstrate a profitable strategy.
+- The recent local Tabdeal 1-minute data remains a short forward-only sample (BTCUSDT capture began 2026-11-27). It cannot validate a 200-day regime filter or replace a long, independent local execution history.
+
+### Historical research decision remains unchanged
+
+- Latest five-family tournament: run `46392092321`, five local-liquidity symbols, 4,402 synchronized 4h bars and 1,321 fixed OOS bars. Base-cost net returns were relative value -23.77%, momentum -49.56%, hybrid -63.37%, Donchian -36.39% and mean reversion -60.97%. All families also failed the moderate/severe cost and full promotion gates; local-hypothesis FDR q was approximately 0.9982.
+- The broad history-only relative-value result (+34.15% base return) had 34.82% drawdown, only 51.2% positive excess-return windows and FDR q≈1.0; it remains retrospective research only.
+- The fixed 200-day BTC slow-trend screen completed only one OOS round trip and returned -1.13% net at base cost (-1.23% moderate, -1.41% severe). It reduced loss versus the 20%-allocated BTC hold comparator (-4.61%) but did not make money and is not an untouched independent holdout.
+
+### Current operating decision
+
+**Keep automatic live trading disabled.** The current after-cost forward signal sample and every latest historical family screen are negative or insufficient. A working Worker, successful CI, API permissions, or a previous manually authorized filled order do not establish positive strategy expectancy. Do not activate live orders, loosen thresholds, or increase risk to create activity. Continue collecting prospective local data and require a new pre-registered strategy, an untouched holdout and a meaningful Tabdeal-local Paper sample with measured fills and full cost accounting before reconsidering promotion.
+
 # Tabdeal Spot execution readiness
 
 Assessment date: 2026-11-30  
