@@ -37,7 +37,7 @@ function makeRows({count=2_400,scale=1}={}){
         closeTimeMs:START+(i+1)*INTERVAL_MS-1,
         open,
         high:Math.max(open,close)+0.4*scale,
-        low:[1_553,2_053].includes(i)?open-3*scale:Math.min(open,close)-0.4*scale,
+        low:[1_553,2_053].includes(i)?open-20*scale:Math.min(open,close)-0.4*scale,
         close,
         baseVolume:100,
         quoteVolume:close*100,
