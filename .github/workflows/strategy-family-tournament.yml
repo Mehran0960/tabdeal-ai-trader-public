@@ -6,6 +6,8 @@ on:
     paths:
       - "src/strategy-family-tournament.js"
       - "src/tabdeal-tournament-selection.js"
+      - "src/tabdeal-btc-slow-trend-research.js"
+      - "tests/tabdeal-btc-slow-trend-research.test.mjs"
       - "scripts/strategy-family-tournament.mjs"
       - "tests/strategy-family-tournament.test.mjs"
       - "tests/tabdeal-tournament-selection.test.mjs"
@@ -47,8 +49,9 @@ jobs:
         run: |
           node --check src/strategy-family-tournament.js
           node --check src/tabdeal-tournament-selection.js
+          node --check src/tabdeal-btc-slow-trend-research.js
           node --check scripts/strategy-family-tournament.mjs
-          node --test tests/strategy-family-tournament.test.mjs tests/tabdeal-tournament-selection.test.mjs
+          node --test tests/strategy-family-tournament.test.mjs tests/tabdeal-tournament-selection.test.mjs tests/tabdeal-btc-slow-trend-research.test.mjs
       - name: Compare all strategy families across the latest dynamic universe
         run: |
           node scripts/strategy-family-tournament.mjs \
