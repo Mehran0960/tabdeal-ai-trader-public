@@ -1,3 +1,13 @@
+## Micro-capital 4h trend-pullback result — 2026-11-30 18:34 UTC
+
+- Research tournament run [46485369184](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46485369184) completed successfully on the corrected main commit. Public Research CI [46485369181](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46485369181) also passed.
+- The isolated `trend-pullback-4h-v1` module evaluated 4,405–4,406 contiguous Binance Spot 4h candles for BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT and DOGEUSDT. It simulated 25 USDT per symbol, .25% risk and 20% exposure, with fee/slippage scenarios 40/10, 50/25 and 75/50 bps per side.
+- Base-cost net OOS / final-20% returns were negative for every symbol: BTC -0.637% / -2.291%; ETH -0.658% / -0.351%; SOL -0.945% / -0.453%; XRP -1.072% / -1.564%; DOGE -0.661% / -1.135%.
+- Holdout completed 15–30 trades per symbol; average holding duration was only about 0.8–1.8 days. Although the rule has no fixed maximum holding time, the observed signals did not produce the multi-week holdings sought by the owner.
+- Higher cost assumptions further reduced returns. The test is not a shared portfolio: each symbol was simulated with separate capital, so it does not model capital contention across simultaneous positions.
+- The final 20% overlaps historical periods already inspected by prior hypotheses; it is not an independent fresh holdout. Historical Binance prices are not Tabdeal fills, and pair-specific minimum notional, lot/tick filters and live balance feasibility are not modeled.
+- **Decision: keep this strategy research-only.** No Paper promotion, live orders, Worker deployment, D1 mutation, account read, transfer, withdrawal or funds movement. Do not tune against this consumed historical holdout. Prospective Tabdeal-local 4h data and measured fills/fees are required before any future review.
+
 ## Six-family tournament result — 2026-11-30 18:09 UTC
 
 This is the newest completed historical strategy screen and supersedes the earlier five-family and long-horizon-only research snapshots for the active strategy set.
