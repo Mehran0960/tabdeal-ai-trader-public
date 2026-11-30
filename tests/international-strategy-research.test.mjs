@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeInternationalResearchRows,exactBinomialUpperTail,
-  benjaminiHochbergAdjust,calculateContiguousOosBenchmark,runInternationalStrategyResearch
+  benjaminiHochbergAdjust,calculateContiguousOosBenchmark,runInternationalStrategyResearch,
+  INTERNATIONAL_COST_SCENARIOS
 } from "../src/international-strategy-research.js";
 const interval=14_400_000,now=Date.parse("2026-11-26T12:00:00.000Z");
 function candle(symbol,index,close=100){
@@ -217,4 +218,14 @@ test("aggregates excluded incomplete daily candles in the full multi-timeframe r
   assert.equal(report.dataQuality.profiles[0].excludedIncompleteBySymbol.BTCUSDT,1);
   assert.equal(report.safety.exchangeOrdersPlaced,0);
   assert.equal(report.paperGate.passed,false);
+});
+
+test("4h cost cases use the verified Tabdeal account fee and explicit slippage stress",()=>{
+  assert.deepEqual(INTERNATIONAL_COST_SCENARIOS.map(row=>[
+    row.id,row.feeBpsPerSide,row.slippageBpsPerSide
+  ]),[
+    ["base",40,10],
+    ["moderate",50,25],
+    ["severe",75,50]
+  ]);
 });
