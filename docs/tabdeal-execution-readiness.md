@@ -3,70 +3,67 @@
 Assessment date: 2026-11-30  
 Repository: `Mehran0960/tabdeal-ai-trader-public`
 
-## Current production snapshot — 2026-11-30 05:10 UTC
+## Current production snapshot — 2026-11-30 09:36 UTC
 
-This section supersedes older snapshots below where the same current-state field differs.
+This section supersedes earlier snapshots below where the same current-state field differs.
 
 ### Runtime and deployment
 
-- Main commit: `7fdfb5f4481ea17528a51740d8c6928bac8107b1`; Public Research CI run `46356726716` completed successfully.
-- Cloudflare Worker: `tabdeal-mvp-shadow`, one-minute Cron. The latest inspected Worker deployment (2026-11-30 05:02:47 UTC) includes the empty-watchlist schema fix from the merged 2026-11-30 change.
-- The production Worker is currently a market-data / Paper service, **not an autonomous live-order runner**. A source audit found no import or invocation of `createTabdealSpotExecutionClient`, no `submitLimitOrder` call and no `POST /api/v1/order` path in the Worker. Its Tabdeal API credentials are used by the signed read-only account diagnostic. The separate execution adapter remains disconnected from this recurring Worker and fail-closed by default.
-- No real order, cancellation, transfer or withdrawal was made during this inspection.
+- Main commit: `ff8bc0f0d8e8318fd243548ea352a3156c468382`; the merged research branch passed Public Research CI (508 tests) and the main-branch Strategy Family Tournament completed successfully as run `46392092321`.
+- Cloudflare Worker: `tabdeal-mvp-shadow`, one-minute Cron. It remains a market-data / Paper service, **not an autonomous live-order runner**. A source audit found no import or invocation of `createTabdealSpotExecutionClient`, no `submitLimitOrder` call and no `POST /api/v1/order` path in the Worker. Its Tabdeal API credentials are used by the signed read-only diagnostic. The separate execution adapter remains disconnected and fail-closed by default.
+- No live order, cancellation, transfer or withdrawal was made during this inspection.
 
 ### Current Paper ledger
 
-- USDT Paper portfolio last updated 2026-11-30 05:05:07 UTC: no open position, 2 ledger events (one BUY and one stop-loss SELL), cash approximately 99.77501492 USDT from 100 USDT, realized Paper PnL approximately **-0.22498508 USDT**.
-- This is one completed losing round trip. It verifies a Paper lifecycle, not profitable expectancy.
+- USDT Paper portfolio last updated 2026-11-30 09:36:02 UTC: no open position, 2 ledger events (one BUY and one stop-loss SELL), cash approximately 99.77501492 USDT from 100 USDT, realized Paper PnL approximately **-0.22498508 USDT**.
+- This remains one completed losing round trip. It verifies one Paper execution/stop lifecycle, not positive expectancy.
 
-### Forward signal evidence — last 24 hours
+### Forward signal evidence
 
-The following are signal-level 60-minute markouts, not additional filled Paper-ledger trades. Fees are modeled at the account's observed 40 bps per side.
-
-| Symbol | Eligible BUY references | Resolved 60m | Positive 60m | Average gross 60m | Average net at 40 bps/side |
-|---|---:|---:|---:|---:|---:|
-| BTCUSDT | 7 | 7 | 1 | -19.32 bps | -99.32 bps |
-| ETHUSDT | 4 | 3 | 0 | -53.35 bps | -133.35 bps |
-| XRPUSDT | 2 | 2 | 0 | -47.31 bps | -127.31 bps |
-| **Total / weighted average** | **13** | **12** | **1** | **-32.49 bps** | **-112.49 bps** |
-
-The 12 resolved observations are a small, non-independent sample and cannot establish a stable expectancy. They are nevertheless negative after the confirmed fee assumption; the currently registered signal family is not eligible for live promotion.
+The last separately inspected 24-hour signal-level markout sample (not additional Paper-ledger fills) had 12 resolved 60-minute observations from 13 eligible BUY references. At the observed 40 bps fee per side, the weighted mean net markout was approximately **-112.49 bps**; only one resolved observation was positive. The sample is small and non-independent but does not support live promotion.
 
 ### IRT candidate and balance status
 
-- Last 24-hour IRT discovery generated 48 raw BUY candidates: BTCIRT 33 and ETHIRT 15. All were blocked before Paper entry: 38 by spread, 7 by two-sided depth, and 3 by lot/minimum-notional sizing. IRT Paper entries and completed 60-minute markouts remain zero.
-- The latest signed account audit returned six rows matching asset code `IRT`: one row showed positive free status and five showed zero. Because the response contains duplicate asset rows, the audit correctly reports the overall balance status as **ambiguous / unverified**. No balance amount was persisted or logged. Do not infer either a usable IRT balance or a zero balance from this response.
+- The last 24-hour discovery snapshot generated 48 raw BUY candidates: BTCIRT 33 and ETHIRT 15. None reached IRT Paper entry: 38 were blocked by spread, 7 by two-sided depth and 3 by lot/minimum-notional sizing. IRT Paper entries and completed 60-minute markouts remain zero.
+- The latest signed account audit returned six rows matching asset code `IRT`: one positive free-status row and five zero rows. The aggregate remains **ambiguous / unverified**; do not infer usable IRT balance or zero balance. No balance amount was persisted or logged.
 
-### Dynamic market discovery
+### Dynamic market discovery and local data
 
-- The latest published dynamic Tabdeal scan (2026-11-30 03:47 UTC) covered 500 Spot USDT markets, selected 60 book-qualified candidates, and found **0/60** with qualifying recent trade activity. There were zero fetch/parse failures. Rejection reasons were stale last trades, insufficient trade count, or insufficient recent quote turnover.
-- The resulting empty watchlist is a genuine no-candidate result, not evidence that the exchange API failed. The merged Worker fix accepts a structurally valid empty result; it does not invent a symbol or weaken spread, depth or trade-freshness gates.
-- Until a fresh scan identifies candidates, the Worker continues its core-symbol capture lane; no dynamic symbol is currently approved for Paper or live orders.
+- The last published dynamic Tabdeal scan (2026-11-30 03:47 UTC) covered 500 Spot USDT markets, selected 60 book-qualified candidates and found **0/60** with qualifying recent trade activity; it recorded zero fetch/parse failures.
+- At 09:37 UTC, the deployed Worker correctly rejected that now-expired watchlist with `tabdeal_dynamic_watchlist_stale_or_invalid_time`. The Worker remains on its core-symbol capture lane until a fresh valid scan is published. Do not treat the old one-symbol list as fresh.
+- Current D1 BTCUSDT local trade-derived one-minute candle coverage begins at 2026-11-27 04:19 UTC; it is only about three days old. BTCIRT and ETHIRT coverage begins on 2026-11-29. This is not enough local history to validate a 200-day regime filter or other long-horizon strategy.
 
-### Historical strategy tournament — 2026-11-30 04:52 UTC
+### Latest five-family tournament — 2026-11-30 09:36 UTC
 
-The latest five-family local-track tournament completed successfully but no family passed the promotion gates. Base-cost results:
+The latest local-liquidity track had five selected symbols, 4,402 synchronized 4h bars and 1,321 fixed out-of-sample bars. No strategy passed all promotion gates. Base-cost results:
 
-| Family | Net return | Maximum drawdown |
-|---|---:|---:|
-| Relative value | -52.07% | 52.44% |
-| Momentum | -90.27% | 90.80% |
-| Hybrid | -67.17% | 70.33% |
-| Donchian breakout | -79.76% | 80.08% |
-| Mean-reversion Spot | -79.84% | 80.19% |
+| Family | Net return | Maximum drawdown | Order count |
+|---|---:|---:|---:|
+| Relative value | -23.77% | 26.58% | 76 |
+| Momentum | -49.56% | 51.40% | 168 |
+| Hybrid | -63.37% | 63.44% | 152 |
+| Donchian breakout | -36.39% | 44.13% | 60 |
+| Mean-reversion Spot | -60.97% | 60.97% | 174 |
 
-All tested local family/cost hypotheses had an FDR q-value of 1.0000. The report also flags retrospective local-liquidity selection bias, so its broad history-only track is discovery evidence only, not a Paper or live qualification.
+All five families failed the base, moderate and severe cost promotion conditions; the reported FDR q-value for the local hypotheses was approximately 0.9982. The report's `paperReviewBlockReason` remains `retrospective_local_liquidity_selection_bias`, so even a future historical pass on this currently selected shortlist cannot directly promote to Paper.
 
-### Decision and next promotion gates
+The separate broad history-only track produced +34.15% base return for relative value, but also 34.82% maximum drawdown, only 51.2% positive excess-return windows, 110 orders and FDR q=1.0000. It is explicitly selected with retrospective history coverage and is **research-only**, not a Paper candidate.
 
-**Keep automatic live trading disabled.** The current blocker is not the owner's standing BUY/SELL mandate; it is the absence of a demonstrated after-cost strategy edge and the absence of a connected, audited live execution service. Do not lower exchange-integrity or execution-cost gates to create more trades.
+### New BTC 200-day low-turnover screen
 
-Next engineering priorities, in order:
+- A separate 200-day SMA / rising-30-day-slope BTCUSDT filter was added to the tournament report as `btcSlowTrendResearch`. It uses completed Binance Spot 4h candles, 20% exposure, next-bar execution and 40 bps/side fees plus 10 bps/side modeled slippage in the base case.
+- The fixed OOS window was 2026-04-24 to 2026-11-30 (1,321 bars). The base case made one round trip, held 62.5 days, returned **-1.13% net**, and had 3.43% modeled maximum drawdown. Moderate and severe cases returned -1.23% and -1.41%. The same 20%-allocated BTC buy-and-hold comparator returned -4.61%, so the filter lost less but did not make money.
+- This is not an untouched independent holdout: the common historical period had already been inspected for the earlier strategy research. It also uses Binance historical candles, not Tabdeal executable prices or local fill replay. It is not approved for Paper or live trading.
 
-1. Test a pre-registered lower-turnover, longer-horizon Spot family against untouched out-of-sample data and then a meaningful prospective Paper sample, using at least the observed 40 bps-per-side fees plus measured spread/slippage.
-2. Resolve the duplicate IRT balance rows from an authoritative account response before any IRT order sizing; keep IRT and USDT ledgers separate.
-3. Only after strategy promotion, connect a live runner that derives portfolio risk from trusted account balances, holdings, open orders and reserved funds; validates exact per-pair decimal filters and a fresh execution-grade book; and persists order/position state with restart, partial-fill, cancellation and uncertain-submission recovery.
-4. Keep a server-side kill switch and the mandate's loss/exposure limits independent of caller-supplied signal or risk-plan fields.
+### Decision and next gates
+
+**Keep automatic live trading disabled.** Neither the existing five families nor the new slow-trend filter has demonstrated positive, statistically credible, after-cost performance. The latest local forward signal sample is also negative after the confirmed commission rate. The live executor is not connected to the recurring Worker, and local Tabdeal 4h history is only a few days old.
+
+1. Keep the 1-minute Tabdeal local trade capture healthy and verify that the two-hour history collector publishes a fresh dynamic watchlist; do not relax spread, depth, trade-freshness or continuity gates to force entries.
+2. Continue testing pre-registered low-turnover hypotheses, but require a new independent holdout and a meaningful prospective Tabdeal-local Paper sample with measured fills, spread, slippage and the real 40 bps/side fee.
+3. Keep IRT order sizing blocked until duplicate IRT balance rows are resolved by an authoritative response; keep IRT and USDT books, cash and PnL separate.
+4. Only after strategy promotion, connect a live runner that derives risk from trusted balances, holdings, open orders and reserved funds; validates exact pair filters and execution-grade books; and persists order/position state with restart, partial-fill, cancellation and uncertain-submission recovery.
+5. Keep the server-side kill switch and mandate loss/exposure limits independent of caller-supplied signal or risk-plan fields.
 
 ## Owner mandate and current operating decision
 
