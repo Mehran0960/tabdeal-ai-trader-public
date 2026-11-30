@@ -301,7 +301,7 @@ export function runTabdealLongHorizonResearch({rows,nowMs=Date.now()}={}){
     const quality=normalized.qualityBySymbol[symbol];
     return {symbol,...quality,readyForResearch:
       quality.fresh===true&&quality.candleCount>=TABDEAL_LONG_HORIZON_POLICY.minimumBars&&
-      quality.gapCount===0&&quality.excludedIncompleteCandleCount===0};
+      quality.gapCount===0&&Number(normalized.excludedIncompleteBySymbol[symbol]||0)===0};
   });
   const results=[];
   for(const symbol of SYMBOLS){
