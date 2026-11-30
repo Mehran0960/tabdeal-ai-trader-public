@@ -1199,12 +1199,18 @@ export function buildTabdealPointInTimeMarketSnapshot({
       symbol,baseAsset:market.baseAsset,quoteAsset:market.quoteAsset,
       marketStatus:market.status,
       isSpotTradingAllowed:market.isSpotTradingAllowed===true,
+      spotPermission:market.spotPermission===true,
+      active:market.active===true,
       quoteUnitVerified:market.quoteUnitVerified===true,
       minQty:market.minQty??null,maxQty:market.maxQty??null,
       stepSize:market.stepSize??null,minNotional:market.minNotional??null,
       tickSize:market.tickSize??null,
       marketRulesReady:market.marketRulesReady===true,
-      selectedForWatch:true,
+      marketOrderRulesReady:market.marketOrderRulesReady===true,
+      duplicateSymbolMetadata:market.duplicateSymbolMetadata===true,
+      evaluationIncluded:true,
+      evaluationBlockers:Array.isArray(market.evaluationBlockers)?market.evaluationBlockers:[],
+      selectedForWatch:market.watchEligible===true,
       bookEvidence:book?{
         eventTimeMs:book.eventTimeMs!==null&&book.eventTimeMs!==undefined&&Number.isSafeInteger(Number(book.eventTimeMs))?Number(book.eventTimeMs):null,
         receivedAtMs:book.receivedAtMs!==null&&book.receivedAtMs!==undefined&&Number.isSafeInteger(Number(book.receivedAtMs))?Number(book.receivedAtMs):null,
@@ -1235,6 +1241,35 @@ export function buildTabdealPointInTimeMarketSnapshot({
     relativeZScore:finite(row.relativeZScore)?Number(row.relativeZScore):null,
     estimatedSwitchFrictionBps:finite(row.estimatedSwitchFrictionBps)?Number(row.estimatedSwitchFrictionBps):null,
     spreadBps:row.spreadBps??null,topFiveDepth:row.topFiveDepth??null
+  });
+  const cleanMarketEvaluation=row=>({
+    symbol:row.symbol??null,asset:row.asset??null,baseAsset:row.baseAsset??null,
+    quoteAsset:row.quoteAsset??null,quoteUnit:row.quoteUnit??null,
+    quoteUnitVerified:row.quoteUnitVerified===true,
+    status:row.status??"unknown",evaluationIncluded:row.evaluationIncluded===true,
+    watchEligible:row.watchEligible===true,marketStatus:row.marketStatus??null,
+    activeSpot:row.activeSpot===true,duplicateSymbolMetadata:row.duplicateSymbolMetadata===true,
+    historyBarCount:Number(row.historyBarCount)||0,alignedBarCount:Number(row.alignedBarCount)||0,
+    contiguousAlignedBars:Number(row.contiguousAlignedBars)||0,
+    latestPrice:finiteOrNull(row.latestPrice),latestBarAgeMs:finiteOrNull(row.latestBarAgeMs),
+    bookAgeMs:finiteOrNull(row.bookAgeMs),spreadBps:finiteOrNull(row.spreadBps),
+    bidDepthTop5Quote:finiteOrNull(row.bidDepthTop5Quote),
+    askDepthTop5Quote:finiteOrNull(row.askDepthTop5Quote),
+    minimumDepthTop5Quote:finiteOrNull(row.minimumDepthTop5Quote),
+    marketRulesReady:row.marketRulesReady===true,marketOrderRulesReady:row.marketOrderRulesReady===true,
+    metrics:isRecord(row.metrics)?{
+      oneMinuteReturnBps:finiteOrNull(row.metrics.oneMinuteReturnBps),
+      fiveMinuteReturnBps:finiteOrNull(row.metrics.fiveMinuteReturnBps),
+      fifteenMinuteReturnBps:finiteOrNull(row.metrics.fifteenMinuteReturnBps),
+      thirtyMinuteReturnBps:finiteOrNull(row.metrics.thirtyMinuteReturnBps),
+      sixtyMinuteReturnBps:finiteOrNull(row.metrics.sixtyMinuteReturnBps),
+      fiveMinuteBreakoutBps:finiteOrNull(row.metrics.fiveMinuteBreakoutBps),
+      volatilityExpansionRatio:finiteOrNull(row.metrics.volatilityExpansionRatio)
+    }:null,
+    signalFamilies:Array.isArray(row.signalFamilies)?row.signalFamilies:[],
+    blockers:Array.isArray(row.blockers)?row.blockers:[],
+    marketQualityStatus:row.marketQualityStatus??null,
+    tradeAuthorized:false
   });
   const cleanDiscoveryCandidate=row=>({
     family:row.family??null,symbol:row.symbol??null,asset:row.asset??null,
@@ -1280,18 +1315,30 @@ export function buildTabdealPointInTimeMarketSnapshot({
     },
     coverage:{
       totalExchangeInfoMarkets:Number(universe.totalExchangeInfoMarkets)||0,
+      totalEvaluationMarkets:Number(universe.totalEvaluationMarkets)||markets.length,
+      distinctBaseAssetCount:Number(universe.distinctBaseAssetCount)||0,
+      distinctQuoteAssetCount:Number(universe.distinctQuoteAssetCount)||0,
+      distinctCurrencyCount:Number(universe.distinctCurrencyCount)||0,
       activeSupportedSpotMarkets:Number(universe.activeSupportedSpotMarkets)||0,
-      selectedMarketCount:Number(universe.selectedMarketCount)||markets.length,
+      selectedMarketCount:Number(universe.selectedMarketCount)||0,
       omittedBySafetyCap:Number(universe.omittedBySafetyCap)||0,
       completeSelectedUniverse:Number(universe.omittedBySafetyCap||0)===0&&
-        markets.length===Number(universe.selectedMarketCount),
+        Number(universe.selectedMarketCount)===Number(universe.activeSupportedSpotMarkets),
+      evaluationMarketCount:markets.length,
+      completeEvaluationUniverse:markets.length===Number(universe.totalEvaluationMarkets),
+      currencies:Array.isArray(universe.currencies)?universe.currencies:[],
       quoteAssets:Array.isArray(universe.quoteAssets)?universe.quoteAssets:[],
       unverifiedQuoteAssets:Array.isArray(universe.unverifiedQuoteAssets)?universe.unverifiedQuoteAssets:[],
       excluded:universe.excluded??{}
     },
-    evaluation:evaluation?{
+        evaluation:evaluation?{
       status:evaluation.status??"unknown",
       availableAssets:Number(evaluation.availableAssets)||0,
+      evaluatedMarketCount:Number(evaluation.evaluatedMarketCount)||0,
+      evaluationCoverage:evaluation.evaluationCoverage??null,
+      marketEvaluationCount:Array.isArray(evaluation.marketEvaluations)?evaluation.marketEvaluations.length:0,
+      marketEvaluations:Array.isArray(evaluation.marketEvaluations)
+        ?evaluation.marketEvaluations.map(cleanMarketEvaluation):[],
       candidateCount:Array.isArray(evaluation.candidates)?evaluation.candidates.length:0,
       observationOnlyCandidateCount:Array.isArray(evaluation.observationOnlyCandidates)
         ?evaluation.observationOnlyCandidates.length:0,
@@ -1367,7 +1414,7 @@ export function summarizeTabdealLiveWatch({
       retainedBarsPerSymbol:TABDEAL_LIVE_WATCH_POLICY.retainedBars,
       symbolsWithMinuteHistory:Object.keys(state.barsBySymbol||{}).length,
       restoredSymbols:Number(state.historyRestoredSymbols)||0,
-      readiness:buildHistoryReadiness({markets:universe.markets,state,nowMs})
+      readiness:buildHistoryReadiness({markets:universe.evaluationMarkets||universe.markets,state,nowMs})
     },
     safety:{publicWebsocketOnly:true,privateCredentialsUsed:false,accountDataRead:false,
       privateEndpointsUsed:false,exchangeOrdersPlaced:0,fundsMoved:false,
