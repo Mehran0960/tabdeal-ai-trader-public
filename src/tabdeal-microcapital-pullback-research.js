@@ -132,6 +132,7 @@ export function computeTrendPullbackFeatures(candles){
 }
 
 function riskSizedQuantity({equity,cash,entryPrice,stopPrice,feeRate,slippageRate}){
+  if(!positive(equity)||!positive(cash)||!positive(entryPrice)||!positive(stopPrice))return 0;
   const entryFill=entryPrice*(1+slippageRate);
   const stopFill=stopPrice*(1-slippageRate);
   const lossPerUnit=Math.max(0,entryFill-stopFill)+entryFill*feeRate+stopFill*feeRate;
@@ -150,7 +151,7 @@ function benchmarkReturn(candles,startIndex,endIndex,scenario,initialCapital){
   const slipRate=scenario.slippageBpsPerSide/10_000;
   const allocation=initialCapital*TABDEAL_MICROCAPITAL_PULLBACK_POLICY.maxExposureFraction;
   const entry=candles[startIndex+1].open*(1+slipRate);
-  const quantity=allocation*(1-feeRate)/entry;
+  const quantity=allocation/(entry*(1+feeRate));
   const exit=candles[endIndex].close*(1-slipRate)*(1-feeRate);
   const finalEquity=initialCapital-allocation+quantity*exit;
   return {totalReturnPct:(finalEquity/initialCapital-1)*100,finalEquityUsdt:finalEquity};
@@ -259,6 +260,14 @@ function simulate({candles,features,startIndex,endIndex,scenario,initialCapital}
               stopPrice:initialStop,highestClose:Number(candles[signalIndex].close),
               entryTime:Number(current.time)
             };
+            // The position is entered at this bar's open. Its low is therefore
+            // eligible to trigger the initial stop during the same 4h candle.
+            // Conservatively assume the stop was touched after entry.
+            if(Number(current.open)<=initialStop||Number(current.low)<=initialStop){
+              closePosition(Math.min(Number(current.open),initialStop),
+                "initial_atr_stop_same_bar",Number(current.time));
+              exitedThisBar=true;
+            }
           }
         }
       }
