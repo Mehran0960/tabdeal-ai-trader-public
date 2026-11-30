@@ -308,7 +308,15 @@ test("caches a valid no-candidate result briefly instead of recording a schema e
   };
   const fetchImpl = async () => {
     fetchCount++;
-    return {ok: true, json: async () => emptyPayload};
+    const generatedAtMs = NOW + (fetchCount - 1) * 16 * 60_000;
+    return {
+      ok: true,
+      json: async () => ({
+        ...emptyPayload,
+        generatedAt: new Date(generatedAtMs).toISOString(),
+        validUntil: new Date(generatedAtMs + 7 * 60 * 60_000).toISOString()
+      })
+    };
   };
   const first = await readTabdealDynamicWatchlist({DB: db.DB}, {nowMs: NOW, fetchImpl});
   assert.equal(first.status, "refreshed_empty");
