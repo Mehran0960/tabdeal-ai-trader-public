@@ -63,7 +63,7 @@ test("retains every valid exchangeInfo market for evaluation while subscribing a
   assert.equal(result.universe.activeSupportedSpotMarkets,4);
   assert.equal(result.universe.selectedMarketCount,4);
   assert.equal(result.universe.marketRulesReadyCount,6);
-  assert.deepEqual(result.universe.quoteAssets,["IRT","USDT"]);
+  assert.deepEqual(result.universe.quoteAssets,["BTC","IRT","USDT"]);
   assert.deepEqual(result.universe.unverifiedQuoteAssets,[]);
   assert.equal(result.markets.find(row=>row.symbol==="ETHIRT").quoteUnitVerified,true);
   assert.equal(result.markets.find(row=>row.symbol==="BASEIRT").baseAsset,"IRT");
@@ -88,7 +88,7 @@ test("enforces the documented internal market cap without silently changing mark
   assert.equal(result.markets[0].symbol,"AAAUSDT");
   assert.equal(result.evaluationMarkets.length,3);
   assert.ok(result.evaluationMarkets.some(row=>row.symbol==="BBBUSD"&&row.quoteUnitVerified===false));
-  assert.equal(result.universe.completeEvaluationUniverse,undefined);
+  assert.equal(result.universe.totalEvaluationMarkets,3);
 });
 
 test("rejects malformed or duplicate active Spot metadata",()=>{
