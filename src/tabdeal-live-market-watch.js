@@ -92,21 +92,35 @@ export function discoverTabdealSpotUniverse(payload,{
   const invalidRecords=[];
   for(let index=0;index<payload.length;index++){
     const market=payload[index];
-    if(!isRecord(market)||typeof market.symbol!=="string"||
-       typeof market.baseAsset!=="string"||typeof market.quoteAsset!=="string"){
+    const rawSymbol=isRecord(market)&&typeof market.symbol==="string"
+      ?market.symbol.trim().toUpperCase():"";
+    const rawBase=isRecord(market)&&typeof market.baseAsset==="string"
+      ?market.baseAsset.trim().toUpperCase():"";
+    const rawQuote=isRecord(market)&&typeof market.quoteAsset==="string"
+      ?market.quoteAsset.trim().toUpperCase():"";
+    const identityValid=/^[A-Z0-9]{3,30}$/.test(rawSymbol)&&
+      /^[A-Z0-9]{1,20}$/.test(rawBase)&&/^[A-Z0-9]{1,20}$/.test(rawQuote);
+    if(!identityValid){
       excluded.invalid++;
-      invalidRecords.push({index,reason:"market_identity_fields_invalid"});
+      const placeholder={
+        symbol:rawSymbol||"UNKNOWN_MARKET_"+index,
+        baseAsset:rawBase||null,quoteAsset:rawQuote||"UNKNOWN",
+        status:typeof market?.status==="string"?market.status:"UNKNOWN",
+        isSpotTradingAllowed:false,spotPermission:false,active:false,
+        quoteUnitVerified:false,quoteUnitKnown:false,
+        minQty:null,maxQty:null,stepSize:null,marketMinQty:null,marketMaxQty:null,
+        marketStepSize:null,minNotional:null,minNotionalApplyToMarket:null,tickSize:null,
+        marketRulesReady:false,marketOrderRulesReady:false,
+        duplicateSymbolMetadata:false,watchEligible:false,evaluationIncluded:true,
+        evaluationBlockers:["market_identity_fields_invalid"]
+      };
+      evaluationMarkets.push(placeholder);
+      invalidRecords.push({index,symbol:rawSymbol||null,reason:"market_identity_fields_invalid"});
       continue;
     }
-    const symbol=market.symbol.trim().toUpperCase();
-    const baseAsset=market.baseAsset.trim().toUpperCase();
-    const quoteAsset=market.quoteAsset.trim().toUpperCase();
-    if(!/^[A-Z0-9]{3,30}$/.test(symbol)||
-       !/^[A-Z0-9]{1,20}$/.test(baseAsset)||! /^[A-Z0-9]{1,20}$/.test(quoteAsset)){
-      excluded.invalid++;
-      invalidRecords.push({index,symbol:symbol||null,reason:"market_identity_format_invalid"});
-      continue;
-    }
+    const symbol=rawSymbol;
+    const baseAsset=rawBase;
+    const quoteAsset=rawQuote;
     const duplicateSymbolMetadata=seen.has(symbol);
     if(duplicateSymbolMetadata){excluded.duplicateSymbolMetadata++;excluded.invalid++;}
     const spotPermission=market.isSpotTradingAllowed===true&&
