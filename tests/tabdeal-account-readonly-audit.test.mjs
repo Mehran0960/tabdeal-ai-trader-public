@@ -181,6 +181,45 @@ test("does not mark IRT available when the asset is absent or its free amount is
   }
 });
 
+
+test("exposes only per-row positive/zero statuses when Tabdeal returns duplicate IRT asset rows",async()=>{
+  const privateAmount="987654321.99";
+  let calls=0;
+  const report=await runTabdealTradeReadAudit({
+    apiKey:"key",apiSecret:"secret",
+    fetchImpl:async url=>{
+      calls++;
+      if(new URL(url).pathname.endsWith("/account")) return {
+        ok:true,status:200,
+        text:async()=>JSON.stringify({
+          accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40,
+          balances:[
+            {asset:"IRT",free:privateAmount,locked:"0"},
+            {asset:"IRT",free:"0",locked:"0"}
+          ]
+        })
+      };
+      if(new URL(url).pathname.endsWith("/openOrders")) return {
+        ok:true,status:200,text:async()=>JSON.stringify([])
+      };
+      return {ok:false,status:404,text:async()=>JSON.stringify({code:1204,msg:"Order not found"})};
+    }
+  });
+  assert.equal(calls,3);
+  assert.equal(report.accountRead.irtBalanceAssetCodeStatus,"ambiguous");
+  assert.equal(report.accountRead.irtFreeBalanceStatus,"ambiguous");
+  assert.equal(report.accountRead.irtBalanceEntryCount,2);
+  assert.deepEqual(report.accountRead.irtFreeBalanceEntryStatuses,["positive","zero"]);
+  assert.equal(report.accountRead.irtHasPositiveFreeBalanceEntry,true);
+  assert.equal(safeAuditSummary(report).irtBalanceVerified,false);
+  assert.equal(safeAuditSummary(report).irtHasPositiveFreeBalanceEntry,true);
+  const safe=JSON.stringify(safeAuditSummary(report));
+  assert.equal(safe.includes(privateAmount),false);
+  assert.equal(report.balanceAmountDisclosed,false);
+  assert.equal(report.balanceAmountPersisted,false);
+  assert.equal(report.balanceAmountLogged,false);
+});
+
 test("treats missing account commission fields as unverified, never as zero fee",async()=>{
   let calls=0;
   const report=await runTabdealTradeReadAudit({

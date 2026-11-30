@@ -19,26 +19,35 @@ function safeCommissionBps(value) {
 // available balance is positive. Never return, persist, or log the amount.
 function readIrtBalanceStatus(data) {
   if(!Array.isArray(data?.balances)) {
-    return {irtBalanceAssetCodeStatus:"not_returned",irtFreeBalanceStatus:"not_returned"};
+    return {
+      irtBalanceAssetCodeStatus:"not_returned",irtFreeBalanceStatus:"not_returned",
+      irtBalanceEntryCount:null,irtFreeBalanceEntryStatuses:[]
+    };
   }
   const matches=data.balances.filter(row=>
     row&&typeof row==="object"&&!Array.isArray(row)&&
     String(row.asset??"").trim().toUpperCase()==="IRT"
   );
+  const entryStatuses=matches.map(row=>{
+    const raw=row.free;
+    if((typeof raw!=="string"&&typeof raw!=="number")||
+       String(raw).trim()===""||!Number.isFinite(Number(raw))||Number(raw)<0) {
+      return "unreadable";
+    }
+    return Number(raw)>0?"positive":"zero";
+  });
+  const base={irtBalanceEntryCount:matches.length,irtFreeBalanceEntryStatuses:entryStatuses,
+    irtHasPositiveFreeBalanceEntry:entryStatuses.includes("positive")};
   if(matches.length===0) {
-    return {irtBalanceAssetCodeStatus:"absent",irtFreeBalanceStatus:"not_applicable"};
+    return {irtBalanceAssetCodeStatus:"absent",irtFreeBalanceStatus:"not_applicable",...base};
   }
   if(matches.length!==1) {
-    return {irtBalanceAssetCodeStatus:"ambiguous",irtFreeBalanceStatus:"ambiguous"};
-  }
-  const raw=matches[0].free;
-  if((typeof raw!=="string"&&typeof raw!=="number")||
-     String(raw).trim()===""||!Number.isFinite(Number(raw))||Number(raw)<0) {
-    return {irtBalanceAssetCodeStatus:"present",irtFreeBalanceStatus:"unreadable"};
+    return {irtBalanceAssetCodeStatus:"ambiguous",irtFreeBalanceStatus:"ambiguous",...base};
   }
   return {
     irtBalanceAssetCodeStatus:"present",
-    irtFreeBalanceStatus:Number(raw)>0?"positive":"zero"
+    irtFreeBalanceStatus:entryStatuses[0],
+    ...base
   };
 }
 
@@ -167,6 +176,9 @@ export function safeAuditSummary(report) {
     takerCommissionBps:report.accountRead?.takerCommissionBps??null,
     irtBalanceAssetCodeStatus:report.accountRead?.irtBalanceAssetCodeStatus??"not_returned",
     irtFreeBalanceStatus:report.accountRead?.irtFreeBalanceStatus??"not_returned",
+    irtBalanceEntryCount:report.accountRead?.irtBalanceEntryCount??null,
+    irtFreeBalanceEntryStatuses:report.accountRead?.irtFreeBalanceEntryStatuses??[],
+    irtHasPositiveFreeBalanceEntry:report.accountRead?.irtHasPositiveFreeBalanceEntry===true,
     irtBalanceVerified:report.accountRead?.irtBalanceAssetCodeStatus==="present"&&
       report.accountRead?.irtFreeBalanceStatus==="positive",
     securityClass:report.securityClass,
@@ -191,7 +203,10 @@ async function main() {
       "- Account maker commission: "+(report.accountRead.makerCommissionBps===null?"not returned":report.accountRead.makerCommissionBps+" bps ("+(report.accountRead.makerCommissionBps/100).toFixed(4)+"%)")+"\n"+
       "- Account taker commission: "+(report.accountRead.takerCommissionBps===null?"not returned":report.accountRead.takerCommissionBps+" bps ("+(report.accountRead.takerCommissionBps/100).toFixed(4)+"%)")+"\n"+
       "- IRT asset code present: "+(report.accountRead.irtBalanceAssetCodeStatus??"not returned")+"\n"+
-      "- IRT free-balance status (amount withheld): "+(report.accountRead.irtFreeBalanceStatus??"not returned")+"\n"+
+      "- IRT balance row count: "+(report.accountRead.irtBalanceEntryCount??"not returned")+"\n"+
+      "- IRT free status per row (amounts withheld): "+(report.accountRead.irtFreeBalanceEntryStatuses??[]).join(", ")+"\n"+
+      "- Any positive free IRT row: "+(report.accountRead.irtHasPositiveFreeBalanceEntry===true?"yes":"no / unknown")+"\n"+
+      "- IRT free-balance overall status: "+(report.accountRead.irtFreeBalanceStatus??"not returned")+"\n"+
       "- GET /openOrders?symbol=PAXGUSDT: "+(report.openOrdersRead.ok?"success":"not confirmed")+"\n"+
       "- Open-order count: "+(report.openOrdersRead.openOrderCount??"not returned")+"\n"+
       "- GET /order with synthetic client ID: "+(report.orderLookupRead.ok?"success":"not confirmed")+"\n"+
