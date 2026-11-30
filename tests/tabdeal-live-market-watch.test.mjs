@@ -108,6 +108,15 @@ test("rejects malformed or duplicate active Spot metadata",()=>{
   assert.ok(malformed.evaluationMarkets.find(row=>row.symbol==="BROKENUSDT")
     .evaluationBlockers.includes("market_identity_fields_invalid"));
   assert.equal(malformed.markets.some(row=>row.symbol==="BROKENUSDT"),false);
+
+  const malformedKnownQuote=discoverTabdealSpotUniverse([
+    market("GOODUSDT","GOOD"),
+    {symbol:"MISSINGBASEUSDT",quoteAsset:"USDT",status:"TRADING",isSpotTradingAllowed:true,permissions:["SPOT"]}
+  ]);
+  assert.equal(malformedKnownQuote.evaluationMarkets.length,2);
+  assert.ok(malformedKnownQuote.evaluationMarkets.some(row=>
+    row.symbol==="MISSINGBASEUSDT"&&row.quoteAsset==="USDT"&&row.baseAsset===null
+  ));
 });
 
 test("evaluates every market and surfaces small early moves even when the book is missing",()=>{
