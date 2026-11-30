@@ -2,7 +2,7 @@
 
 - Added `tabdeal_spot_candles_4h` as a compact, immutable local OHLCV archive, sourced only from 240 closed consecutive Tabdeal 1m candles per aligned UTC 4h window.
 - Mixed continuity epochs, missing minutes, partial rows, malformed zero-trade rows and windows with no real trades are rejected. No synthetic price or external-venue candle is used.
-- The Worker source now contains UTC-boundary aggregation for active USDT watchlist symbols and the separately captured IRT canary set. Production D1 migration and Worker deployment remain pending release. Once deployed, the read-only route `GET /market-data/local-4h` will report archive coverage and whether 1,200 consecutive bars (200 days) are available.
+- Production rollout completed 2026-11-30 18:53 UTC: Worker v44 is at 100%, the new D1 archive table and index exist, the one-minute Cron is unchanged, and the D1 plus three Secret bindings and Observability settings were preserved. `GET /market-data/local-4h` returned HTTP 200 with zero 4h bars, `slowTrendReady=false`, and no live-order capability. The first scheduled aggregation attempt is 20:00 UTC for the 16:00–20:00 UTC window; it will be stored only if the 240-minute continuity checks pass.
 - This is prospective local data collection, not an instant historical backfill. The current local 1m history is only a few days; the 200-day readiness flag will remain false until sufficient contiguous data actually accrue.
 - This change does not alter Paper strategy eligibility, live execution activation, account permissions, balances or the fail-closed kill switch.
 
