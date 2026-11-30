@@ -246,7 +246,7 @@ test("mean-reversion exits on its close/SMA/RSI rule or maximum hold and never f
 test("computes causal 200-day SMA, 30/90-day returns and a BTC-led cash regime for dual momentum",()=>{
   const symbols=["BTCUSDT","ETHUSDT","SOLUSDT"];
   const candlesBySymbol={};
-  const rates={BTCUSDT:0.00010,ETHUSDT:0.00018,SOLUSDT:0.00024};
+  const rates={BTCUSDT:0.00014,ETHUSDT:0.00018,SOLUSDT:0.00024};
   for(const symbol of symbols){
     candlesBySymbol[symbol]=Array.from({length:1_500},(_,i)=>{
       const close=100*Math.exp(rates[symbol]*i+0.001*Math.sin(i/17));
