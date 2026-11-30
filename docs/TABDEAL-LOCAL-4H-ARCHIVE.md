@@ -8,7 +8,7 @@ The project has no verified Tabdeal historical-kline endpoint for the requested 
 
 ## Aggregation contract
 
-The Worker source is wired to attempt one aggregation at a UTC 4-hour boundary for each active USDT watchlist symbol and the separately captured IRT canary symbols. The new D1 migration and Worker code must both be deployed before production aggregation begins.
+The Worker v44 and D1 migration were deployed on 2026-11-30 at 18:53 UTC. The existing one-minute Cron, D1 binding, three Secret bindings and Observability settings were preserved. The read-only endpoint is live. Because deployment occurred after the 16:00 UTC boundary, the first scheduled attempt is at 20:00 UTC for the 16:00–20:00 UTC window; a row is written only if all 240 minutes pass validation.
 
 A 4-hour candle is written only if all of these conditions pass:
 
