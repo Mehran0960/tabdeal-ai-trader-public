@@ -37,6 +37,22 @@ The live allocator also requires a minimum 25 bps of estimated net edge after it
 - Small-account feasibility must be recalculated from the actual free balance and the exact market filters before any Paper/live candidate could be considered.
 - A 25 USDT simulation is a research stress case, not an instruction to deposit or a statement of the user's account balance.
 
+## Recorded corrected result — 2026-11-30
+
+The corrected main-branch run is [tournament run 46485369184](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46485369184). The same-bar initial-stop regression fix is included and Public Research CI passed.
+
+Base-cost net OOS / final-20% returns were negative for all five symbols:
+
+| Symbol | OOS | Final 20% |
+|---|---:|---:|
+| BTCUSDT | -0.637% | -2.291% |
+| ETHUSDT | -0.658% | -0.351% |
+| SOLUSDT | -0.945% | -0.453% |
+| XRPUSDT | -1.072% | -1.564% |
+| DOGEUSDT | -0.661% | -1.135% |
+
+The final period generated 15–30 trades per symbol, with average holds roughly 0.8–1.8 days. Higher fee/slippage cases further weakened returns. It remains research-only: the holdout is not a fresh independent period, the historical data are Binance rather than Tabdeal fills, and the per-market minimum-notional/lot/tick constraints were not simulated. Do not tune the strategy against this consumed period.
+
 ## Promotion requirements
 
 This profile remains research-only regardless of its historical return. Before it can be considered for Paper, it must have a new future evaluation period and prospective Tabdeal-local 4-hour evidence with measured spreads, fills, fees, slippage, order-filter feasibility and sufficient completed round trips. Any Paper promotion must still pass the existing risk, drawdown, multiple-testing and operational-recovery gates.
