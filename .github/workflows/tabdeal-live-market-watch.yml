@@ -31,9 +31,9 @@ on:
         default: "3"
         type: string
       max_markets:
-        description: Maximum active Spot markets to subscribe to
+        description: Maximum active Spot markets to subscribe to (evaluation retains all exchangeInfo rows)
         required: true
-        default: "1200"
+        default: "5000"
         type: string
 
 permissions:
