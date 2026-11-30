@@ -31,8 +31,8 @@ function makeRows({count=900,omitSymbol=null,omitIndex=-1}={}){
 }
 const TEST_NOW=START+900*INTERVAL+1000;
 
-test("pre-registers five Spot-only strategy families and three escalating cost cases",()=>{
-  assert.deepEqual(STRATEGY_FAMILIES.map(row=>row.id),["relative_value","momentum","hybrid","donchian_breakout","mean_reversion_spot"]);
+test("pre-registers six Spot-only strategy families and three escalating cost cases",()=>{
+  assert.deepEqual(STRATEGY_FAMILIES.map(row=>row.id),["relative_value","momentum","hybrid","donchian_breakout","mean_reversion_spot","dual_momentum_cash_filter"]);
   assert.deepEqual(STRATEGY_TOURNAMENT_COSTS.map(row=>row.id),["base","moderate","severe"]);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.maximumDrawdownPct,20);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.discoveryFraction,0.70);
@@ -42,6 +42,12 @@ test("pre-registers five Spot-only strategy families and three escalating cost c
   assert.equal(STRATEGY_TOURNAMENT_POLICY.meanReversionTrendEmaBars,200);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.meanReversionEntryRsi,5);
   assert.equal(STRATEGY_TOURNAMENT_POLICY.meanReversionMaximumHoldBars,6);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.dualMomentumSlowSmaBars,1_200);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.dualMomentumFastReturnBars,180);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.dualMomentumSlowReturnBars,540);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.dualMomentumMinimumHoldBars,180);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.dualMomentumMinimumReturn30d,0.02);
+  assert.equal(STRATEGY_TOURNAMENT_POLICY.dualMomentumMinimumReturn90d,0.05);
 });
 test("normalizes synchronized closed Binance USDT candles and keeps one contiguous segment",()=>{
   const history=normalizeStrategyTournamentHistory(makeRows(),{nowMs:TEST_NOW});
@@ -237,13 +243,76 @@ test("mean-reversion exits on its close/SMA/RSI rule or maximum hold and never f
   assert.deepEqual(hold,{target:"BTCUSDT",reason:"hold_mean_reversion_position"});
 });
 
+test("computes causal 200-day SMA, 30/90-day returns and a BTC-led cash regime for dual momentum",()=>{
+  const symbols=["BTCUSDT","ETHUSDT","SOLUSDT"];
+  const candlesBySymbol={};
+  const rates={BTCUSDT:0.00014,ETHUSDT:0.00018,SOLUSDT:0.00024};
+  for(const symbol of symbols){
+    candlesBySymbol[symbol]=Array.from({length:1_500},(_,i)=>{
+      const close=100*Math.exp(rates[symbol]*i+0.001*Math.sin(i/17));
+      const prior=i===0?close/Math.exp(rates[symbol]):100*Math.exp(
+        rates[symbol]*(i-1)+0.001*Math.sin((i-1)/17)
+      );
+      return {time:START+i*INTERVAL,open:prior,high:Math.max(prior,close)*1.002,
+        low:Math.min(prior,close)*0.998,close,volume:1_000};
+    });
+  }
+  const {features}=strategyTournamentInternals.buildTournamentFeatures({
+    symbols,candlesBySymbol,latestContiguousBars:1_500
+  });
+  const row=features[1_499];
+  assert.equal(row.dualMomentumRiskOn,true);
+  assert.ok(row.dualMomentumBreadth>=0.50);
+  for(const symbol of symbols){
+    const asset=row.assets[symbol];
+    assert.equal(asset.dualMomentumTrendConfirmed,true);
+    assert.ok(asset.dualMomentumReturn30d>=0.02);
+    assert.ok(asset.dualMomentumReturn90d>=0.05);
+    assert.ok(asset.dualMomentumScore>0);
+    assert.equal(asset.dualMomentumEligible,true);
+  }
+  const selected=strategyTournamentInternals.chooseTarget(
+    "dual_momentum_cash_filter",row,null,0
+  );
+  assert.equal(selected.target,"SOLUSDT");
+  assert.equal(selected.reason,"dual_momentum_30d_90d_entry");
+});
+
+test("dual momentum stays in cash when BTC loses its 200-day regime and never forces a rotation",()=>{
+  const riskOff={dualMomentumRiskOn:false,assets:{
+    BTCUSDT:{dualMomentumEligible:true,dualMomentumScore:1},
+    ETHUSDT:{dualMomentumEligible:true,dualMomentumScore:2}
+  }};
+  assert.deepEqual(strategyTournamentInternals.chooseTarget(
+    "dual_momentum_cash_filter",riskOff,null,0
+  ),{target:null,reason:"dual_momentum_btc_regime_risk_off"});
+
+  const row={dualMomentumRiskOn:true,assets:{
+    BTCUSDT:{dualMomentumEligible:true,dualMomentumScore:0.50},
+    ETHUSDT:{dualMomentumEligible:true,dualMomentumScore:0.90}
+  }};
+  assert.deepEqual(strategyTournamentInternals.chooseTarget(
+    "dual_momentum_cash_filter",row,"BTCUSDT",90
+  ),{target:"BTCUSDT",reason:"hold_dual_momentum_position"});
+  assert.deepEqual(strategyTournamentInternals.chooseTarget(
+    "dual_momentum_cash_filter",row,"BTCUSDT",180
+  ),{target:"ETHUSDT",reason:"dual_momentum_leader_rotation"});
+  const lostTrend={dualMomentumRiskOn:true,assets:{
+    BTCUSDT:{dualMomentumEligible:false,dualMomentumScore:0.40},
+    ETHUSDT:{dualMomentumEligible:true,dualMomentumScore:0.80}
+  }};
+  assert.deepEqual(strategyTournamentInternals.chooseTarget(
+    "dual_momentum_cash_filter",lostTrend,"BTCUSDT",30
+  ),{target:"ETHUSDT",reason:"dual_momentum_trend_lost_rotate"});
+});
+
 test("compares all families on identical OOS dates and costs without activating trading",()=>{
   const report=runStrategyFamilyTournament({rows:makeRows(),nowMs:TEST_NOW});
   assert.equal(report.available,true);
   assert.equal(report.reportType,"TABDEAL_STRATEGY_FAMILY_TOURNAMENT");
-  assert.equal(report.results.length,15);
-  assert.equal(report.gates.length,5);
-  assert.equal(report.frictionlessDiagnostics.length,5);
+  assert.equal(report.results.length,18);
+  assert.equal(report.gates.length,6);
+  assert.equal(report.frictionlessDiagnostics.length,6);
   assert.deepEqual(new Set(report.results.map(row=>row.strategyId)),new Set(STRATEGY_FAMILIES.map(row=>row.id)));
   for(const family of STRATEGY_FAMILIES){
     assert.equal(report.results.filter(row=>row.strategyId===family.id).length,3);

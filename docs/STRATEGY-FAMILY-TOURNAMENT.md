@@ -1,14 +1,17 @@
 # Strategy-family tournament — fixed research screen
 
+**Current code set (2026-11-30): six pre-registered families × three cost cases = 18 hypotheses.** The newest addition, `dual_momentum_cash_filter`, is a research-only hypothesis and has not yet produced a tournament result. The historical five-family result later in this document is retained as a dated record, not evidence about the sixth family.
+
 ## Purpose
 
-Compare five pre-registered, long-only Spot strategy families on identical synchronized 4h history and identical execution-cost assumptions:
+Compare six pre-registered, long-only Spot strategy families on identical synchronized 4h history and identical execution-cost assumptions:
 
 1. Relative-value rotation — selects a relatively weak asset only after its longer trend remains positive and a short-term reversal begins.
 2. Cross-sectional momentum — selects the strongest positive-trend asset by volatility-adjusted 60-bar momentum.
 3. Hybrid — uses a broad-market risk-on filter, requires positive trend and short-term reversal, and combines momentum rank with a penalty for excessive relative outperformance.
 4. Donchian breakout — enters a closed 4h 55-bar upper-channel breakout with ATR confirmation, exits below the prior 20-bar lower channel, and uses a minimum hold for rotation.
 5. Spot mean reversion — requires a rising EMA(200) regime, Cutler RSI(2) at or below 5, and a close at least 0.30% below rolling 20-bar VWAP; exits when close recovers to the 5-bar SMA, RSI(2) reaches 70, the long-term regime fails, or the 6-bar maximum hold is reached.
+6. Slow dual momentum with a BTC cash filter — requires the BTC benchmark above a rising 200-day SMA and at least 50% of the researched universe in the same regime; a candidate asset must also be above its rising 200-day SMA, with at least +2% 30-day and +5% 90-day momentum. It ranks candidates by 90-day return divided by 30-day volatility, holds at least 30 days before rotating to a materially stronger leader, exits when the market/asset regime fails, and has no fixed maximum holding period. It remains in USDT cash when the global filter or candidate conditions fail.
 
 All families may hold USDT cash when no eligible asset exists. None uses leverage, shorts, borrow, or derivatives.
 
@@ -39,7 +42,7 @@ The selector emits `marketEvaluations` with one explicit row for every valid mar
 - One chronological 70% discovery/warm-up and 30% fixed out-of-sample split.
 - Identical history and test bars for all strategies and all cost cases.
 - Non-overlapping 30-bar OOS windows compare each strategy with an equal-weight hold benchmark.
-- Benjamini-Hochberg correction is applied globally across all 15 strategy/cost hypotheses, including the fifth-family research addition.
+- Benjamini-Hochberg correction is applied globally across all 18 strategy/cost hypotheses (six families × three cost cases).
 - A family is eligible for a separate prospective Paper review only if all three cost cases independently have: positive net return, positive excess vs equal-weight, max drawdown no greater than 20%, at least six switches, at least 20 OOS windows, at least 60% winning windows, and FDR q no greater than 0.05.
 - No family is automatically selected or promoted. Choosing among models is itself model selection; a future prospective forward-Paper period is required even if a historical family passes.
 
@@ -53,7 +56,7 @@ The selector emits `marketEvaluations` with one explicit row for every valid mar
 - The mean-reversion family is a pre-registered research hypothesis, not a copied external signal or a live recommendation. Its RSI/VWAP indicators use completed candles only and backtest execution occurs at the next bar open.
 - No private account data or credentials are read; no exchange orders are submitted; no funds move; live trading and Paper trading remain disabled by this tournament.
 
-## Latest five-family OOS result — 2026-11-29
+## Historical five-family OOS result — 2026-11-29
 
 - Tournament run: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46216933072
 - The updated tournament ran five pre-registered long-only Spot families across three cost cases (15 hypotheses) on 20 synchronized 4h markets, with 2,529 aligned closed bars and 759 fixed OOS bars.
@@ -61,4 +64,8 @@ The selector emits `marketEvaluations` with one explicit row for every valid mar
 - Mean-reversion Spot (rising EMA(200), Cutler RSI(2) ≤ 5, close ≥0.30% below rolling VWAP(20), exit on SMA(5)/RSI(2)/trend/6-bar maximum hold) returned -52.75% in the base cost case, -75.48% moderate, and -93.41% severe. Base-case max drawdown was 54.02%; OOS outperformance windows 36%; FDR q≈0.99992. It is rejected for now.
 - All four existing families also returned negative net results in all three cost cases. Do not select or tune a family based on this OOS sample; a fresh pre-registered hypothesis and an untouched validation period would be required.
 - The tournament used public history only: no private account data, no Paper execution, no exchange order, and no movement of funds.
+
+## Sixth-family research record — 2026-11-30
+
+The `dual_momentum_cash_filter` implementation is pre-registered in code and covered by deterministic unit tests. It has not yet been evaluated against the current append-only market-history dataset as of this document revision. The next strategy tournament must report it alongside all existing families and correct the global false-discovery calculation across all 18 strategy/cost hypotheses. A passing historical screen would still not authorize Paper or live trading: the current-liquidity retrospective universe, external historical candles, Tabdeal-local execution costs, and a prospective local Paper sample remain separate promotion requirements.
 
