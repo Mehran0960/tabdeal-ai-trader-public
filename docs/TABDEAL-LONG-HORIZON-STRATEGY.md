@@ -1,3 +1,23 @@
+## First corrected historical screen — 2026-11-30
+
+**Decision: not promotable. Keep Paper and live trading disabled.**
+
+The initial screen used rolling 4-hour true range as if it were a 20-day daily ATR. That implementation was corrected before this result was accepted. The current stop is based on Wilder ATR(20) calculated from complete UTC daily candles, each built from six consecutive closed 4-hour candles. A daily ATR update is unavailable until that UTC day's sixth 4-hour candle closes. The earlier run from before this correction is superseded and must not be used.
+
+- Tournament run: [46475066430](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46475066430)
+- Corrected Worker-free research input: 4,406 gap-free 4-hour bars per symbol for BTC, ETH, SOL and XRP; 4,405 for DOGE, ending 2026-11-30 16:00 UTC.
+- Registered split: 60% discovery/warm-up, 20% OOS (2026-02-09/10 to 2026-07-06), final 20% holdout (2026-07-06/07 to 2026-11-30).
+- OOS: **zero entries in all five symbols**. This means the strategy did not get a qualifying signal in that segment; it is not evidence that a hypothetical trade would have made money.
+- The final holdout produced only three completed trades, all stopped out:
+  - BTCUSDT: 23.5 days, net -6.26% of entry cost (about -0.184% of the 1,000 USDT research portfolio).
+  - ETHUSDT: 17 days, net -8.35% of entry cost (about -0.181% of portfolio).
+  - SOLUSDT: 19.83 days, net -1.89% of entry cost (about -0.037% of portfolio).
+  - XRPUSDT and DOGEUSDT: no entry.
+- All three holdout trades were negative under all three fee/slippage cases (base 40/10, moderate 50/25, severe 75/50 bps per side). The strategy did allow multi-week holding, but did not yet produce a winning trade.
+- Five symbols and three holdout trades are far too small a sample to establish stable expectancy. The final 20% holdout has now been inspected and is **consumed**; it must not be reused to tune this rule or select a nearby ATR multiple.
+
+**Next valid evidence:** prospective Tabdeal-local 4-hour data and Paper fills, with actual spread/slippage and the verified 40 bps per-side commission. Do not tune the strategy against this consumed holdout; a modified rule needs a new future evaluation period.
+
 # Tabdeal long-horizon Spot position research
 
 **Status: research only.** This rule is a pre-registered low-turnover hypothesis. It is not a live-trading instruction and it is not automatically promoted to the Paper wallet.
