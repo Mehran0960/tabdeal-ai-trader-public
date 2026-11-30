@@ -2,10 +2,12 @@ export const TABDEAL_LIVE_WATCH_POLICY = Object.freeze({
   apiBase: "https://api1.tabdeal.org/r/api/v1",
   websocketUrl: "wss://api1.tabdeal.org/stream/",
   allowedQuoteAssets: Object.freeze(["USDT", "BTC", "IRT"]),
+  // Discovery evaluates all returned quote assets; this list only defines the
+  // quote units with a known native scale for any later execution qualification.
   // Tabdeal IRT markets are quoted in Iranian Toman; see the verified USDTIRT bridge policy below.
   unverifiedQuoteAssets: Object.freeze([]),
-  excludedBaseAssets: Object.freeze(["IRT"]),
-  maximumMarkets: 1200,
+  excludedBaseAssets: Object.freeze([]),
+  maximumMarkets: 5000,
   subscriptionBatchSize: 25,
   maximumBookAgeMs: 8_000,
   maximumEventLagMs: 10_000,
@@ -13,6 +15,10 @@ export const TABDEAL_LIVE_WATCH_POLICY = Object.freeze({
   retainedBars: 120,
   minimumMultiHorizonBars: 60,
   maximumDiscoveryCandidates: 100,
+  minimumMicroMomentum1mBps: 3,
+  minimumMicroMomentum5mBps: 8,
+  minimumEarlyRecovery5mBps: 15,
+  minimumSoftMomentum15mBps: 20,
   minimumMomentum15mBps: 60,
   minimumTrend60mBps: 120,
   minimumBreakoutBps: 5,
@@ -80,75 +86,158 @@ export function discoverTabdealSpotUniverse(payload,{
   if(!Number.isSafeInteger(maxMarkets)||maxMarkets<1||maxMarkets>TABDEAL_LIVE_WATCH_POLICY.maximumMarkets){
     fail("tabdeal_live_market_cap_invalid");
   }
-  const eligible=[];
-  const allQuoteAssetCounts={};
-  const excluded={inactive:0,nonSpot:0,unsupportedQuote:0,excludedAsset:0,invalid:0};
-  const seen=new Set();
-  for(const market of payload){
-    if(!isRecord(market)||typeof market.symbol!=="string"||
-       typeof market.baseAsset!=="string"||typeof market.quoteAsset!=="string"){
-      excluded.invalid++;continue;
+  const evaluationMarkets=[];
+  const excluded={inactive:0,nonSpot:0,unsupportedQuote:0,excludedAsset:0,duplicateSymbolMetadata:0,invalid:0};
+  const seen=new Map();
+  const invalidRecords=[];
+  for(let index=0;index<payload.length;index++){
+    const market=payload[index];
+    const rawSymbol=isRecord(market)&&typeof market.symbol==="string"
+      ?market.symbol.trim().toUpperCase():"";
+    const rawBase=isRecord(market)&&typeof market.baseAsset==="string"
+      ?market.baseAsset.trim().toUpperCase():"";
+    const rawQuote=isRecord(market)&&typeof market.quoteAsset==="string"
+      ?market.quoteAsset.trim().toUpperCase():"";
+    const identityValid=/^[A-Z0-9]{3,30}$/.test(rawSymbol)&&
+      /^[A-Z0-9]{1,20}$/.test(rawBase)&&/^[A-Z0-9]{1,20}$/.test(rawQuote);
+    if(!identityValid){
+      excluded.invalid++;
+      const placeholder={
+        symbol:rawSymbol||"UNKNOWN_MARKET_"+index,
+        baseAsset:rawBase||null,quoteAsset:rawQuote||null,
+        status:typeof market?.status==="string"?market.status:"UNKNOWN",
+        isSpotTradingAllowed:false,spotPermission:false,active:false,
+        quoteUnitVerified:false,quoteUnitKnown:false,
+        minQty:null,maxQty:null,stepSize:null,marketMinQty:null,marketMaxQty:null,
+        marketStepSize:null,minNotional:null,minNotionalApplyToMarket:null,tickSize:null,
+        marketRulesReady:false,marketOrderRulesReady:false,
+        duplicateSymbolMetadata:false,watchEligible:false,evaluationIncluded:true,
+        evaluationBlockers:["market_identity_fields_invalid"]
+      };
+      evaluationMarkets.push(placeholder);
+      invalidRecords.push({index,symbol:rawSymbol||null,reason:"market_identity_fields_invalid"});
+      continue;
     }
-    const symbol=market.symbol.trim().toUpperCase();
-    const baseAsset=market.baseAsset.trim().toUpperCase();
-    const quoteAsset=market.quoteAsset.trim().toUpperCase();
-    allQuoteAssetCounts[quoteAsset]=(allQuoteAssetCounts[quoteAsset]||0)+1;
-    if(market.status!=="TRADING"){excluded.inactive++;continue;}
-    if(market.isSpotTradingAllowed!==true||
-       !Array.isArray(market.permissions)||!market.permissions.includes("SPOT")){
-      excluded.nonSpot++;continue;
-    }
-    if(!TABDEAL_LIVE_WATCH_POLICY.allowedQuoteAssets.includes(quoteAsset)){
-      excluded.unsupportedQuote++;continue;
-    }
-    if(TABDEAL_LIVE_WATCH_POLICY.excludedBaseAssets.includes(baseAsset)){
-      excluded.excludedAsset++;continue;
-    }
-    if(seen.has(symbol)){excluded.invalid++;continue;}
+    const symbol=rawSymbol;
+    const baseAsset=rawBase;
+    const quoteAsset=rawQuote;
+    const duplicateSymbolMetadata=seen.has(symbol);
+    if(duplicateSymbolMetadata){excluded.duplicateSymbolMetadata++;excluded.invalid++;}
+    const spotPermission=market.isSpotTradingAllowed===true&&
+      Array.isArray(market.permissions)&&market.permissions.includes("SPOT");
+    const active=market.status==="TRADING";
+    const quoteUnitVerified=TABDEAL_LIVE_WATCH_POLICY.allowedQuoteAssets.includes(quoteAsset);
+    if(!active)excluded.inactive++;
+    if(!spotPermission)excluded.nonSpot++;
+    if(!quoteUnitVerified)excluded.unsupportedQuote++;
     const filters=Array.isArray(market.filters)?market.filters:[];
     const filter=type=>filters.find(row=>isRecord(row)&&row.filterType===type)||null;
     const lot=filter("LOT_SIZE");
+    const marketLot=filter("MARKET_LOT_SIZE");
     const notional=filter("MIN_NOTIONAL")||filter("NOTIONAL");
     const price=filter("PRICE_FILTER");
+    const evaluationBlockers=[];
+    if(!active)evaluationBlockers.push("market_not_trading");
+    if(!spotPermission)evaluationBlockers.push("spot_trading_not_allowed");
+    if(!quoteUnitVerified)evaluationBlockers.push("quote_unit_not_verified_for_execution");
+    if(duplicateSymbolMetadata)evaluationBlockers.push("duplicate_symbol_metadata");
     const metadata={
       symbol,baseAsset,quoteAsset,
-      status:market.status,
-      isSpotTradingAllowed:market.isSpotTradingAllowed,
-      quoteUnitVerified:!TABDEAL_LIVE_WATCH_POLICY.unverifiedQuoteAssets.includes(quoteAsset),
+      status:typeof market.status==="string"?market.status:"UNKNOWN",
+      isSpotTradingAllowed:market.isSpotTradingAllowed===true,
+      spotPermission,
+      active,
+      quoteUnitVerified,
+      quoteUnitKnown:quoteUnitVerified,
       minQty:lot?.minQty??null,
       maxQty:lot?.maxQty??null,
       stepSize:lot?.stepSize??null,
+      marketMinQty:marketLot?.minQty??null,
+      marketMaxQty:marketLot?.maxQty??null,
+      marketStepSize:marketLot?.stepSize??null,
       minNotional:notional?.minNotional??null,
+      minNotionalApplyToMarket:notional?.applyToMarket??null,
       tickSize:price?.tickSize??null,
       marketRulesReady:Boolean(positive(lot?.minQty)&&positive(lot?.stepSize)&&
-        positive(notional?.minNotional)&&positive(price?.tickSize))
+        positive(notional?.minNotional)&&positive(price?.tickSize)),
+      marketOrderRulesReady:Boolean(positive(marketLot?.stepSize)&&
+        positive(marketLot?.minQty)&&positive(price?.tickSize)),
+      duplicateSymbolMetadata,
+      watchEligible:active&&spotPermission&&!duplicateSymbolMetadata,
+      evaluationIncluded:true,
+      evaluationBlockers
     };
-    eligible.push(metadata);
-    seen.add(symbol);
+    if(duplicateSymbolMetadata){
+      const prior=seen.get(symbol);
+      if(prior&&!prior.evaluationBlockers.includes("duplicate_symbol_metadata")){
+        prior.duplicateSymbolMetadata=true;
+        prior.watchEligible=false;
+        prior.evaluationBlockers.push("duplicate_symbol_metadata");
+      }
+    }else{
+      seen.set(symbol,metadata);
+    }
+    evaluationMarkets.push(metadata);
   }
-  eligible.sort((a,b)=>
-    (a.quoteAsset==="USDT"?0:1)-(b.quoteAsset==="USDT"?0:1)||
-    a.baseAsset.localeCompare(b.baseAsset)||a.symbol.localeCompare(b.symbol)
-  );
-  const selected=eligible.slice(0,maxMarkets);
+  const sortMarkets=(a,b)=>
+    (a.quoteAsset==="USDT"?0:a.quoteAsset==="IRT"?1:a.quoteAsset==="BTC"?2:3)-
+      (b.quoteAsset==="USDT"?0:b.quoteAsset==="IRT"?1:b.quoteAsset==="BTC"?2:3)||
+    String(a.baseAsset??"").localeCompare(String(b.baseAsset??""))||
+    String(a.symbol??"").localeCompare(String(b.symbol??""));
+  evaluationMarkets.sort(sortMarkets);
+  const allActiveSpot=evaluationMarkets.filter(row=>row.watchEligible);
+  const watchMarkets=allActiveSpot.slice(0,maxMarkets);
+  const watchSymbols=new Set(watchMarkets.map(row=>row.symbol));
+  for(const row of evaluationMarkets){
+    if(row.active&&row.spotPermission&&!watchSymbols.has(row.symbol)&&
+       !row.evaluationBlockers.includes("subscription_capacity_not_selected")){
+      row.watchEligible=false;
+      row.evaluationBlockers.push("subscription_capacity_not_selected");
+    }
+  }
+  const distinctBaseAssets=[...new Set(evaluationMarkets.map(row=>row.baseAsset)
+    .filter(value=>typeof value==="string"&&value))].sort();
+  const distinctQuoteAssets=[...new Set(evaluationMarkets.map(row=>row.quoteAsset)
+    .filter(value=>typeof value==="string"&&value))].sort();
+  const currencies=[...new Set(evaluationMarkets.flatMap(row=>[row.baseAsset,row.quoteAsset])
+    .filter(value=>typeof value==="string"&&value))].sort();
   return {
-    markets:selected,
+    markets:watchMarkets,
+    watchMarkets,
+    evaluationMarkets,
+    invalidRecords,
     universe:{
       totalExchangeInfoMarkets:payload.length,
-      activeSupportedSpotMarkets:eligible.length,
-      selectedMarketCount:selected.length,
-      omittedBySafetyCap:Math.max(0,eligible.length-selected.length),
-      quoteAssets:[...new Set(selected.map(row=>row.quoteAsset))].sort(),
-      unverifiedQuoteAssets:[...new Set(selected.map(row=>row.quoteAsset)
-        .filter(asset=>TABDEAL_LIVE_WATCH_POLICY.unverifiedQuoteAssets.includes(asset)))].sort(),
-      assets:[...new Set(selected.map(row=>row.baseAsset).concat(selected.map(row=>row.quoteAsset)))].sort(),
-      marketRulesReadyCount:selected.filter(row=>row.marketRulesReady).length,
-      quoteAssetCounts:allQuoteAssetCounts,
-      excluded
+      totalEvaluationMarkets:evaluationMarkets.length,
+      distinctBaseAssetCount:distinctBaseAssets.length,
+      distinctQuoteAssetCount:distinctQuoteAssets.length,
+      distinctCurrencyCount:currencies.length,
+      currencies,
+      allBaseAssets:distinctBaseAssets,
+      allQuoteAssets:distinctQuoteAssets,
+      activeSupportedSpotMarkets:allActiveSpot.length,
+      activeSpotMarkets:allActiveSpot.length,
+      selectedMarketCount:watchMarkets.length,
+      omittedBySafetyCap:Math.max(0,allActiveSpot.length-watchMarkets.length),
+      marketsNotActiveSpot:evaluationMarkets.length-allActiveSpot.length,
+      quoteAssets:[...new Set(watchMarkets.map(row=>row.quoteAsset))].sort(),
+      unverifiedQuoteAssets:[...new Set(evaluationMarkets.map(row=>row.quoteAsset)
+        .filter(asset=>!TABDEAL_LIVE_WATCH_POLICY.allowedQuoteAssets.includes(asset)))].sort(),
+      assets:currencies,
+      marketRulesReadyCount:evaluationMarkets.filter(row=>row.marketRulesReady).length,
+      marketOrderRulesReadyCount:evaluationMarkets.filter(row=>row.marketOrderRulesReady).length,
+      quoteAssetCounts:evaluationMarkets.reduce((counts,row)=>{
+        counts[row.quoteAsset]=(counts[row.quoteAsset]||0)+1;return counts;
+      },{}),
+      excluded:{
+        ...excluded,
+        // These are diagnostic counts only: the rows remain in evaluationMarkets.
+        notEvaluatedMarkets:Math.max(0,payload.length-evaluationMarkets.length),
+        notSubscribedByCapacity:Math.max(0,allActiveSpot.length-watchMarkets.length)
+      }
     }
   };
 }
-
 
 export function resolveTabdealSocketAckWaiters(waiters,socket,reason="websocket_disconnected"){
   if(!(waiters instanceof Map)||!socket)return 0;
@@ -302,10 +391,7 @@ function trailingContiguousMinuteBarCount(rows) {
 }
 
 function buildHistoryReadiness({markets,state,nowMs}) {
-  const groups=new Map([
-    ["IRT",[]],
-    ["USDT",[]]
-  ]);
+  const groups=new Map();
   const books=state.latestBooks||{};
   const fxBook=books.USDTIRT;
   const fxAge=nowMs-Number(fxBook?.receivedAtMs);
@@ -314,11 +400,11 @@ function buildHistoryReadiness({markets,state,nowMs}) {
     fxAge>=0&&fxAge<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs&&
     Number.isFinite(fxSpread)&&fxSpread<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps);
 
+  // Every valid market row gets a quote group, including unverified quote
+  // units and inactive/non-Spot rows. Those conditions are blockers, not filters.
   for(const market of markets){
-    const quote=String(market.quoteAsset||"").toUpperCase();
-    const base=String(market.baseAsset||"").toUpperCase();
-    if(!groups.has(quote)||base==="USDT"||
-       TABDEAL_LIVE_WATCH_POLICY.excludedBaseAssets.includes(base))continue;
+    const quote=String(market.quoteAsset||"UNKNOWN").toUpperCase();
+    if(!groups.has(quote))groups.set(quote,[]);
     groups.get(quote).push(market);
   }
 
@@ -336,7 +422,9 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       symbolsReadyFor15mWatch:0,
       symbolsReadyFor60mFamilies:0,
       symbolsReadyFor15mLiquidityQualification:0,
-      symbolsReadyFor60mLiquidityQualification:0
+      symbolsReadyFor60mLiquidityQualification:0,
+      symbolsReadyFor15mExecutionQualification:0,
+      symbolsReadyFor60mExecutionQualification:0
     };
     const blockers={
       missingMinuteHistory:0,
@@ -346,7 +434,10 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       staleOrMissingBook:0,
       marketRulesUnavailable:0,
       quoteUnitUnverified:0,
-      staleOrWideUsdtIrtBridge:0
+      staleOrWideUsdtIrtBridge:0,
+      marketNotActiveSpot:0,
+      duplicateSymbolMetadata:0,
+      notSubscribedByCapacity:0
     };
     for(const market of rows){
       const symbol=String(market.symbol).toUpperCase();
@@ -365,15 +456,20 @@ function buildHistoryReadiness({markets,state,nowMs}) {
         bookAge<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs);
       const rulesReady=market.marketRulesReady===true&&positive(market.minNotional);
       const quoteVerified=market.quoteUnitVerified===true;
+      const marketEligible=(market.active===true&&market.spotPermission!==false||
+        (market.active===undefined&&(market.status===undefined||market.status==="TRADING")&&
+         market.isSpotTradingAllowed!==false&&
+         (!Array.isArray(market.permissions)||market.permissions.includes("SPOT"))))&&
+        market.duplicateSymbolMetadata!==true;
       const bridgeReady=quote!=="IRT"||fxBridgeReady;
-      // Price-action discovery is independent of the IRT/USDT liquidity bridge.
-      // Keep separate counters for the stricter liquidity qualification stage.
-      const ready15=contiguous>=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1&&
-        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified;
-      const ready60=contiguous>=TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars+1&&
-        latestBarFresh&&bookFresh&&rulesReady&&quoteVerified;
-      const ready15Liquidity=ready15&&bridgeReady;
-      const ready60Liquidity=ready60&&bridgeReady;
+      // Watch readiness reflects the availability of market history only.
+      // Book, rules, quote verification and FX bridge are separate execution gates.
+      const ready15=contiguous>=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1&&latestBarFresh;
+      const ready60=contiguous>=TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars+1&&latestBarFresh;
+      const ready15Execution=ready15&&bookFresh&&rulesReady&&quoteVerified&&marketEligible;
+      const ready60Execution=ready60&&bookFresh&&rulesReady&&quoteVerified&&marketEligible;
+      const ready15Liquidity=ready15Execution&&bridgeReady;
+      const ready60Liquidity=ready60Execution&&bridgeReady;
 
       if(bars.length)counters.symbolsWithAnyHistory++;
       if(bars.length>=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1)
@@ -390,6 +486,8 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       if(ready60)counters.symbolsReadyFor60mFamilies++;
       if(ready15Liquidity)counters.symbolsReadyFor15mLiquidityQualification++;
       if(ready60Liquidity)counters.symbolsReadyFor60mLiquidityQualification++;
+      if(ready15Execution)counters.symbolsReadyFor15mExecutionQualification++;
+      if(ready60Execution)counters.symbolsReadyFor60mExecutionQualification++;
 
       if(!bars.length)blockers.missingMinuteHistory++;
       if(contiguous<TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1)
@@ -401,17 +499,19 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       if(!rulesReady)blockers.marketRulesUnavailable++;
       if(!quoteVerified)blockers.quoteUnitUnverified++;
       if(quote==="IRT"&&!bridgeReady)blockers.staleOrWideUsdtIrtBridge++;
+      if(!marketEligible)blockers.marketNotActiveSpot++;
+      if(market.duplicateSymbolMetadata===true)blockers.duplicateSymbolMetadata++;
+      if(market.evaluationBlockers?.includes("subscription_capacity_not_selected"))
+        blockers.notSubscribedByCapacity++;
     }
     byQuoteAsset[quote]={
-      quoteAsset:quote,
-      symbolCount:rows.length,
-      ...counters,
-      blockers
+      quoteAsset:quote,symbolCount:rows.length,...counters,blockers
     };
   }
   return {
     minimumBarsFor15mWatch:TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+1,
     minimumBarsFor60mFamilies:TABDEAL_LIVE_WATCH_POLICY.minimumMultiHorizonBars+1,
+    historyReadinessIsNotAnExecutionGate:true,
     usdtIrtBridge:{ready:fxBridgeReady,ageMs:Number.isFinite(fxAge)?fxAge:null,
       spreadBps:Number.isFinite(fxSpread)?fxSpread:null},
     byQuoteAsset
@@ -420,23 +520,23 @@ function buildHistoryReadiness({markets,state,nowMs}) {
 
 function alignedPriceRows(symbol,market,barsBySymbol,btcUsdtBars) {
   const direct=barsBySymbol[symbol]||[];
-  if(market.quoteAsset==="USDT"||market.quoteAsset==="IRT"){
-    return {
-      comparisonQuoteAsset:market.quoteAsset,
-      priceRows:direct.map(row=>({time:row.time,price:row.close}))
-    };
-  }
-  if(market.quoteAsset==="BTC"){
+  const quote=String(market.quoteAsset||"UNKNOWN").toUpperCase();
+  if(quote==="BTC"){
     const btcByTime=new Map((btcUsdtBars||[]).map(row=>[row.time,row.close]));
-    return {
-      comparisonQuoteAsset:"USDT",
-      priceRows:direct.flatMap(row=>{
-        const btc=btcByTime.get(row.time);
-        return positive(btc)?[{time:row.time,price:row.close*btc}]:[];
-      })
-    };
+    const converted=direct.flatMap(row=>{
+      const btc=btcByTime.get(row.time);
+      return positive(btc)?[{time:row.time,price:row.close*btc}]:[];
+    });
+    // If BTCUSDT context is not ready, still evaluate native BTC-quoted price
+    // action inside the BTC group rather than dropping the asset.
+    return converted.length>=2
+      ?{comparisonQuoteAsset:"USDT",priceRows:converted}
+      :{comparisonQuoteAsset:"BTC",priceRows:direct.map(row=>({time:row.time,price:row.close}))};
   }
-  return {comparisonQuoteAsset:null,priceRows:[]};
+  return {
+    comparisonQuoteAsset:quote,
+    priceRows:direct.map(row=>({time:row.time,price:row.close}))
+  };
 }
 
 /**
@@ -487,6 +587,224 @@ export function allocateTabdealDiscoveryCandidatesByQuoteAsset(candidates,{
   );
 }
 
+function buildPermissiveMarketEvaluations({
+  markets,state,nowMs,feeBpsPerOrder,slippageBpsPerOrder
+}) {
+  const books=state.latestBooks||{};
+  const btcBars=state.barsBySymbol?.BTCUSDT||[];
+  const fxBook=books.USDTIRT;
+  const fxAge=nowMs-Number(fxBook?.receivedAtMs);
+  const fxSpread=Number(fxBook?.spreadBps);
+  const fxBridgeReady=Boolean(fxBook&&positive(fxBook.midPrice)&&
+    fxAge>=0&&fxAge<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs&&
+    Number.isFinite(fxSpread)&&fxSpread<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps);
+  const evaluations=[];
+  const verifiedCandidates=[];
+  const observationOnlyCandidates=[];
+  for(const market of markets) {
+    const symbol=String(market.symbol||"").toUpperCase();
+    const base=String(market.baseAsset||"").toUpperCase();
+    const quote=String(market.quoteAsset||"UNKNOWN").toUpperCase();
+    const bars=state.barsBySymbol?.[symbol]||[];
+    const aligned=alignedPriceRows(symbol,market,state.barsBySymbol||{},btcBars);
+    const priceRows=aligned.priceRows;
+    const contiguous=trailingContiguousMinuteBarCount(priceRows);
+    const lastIndex=priceRows.length-1;
+    const last=priceRows.at(-1)||null;
+    const returnFor=minutes=>{
+      if(!last||contiguous<minutes+1||lastIndex<minutes)return null;
+      const prior=priceRows[lastIndex-minutes];
+      if(!prior||last.time-prior.time!==minutes*TABDEAL_LIVE_WATCH_POLICY.barIntervalMs)return null;
+      for(let index=lastIndex-minutes+1;index<=lastIndex;index++){
+        if(priceRows[index].time-priceRows[index-1].time!==TABDEAL_LIVE_WATCH_POLICY.barIntervalMs)return null;
+      }
+      return (Number(last.price)/Number(prior.price)-1)*10_000;
+    };
+    const oneMinuteReturnBps=returnFor(1);
+    const fiveMinuteReturnBps=returnFor(5);
+    const fifteenMinuteReturnBps=returnFor(15);
+    const thirtyMinuteReturnBps=returnFor(30);
+    const sixtyMinuteReturnBps=returnFor(60);
+    const lastBar=bars.at(-1)||null;
+    const latestBarAgeMs=lastBar
+      ?nowMs-(Number(lastBar.time)+TABDEAL_LIVE_WATCH_POLICY.barIntervalMs):null;
+    const latestBarFresh=Number.isFinite(latestBarAgeMs)&&
+      latestBarAgeMs>=-TABDEAL_LIVE_WATCH_POLICY.barIntervalMs&&
+      latestBarAgeMs<=TABDEAL_LIVE_WATCH_POLICY.maximumLatestBarAgeMs;
+    const book=books[symbol]||null;
+    const bookAgeMs=book?nowMs-Number(book.receivedAtMs):null;
+    const freshBook=Boolean(book&&Number.isFinite(bookAgeMs)&&bookAgeMs>=0&&
+      bookAgeMs<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs);
+    const marketRulesReady=market.marketRulesReady===true&&positive(market.minNotional);
+    const marketOrderRulesReady=market.marketOrderRulesReady===true;
+    const quoteUnitVerified=market.quoteUnitVerified===true;
+    const activeSpot=(market.active===true&&market.spotPermission!==false)||
+      (market.active===undefined&&(market.status===undefined||market.status==="TRADING")&&
+       market.isSpotTradingAllowed!==false&&
+       (!Array.isArray(market.permissions)||market.permissions.includes("SPOT")));
+    const duplicateSymbol=market.duplicateSymbolMetadata===true;
+    let quoteToUsdtRate=quote==="USDT"?1:null;
+    let quoteBridgeReady=quote==="USDT";
+    let quoteBridgeSpreadBps=null,quoteBridgeAgeMs=null;
+    if(quote==="IRT"){
+      quoteToUsdtRate=fxBridgeReady?Number(fxBook.midPrice):null;
+      quoteBridgeReady=fxBridgeReady;
+      quoteBridgeSpreadBps=Number.isFinite(fxSpread)?fxSpread:null;
+      quoteBridgeAgeMs=Number.isFinite(fxAge)?fxAge:null;
+    }else if(quote==="BTC"){
+      const btcBook=books.BTCUSDT;
+      const btcAge=nowMs-Number(btcBook?.receivedAtMs);
+      quoteToUsdtRate=btcBook&&positive(btcBook.midPrice)&&btcAge>=0&&
+        btcAge<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs?Number(btcBook.midPrice):null;
+      quoteBridgeReady=positive(quoteToUsdtRate);
+      quoteBridgeAgeMs=Number.isFinite(btcAge)?btcAge:null;
+      quoteBridgeSpreadBps=Number.isFinite(Number(btcBook?.spreadBps))?Number(btcBook.spreadBps):null;
+    }else if(quote!=="USDT"){
+      quoteBridgeReady=false;
+    }
+    const spreadBps=book&&Number.isFinite(Number(book.spreadBps))?Number(book.spreadBps):null;
+    const bidDepth=book&&positive(book.bidDepthTop5Quote)?Number(book.bidDepthTop5Quote):null;
+    const askDepth=book&&positive(book.askDepthTop5Quote)?Number(book.askDepthTop5Quote):null;
+    const minimumDepthQuote=positive(quoteToUsdtRate)
+      ?TABDEAL_LIVE_WATCH_POLICY.minimumTopFiveDepthUsdt/quoteToUsdtRate:null;
+    const spreadGatePassed=freshBook&&spreadBps!==null&&
+      spreadBps<=TABDEAL_LIVE_WATCH_POLICY.maximumSpreadBps;
+    const bidDepthGatePassed=freshBook&&minimumDepthQuote!==null&&
+      bidDepth!==null&&bidDepth>=minimumDepthQuote;
+    const askDepthGatePassed=freshBook&&minimumDepthQuote!==null&&
+      askDepth!==null&&askDepth>=minimumDepthQuote;
+    const quoteBridgeGatePassed=quoteBridgeReady;
+    const bookQualityGatePassed=freshBook&&spreadGatePassed&&bidDepthGatePassed&&
+      askDepthGatePassed&&quoteBridgeGatePassed&&quoteUnitVerified;
+    const blockers=[];
+    for(const blocker of Array.isArray(market.evaluationBlockers)?market.evaluationBlockers:[]){
+      if(!blockers.includes(blocker))blockers.push(blocker);
+    }
+    if(!activeSpot&&!blockers.includes("market_not_active_spot"))blockers.push("market_not_active_spot");
+    if(duplicateSymbol&&!blockers.includes("duplicate_symbol_metadata"))blockers.push("duplicate_symbol_metadata");
+    if(!market.watchEligible&&market.evaluationBlockers?.includes("subscription_capacity_not_selected"))
+      blockers.push("subscription_capacity_not_selected");
+    if(!bars.length)blockers.push("minute_history_missing");
+    else if(contiguous<2)blockers.push("insufficient_contiguous_history");
+    if(!latestBarFresh)blockers.push("latest_minute_bar_stale_or_missing");
+    if(!freshBook)blockers.push(book?"order_book_stale":"order_book_missing");
+    if(!marketRulesReady)blockers.push("market_rules_unavailable");
+    // MARKET_LOT_SIZE is an execution prerequisite, not a discovery filter.
+    if(!quoteUnitVerified)blockers.push("quote_unit_unverified");
+    if(!quoteBridgeGatePassed)blockers.push(quote==="IRT"
+      ?"usdt_irt_bridge_unavailable_or_stale":quote==="BTC"
+        ?"btc_usdt_bridge_unavailable_or_stale":"quote_unit_conversion_unavailable");
+    if(!spreadGatePassed)blockers.push(spreadBps===null?"spread_unavailable":"spread_above_discovery_gate");
+    if(!bidDepthGatePassed)blockers.push("bid_depth_below_discovery_gate");
+    if(!askDepthGatePassed)blockers.push("ask_depth_below_discovery_gate");
+    const volatility5mBps=contiguous>=6
+      ?realizedVolatilityBps(priceRows.slice(-6).map(row=>({price:row.price}))):null;
+    const baseline25mBps=contiguous>=31
+      ?realizedVolatilityBps(priceRows.slice(-31,-5).map(row=>({price:row.price}))):null;
+    const breakoutReference=contiguous>=6
+      ?Math.max(...priceRows.slice(-6,-1).map(row=>Number(row.price))):null;
+    const fiveMinuteBreakoutBps=positive(breakoutReference)&&last
+      ?(Number(last.price)/breakoutReference-1)*10_000:null;
+    const volatilityExpansionRatio=positive(baseline25mBps)&&positive(volatility5mBps)
+      ?volatility5mBps/(baseline25mBps*Math.sqrt(5/25)):null;
+    const signalDetails=[];
+    const addSignal=(family,strength)=>{
+      if(!Number.isFinite(Number(strength))||signalDetails.some(row=>row.family===family))return;
+      signalDetails.push({family,signalStrengthBps:Number(strength)});
+    };
+    // These are intentionally permissive observation triggers, not execution
+    // thresholds. A small or early move must remain visible for ranking.
+    if(Number.isFinite(oneMinuteReturnBps)&&Number.isFinite(fiveMinuteReturnBps)&&
+       oneMinuteReturnBps>=TABDEAL_LIVE_WATCH_POLICY.minimumMicroMomentum1mBps&&
+       fiveMinuteReturnBps>=TABDEAL_LIVE_WATCH_POLICY.minimumMicroMomentum5mBps){
+      addSignal("micro_momentum_1m_5m",Math.max(oneMinuteReturnBps,fiveMinuteReturnBps));
+    }
+    if(Number.isFinite(oneMinuteReturnBps)&&Number.isFinite(fiveMinuteReturnBps)&&
+       oneMinuteReturnBps>0&&fiveMinuteReturnBps>=TABDEAL_LIVE_WATCH_POLICY.minimumEarlyRecovery5mBps&&
+       (fifteenMinuteReturnBps===null||fifteenMinuteReturnBps>=-100)){
+      addSignal("early_recovery_1m_5m",Math.max(oneMinuteReturnBps,fiveMinuteReturnBps));
+    }
+    if(Number.isFinite(oneMinuteReturnBps)&&Number.isFinite(fiveMinuteBreakoutBps)&&
+       oneMinuteReturnBps>0&&fiveMinuteBreakoutBps>=5){
+      addSignal("micro_breakout_5m",fiveMinuteBreakoutBps);
+    }
+    if(Number.isFinite(oneMinuteReturnBps)&&Number.isFinite(fiveMinuteReturnBps)&&
+       Number.isFinite(fifteenMinuteReturnBps)&&oneMinuteReturnBps>0&&
+       fiveMinuteReturnBps>0&&fifteenMinuteReturnBps>=TABDEAL_LIVE_WATCH_POLICY.minimumSoftMomentum15mBps){
+      addSignal("soft_momentum_15m",fifteenMinuteReturnBps);
+    }
+    const metrics={oneMinuteReturnBps,fiveMinuteReturnBps,fifteenMinuteReturnBps,
+      thirtyMinuteReturnBps,sixtyMinuteReturnBps,fiveMinuteBreakoutBps,
+      volatility5mBps,baseline25mBps,volatilityExpansionRatio};
+    const roundTripFrictionBps=spreadBps===null
+      ?2*(Number(feeBpsPerOrder)+Number(slippageBpsPerOrder))
+      :2*(Number(feeBpsPerOrder)+Number(slippageBpsPerOrder))+spreadBps;
+    const executionReadiness={
+      activeSpot,duplicateSymbolMetadata:duplicateSymbol,
+      freshBook,latestBarFresh,marketRulesReady,marketOrderRulesReady,
+      quoteUnitVerified,quoteBridgeReady:quoteBridgeGatePassed,
+      spreadGatePassed,bidDepthGatePassed,askDepthGatePassed,
+      bookQualityGatePassed,blockedReasons:[...new Set(blockers)]
+    };
+    const evaluation={
+      symbol,asset:base,baseAsset:base,quoteAsset:quote,
+      quoteUnit:aligned.comparisonQuoteAsset||quote,
+      quoteUnitVerified,
+      status:signalDetails.length?"signal_detected":
+        (Number.isFinite(oneMinuteReturnBps)||Number.isFinite(fiveMinuteReturnBps)||
+         Number.isFinite(fifteenMinuteReturnBps)?"evaluated_no_signal":
+         (bars.length?"history_warming_up":"awaiting_market_history")),
+      evaluationIncluded:true,
+      watchEligible:market.watchEligible===true,
+      marketStatus:market.status??"UNKNOWN",
+      activeSpot,
+      duplicateSymbolMetadata:duplicateSymbol,
+      historyBarCount:bars.length,
+      alignedBarCount:priceRows.length,
+      contiguousAlignedBars:contiguous,
+      latestPrice:last?.price??null,
+      latestBarAgeMs:Number.isFinite(latestBarAgeMs)?latestBarAgeMs:null,
+      bookAgeMs:Number.isFinite(bookAgeMs)?bookAgeMs:null,
+      spreadBps,bidDepthTop5Quote:bidDepth,askDepthTop5Quote:askDepth,
+      minimumDepthTop5Quote:minimumDepthQuote,
+      quoteToUsdtRate,quoteBridgeReady,quoteBridgeAgeMs,quoteBridgeSpreadBps,
+      marketRulesReady,marketOrderRulesReady,
+      metrics,signalFamilies:signalDetails.map(row=>row.family),signalDetails,
+      marketQualityStatus:bookQualityGatePassed?"book_quality_passed":"blocked_book_quality",
+      executionReadiness,blockers:[...new Set(blockers)],
+      signalBasis:"tabdeal_orderbook_mid_price_1m",
+      requiresActualTradeTapeConfirmation:signalDetails.length>0,
+      tradeAuthorized:false
+    };
+    evaluations.push(evaluation);
+    for(const signal of signalDetails){
+      const candidate={
+        family:signal.family,symbol,asset:base,quoteUnit:evaluation.quoteUnit,
+        quoteUnitVerified,classification:quoteUnitVerified
+          ?"provisional_multi_family_watch_candidate":"observation_only_unverified_quote_unit",
+        marketQualityStatus:evaluation.marketQualityStatus,
+        executionReadiness,
+        signalStrengthBps:signal.signalStrengthBps,
+        recentMoveToCostRatioHistoricalOnly:signal.signalStrengthBps/Math.max(1,roundTripFrictionBps),
+        estimatedRoundTripFrictionBps:roundTripFrictionBps,
+        spreadBps,oneMinuteReturnBps,fiveMinuteReturnBps,fifteenMinuteReturnBps,
+        thirtyMinuteReturnBps,sixtyMinuteReturnBps,breakoutAbove15mHighBps:fiveMinuteBreakoutBps,
+        volatilityExpansionRatio,
+        signalBasis:"tabdeal_orderbook_mid_price_1m",
+        requiresActualTradeTapeConfirmation:true,tradeAuthorized:false,
+        blockedReasons:evaluation.blockers
+      };
+      if(quoteUnitVerified)verifiedCandidates.push(candidate);
+      else observationOnlyCandidates.push(candidate);
+    }
+  }
+  evaluations.sort((a,b)=>
+    a.quoteAsset.localeCompare(b.quoteAsset)||a.asset.localeCompare(b.asset)||
+    a.symbol.localeCompare(b.symbol)
+  );
+  return {evaluations,verifiedCandidates,observationOnlyCandidates};
+}
+
 export function evaluateTabdealRelativeWatch({
   state,markets,nowMs=Date.now(),feeBpsPerOrder=TABDEAL_LIVE_WATCH_POLICY.provisionalFeeBpsPerOrder,
   slippageBpsPerOrder=TABDEAL_LIVE_WATCH_POLICY.provisionalSlippageBpsPerOrder
@@ -496,6 +814,10 @@ export function evaluateTabdealRelativeWatch({
     fail("tabdeal_live_watch_evaluation_input_invalid");
   }
   const historyReadiness=buildHistoryReadiness({markets,state,nowMs});
+  const marketEvaluationResult=buildPermissiveMarketEvaluations({
+    markets,state,nowMs,feeBpsPerOrder,slippageBpsPerOrder
+  });
+  const marketEvaluations=marketEvaluationResult.evaluations;
   const marketBySymbol=new Map(markets.map(row=>[String(row.symbol).toUpperCase(),row]));
   const btcMarket=marketBySymbol.get("BTCUSDT");
   const btcBars=state.barsBySymbol?.BTCUSDT||[];
@@ -504,7 +826,9 @@ export function evaluateTabdealRelativeWatch({
   for(const market of markets){
     const symbol=String(market.symbol).toUpperCase();
     const base=String(market.baseAsset).toUpperCase();
-    if(base==="USDT"||TABDEAL_LIVE_WATCH_POLICY.excludedBaseAssets.includes(base))continue;
+    // Stablecoins and bridge assets remain in the comparison universe too.
+    // They may be poor trade targets, but they are not removed from evaluation.
+    if(TABDEAL_LIVE_WATCH_POLICY.excludedBaseAssets.includes(base))continue;
     const bars=state.barsBySymbol?.[symbol]||[];
     if(bars.length<TABDEAL_LIVE_WATCH_POLICY.minimumBarsForCandidate)continue;
     const aligned=alignedPriceRows(symbol,market,state.barsBySymbol,btcBars);
@@ -627,8 +951,8 @@ export function evaluateTabdealRelativeWatch({
   const groupResults=[];
   const candidates=[];
   const observationOnlyCandidates=[];
-  const discoveryCandidates=[];
-  const observationOnlyDiscoveryCandidates=[];
+  const discoveryCandidates=[...marketEvaluationResult.verifiedCandidates];
+  const observationOnlyDiscoveryCandidates=[...marketEvaluationResult.observationOnlyCandidates];
   const warmingGroups=[];
   for(const [quoteUnit,rows] of grouped){
     if(rows.length<5){
@@ -817,6 +1141,11 @@ export function evaluateTabdealRelativeWatch({
       observationOnlyCandidates.length||boundedObservationOnlyDiscovery.length?"observation_only_candidates":
       anyWarm?"no_provisional_relative_value_candidate":"warming_up",
     availableAssets:latestRows.length,
+    evaluatedMarketCount:marketEvaluations.length,
+    marketsWithUsablePriceAction:marketEvaluations.filter(row=>Number.isFinite(row.metrics?.oneMinuteReturnBps)).length,
+    marketsWithSignalCandidates:marketEvaluations.filter(row=>row.signalFamilies.length>0).length,
+    marketsAwaitingHistory:marketEvaluations.filter(row=>row.status==="awaiting_market_history"||row.status==="history_warming_up").length,
+    marketsWithBlockedQuality:marketEvaluations.filter(row=>row.marketQualityStatus!=="book_quality_passed").length,
     requiredAssetsPerQuoteGroup:5,
     crossSectionMedianReturnBps:groupResults.length===1?groupResults[0].crossSectionMedianReturnBps:null,
     strongestIllustrativeSource:primary?.sourceAsset??null,
@@ -837,6 +1166,17 @@ export function evaluateTabdealRelativeWatch({
       a.comparisonQuoteAsset.localeCompare(b.comparisonQuoteAsset)||
       a.relativeUnderperformanceBps-b.relativeUnderperformanceBps
     ),
+    marketEvaluations,
+    evaluationCoverage:{
+      inputMarketCount:markets.length,
+      evaluatedMarketCount:marketEvaluations.length,
+      complete:marketEvaluations.length===markets.length,
+      marketsWithSignals:marketEvaluations.filter(row=>row.signalFamilies.length>0).length,
+      marketsWaitingForHistory:marketEvaluations.filter(row=>row.status==="awaiting_market_history"||row.status==="history_warming_up").length,
+      marketsWithStaleOrMissingBooks:marketEvaluations.filter(row=>row.executionReadiness.freshBook!==true).length,
+      marketsWithIncompleteRules:marketEvaluations.filter(row=>row.executionReadiness.marketRulesReady!==true).length,
+      observationOnlyUnverifiedQuoteMarkets:marketEvaluations.filter(row=>row.quoteUnitVerified!==true).length
+    },
     feeAssumptionBpsPerOrder:Number(feeBpsPerOrder),
     slippageAssumptionBpsPerOrder:Number(slippageBpsPerOrder),
     tradeAuthorized:false,
@@ -850,7 +1190,9 @@ export function evaluateTabdealRelativeWatch({
       "The deployed Worker Paper ledger is still USDT-only. IRT candidates must remain out of that ledger until an independent Toman-denominated Paper ledger and execution-grade capture path are deployed.",
       "Multi-family candidates are based on one-minute order-book midpoint bars, not executed trades; their move-to-cost ratios are historical window diagnostics, not expected returns.",
       "Each multi-family candidate requires a fresh Tabdeal trade-tape confirmation and execution-grade local book reconciliation before any Paper or live qualification.",
-      "Wide spreads, thin two-sided depth and a missing/stale USDTIRT bridge are retained as explicit discovery blockers; they prevent liquidity qualification and never authorize an order.",
+      "Every valid exchangeInfo market row is retained in marketEvaluations, including inactive/non-Spot, unknown-quote, warming, stale-book and incomplete-rule rows; blockers annotate rather than erase the market.",
+      "Permissive micro-momentum and early-recovery triggers are watch-only signals. They are intentionally more sensitive than trade qualification and must be confirmed by executed trades and actual costs.",
+      "Wide spreads, thin two-sided depth and a missing/stale USDTIRT bridge are retained as explicit discovery blockers; they prevent execution qualification and never authorize an order.",
       "The 60-minute and breakout families require sufficient uninterrupted rolling history; they remain unavailable during warm-up.",
       "A live switch requires a separate two-leg execution preflight and order reconciliation."
     ]
@@ -883,12 +1225,18 @@ export function buildTabdealPointInTimeMarketSnapshot({
       symbol,baseAsset:market.baseAsset,quoteAsset:market.quoteAsset,
       marketStatus:market.status,
       isSpotTradingAllowed:market.isSpotTradingAllowed===true,
+      spotPermission:market.spotPermission===true,
+      active:market.active===true,
       quoteUnitVerified:market.quoteUnitVerified===true,
       minQty:market.minQty??null,maxQty:market.maxQty??null,
       stepSize:market.stepSize??null,minNotional:market.minNotional??null,
       tickSize:market.tickSize??null,
       marketRulesReady:market.marketRulesReady===true,
-      selectedForWatch:true,
+      marketOrderRulesReady:market.marketOrderRulesReady===true,
+      duplicateSymbolMetadata:market.duplicateSymbolMetadata===true,
+      evaluationIncluded:true,
+      evaluationBlockers:Array.isArray(market.evaluationBlockers)?market.evaluationBlockers:[],
+      selectedForWatch:market.watchEligible===true,
       bookEvidence:book?{
         eventTimeMs:book.eventTimeMs!==null&&book.eventTimeMs!==undefined&&Number.isSafeInteger(Number(book.eventTimeMs))?Number(book.eventTimeMs):null,
         receivedAtMs:book.receivedAtMs!==null&&book.receivedAtMs!==undefined&&Number.isSafeInteger(Number(book.receivedAtMs))?Number(book.receivedAtMs):null,
@@ -919,6 +1267,35 @@ export function buildTabdealPointInTimeMarketSnapshot({
     relativeZScore:finite(row.relativeZScore)?Number(row.relativeZScore):null,
     estimatedSwitchFrictionBps:finite(row.estimatedSwitchFrictionBps)?Number(row.estimatedSwitchFrictionBps):null,
     spreadBps:row.spreadBps??null,topFiveDepth:row.topFiveDepth??null
+  });
+  const cleanMarketEvaluation=row=>({
+    symbol:row.symbol??null,asset:row.asset??null,baseAsset:row.baseAsset??null,
+    quoteAsset:row.quoteAsset??null,quoteUnit:row.quoteUnit??null,
+    quoteUnitVerified:row.quoteUnitVerified===true,
+    status:row.status??"unknown",evaluationIncluded:row.evaluationIncluded===true,
+    watchEligible:row.watchEligible===true,marketStatus:row.marketStatus??null,
+    activeSpot:row.activeSpot===true,duplicateSymbolMetadata:row.duplicateSymbolMetadata===true,
+    historyBarCount:Number(row.historyBarCount)||0,alignedBarCount:Number(row.alignedBarCount)||0,
+    contiguousAlignedBars:Number(row.contiguousAlignedBars)||0,
+    latestPrice:finiteOrNull(row.latestPrice),latestBarAgeMs:finiteOrNull(row.latestBarAgeMs),
+    bookAgeMs:finiteOrNull(row.bookAgeMs),spreadBps:finiteOrNull(row.spreadBps),
+    bidDepthTop5Quote:finiteOrNull(row.bidDepthTop5Quote),
+    askDepthTop5Quote:finiteOrNull(row.askDepthTop5Quote),
+    minimumDepthTop5Quote:finiteOrNull(row.minimumDepthTop5Quote),
+    marketRulesReady:row.marketRulesReady===true,marketOrderRulesReady:row.marketOrderRulesReady===true,
+    metrics:isRecord(row.metrics)?{
+      oneMinuteReturnBps:finiteOrNull(row.metrics.oneMinuteReturnBps),
+      fiveMinuteReturnBps:finiteOrNull(row.metrics.fiveMinuteReturnBps),
+      fifteenMinuteReturnBps:finiteOrNull(row.metrics.fifteenMinuteReturnBps),
+      thirtyMinuteReturnBps:finiteOrNull(row.metrics.thirtyMinuteReturnBps),
+      sixtyMinuteReturnBps:finiteOrNull(row.metrics.sixtyMinuteReturnBps),
+      fiveMinuteBreakoutBps:finiteOrNull(row.metrics.fiveMinuteBreakoutBps),
+      volatilityExpansionRatio:finiteOrNull(row.metrics.volatilityExpansionRatio)
+    }:null,
+    signalFamilies:Array.isArray(row.signalFamilies)?row.signalFamilies:[],
+    blockers:Array.isArray(row.blockers)?row.blockers:[],
+    marketQualityStatus:row.marketQualityStatus??null,
+    tradeAuthorized:false
   });
   const cleanDiscoveryCandidate=row=>({
     family:row.family??null,symbol:row.symbol??null,asset:row.asset??null,
@@ -964,18 +1341,30 @@ export function buildTabdealPointInTimeMarketSnapshot({
     },
     coverage:{
       totalExchangeInfoMarkets:Number(universe.totalExchangeInfoMarkets)||0,
+      totalEvaluationMarkets:Number(universe.totalEvaluationMarkets)||markets.length,
+      distinctBaseAssetCount:Number(universe.distinctBaseAssetCount)||0,
+      distinctQuoteAssetCount:Number(universe.distinctQuoteAssetCount)||0,
+      distinctCurrencyCount:Number(universe.distinctCurrencyCount)||0,
       activeSupportedSpotMarkets:Number(universe.activeSupportedSpotMarkets)||0,
-      selectedMarketCount:Number(universe.selectedMarketCount)||markets.length,
+      selectedMarketCount:Number(universe.selectedMarketCount)||0,
       omittedBySafetyCap:Number(universe.omittedBySafetyCap)||0,
       completeSelectedUniverse:Number(universe.omittedBySafetyCap||0)===0&&
-        markets.length===Number(universe.selectedMarketCount),
+        Number(universe.selectedMarketCount)===Number(universe.activeSupportedSpotMarkets),
+      evaluationMarketCount:markets.length,
+      completeEvaluationUniverse:markets.length===Number(universe.totalEvaluationMarkets),
+      currencies:Array.isArray(universe.currencies)?universe.currencies:[],
       quoteAssets:Array.isArray(universe.quoteAssets)?universe.quoteAssets:[],
       unverifiedQuoteAssets:Array.isArray(universe.unverifiedQuoteAssets)?universe.unverifiedQuoteAssets:[],
       excluded:universe.excluded??{}
     },
-    evaluation:evaluation?{
+        evaluation:evaluation?{
       status:evaluation.status??"unknown",
       availableAssets:Number(evaluation.availableAssets)||0,
+      evaluatedMarketCount:Number(evaluation.evaluatedMarketCount)||0,
+      evaluationCoverage:evaluation.evaluationCoverage??null,
+      marketEvaluationCount:Array.isArray(evaluation.marketEvaluations)?evaluation.marketEvaluations.length:0,
+      marketEvaluations:Array.isArray(evaluation.marketEvaluations)
+        ?evaluation.marketEvaluations.map(cleanMarketEvaluation):[],
       candidateCount:Array.isArray(evaluation.candidates)?evaluation.candidates.length:0,
       observationOnlyCandidateCount:Array.isArray(evaluation.observationOnlyCandidates)
         ?evaluation.observationOnlyCandidates.length:0,
@@ -1051,7 +1440,7 @@ export function summarizeTabdealLiveWatch({
       retainedBarsPerSymbol:TABDEAL_LIVE_WATCH_POLICY.retainedBars,
       symbolsWithMinuteHistory:Object.keys(state.barsBySymbol||{}).length,
       restoredSymbols:Number(state.historyRestoredSymbols)||0,
-      readiness:buildHistoryReadiness({markets:universe.markets,state,nowMs})
+      readiness:buildHistoryReadiness({markets:universe.evaluationMarkets||universe.markets,state,nowMs})
     },
     safety:{publicWebsocketOnly:true,privateCredentialsUsed:false,accountDataRead:false,
       privateEndpointsUsed:false,exchangeOrdersPlaced:0,fundsMoved:false,

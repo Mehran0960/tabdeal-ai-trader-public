@@ -117,6 +117,10 @@ test("scans IRT and USDT as separate quote groups and gates IRT depth through fr
   assert.ok(result.statusLimitations.some(row=>row.includes("Iranian Toman")));
   assert.ok(result.statusLimitations.some(row=>row.includes("never reads or publishes account balances")));
   assert.ok(result.statusLimitations.some(row=>row.includes("40 bps per side")));
+  const stableBridge=result.marketEvaluations.find(row=>row.symbol==="USDTIRT");
+  assert.ok(stableBridge);
+  assert.equal(stableBridge.asset,"USDT");
+  assert.equal(stableBridge.status,"awaiting_market_history");
   assert.equal(result.tradeAuthorized,false);
 });
 
