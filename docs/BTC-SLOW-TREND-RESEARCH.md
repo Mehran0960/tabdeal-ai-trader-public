@@ -27,6 +27,21 @@ The current tournament showed a repeated economic problem: strategies with many 
 - The base fee uses the latest read-only account observation; slippage remains an assumption.
 - The system explicitly reports whether the strategy is data-ready. It never submits orders, changes Paper balances, or moves funds.
 
+
+## Recorded result — 2026-11-30
+
+The full tournament run `46392092321` completed and wrote this result into `btcSlowTrendResearch`.
+
+| Cost case | Fee / side | Slippage / side | Net OOS return | Max drawdown | Completed round trips | Average hold |
+|---|---:|---:|---:|---:|---:|---:|
+| Base | 40 bps | 10 bps | -1.13% | 3.43% | 1 | 62.5 days |
+| Moderate | 50 bps | 25 bps | -1.23% | 3.42% | 1 | 62.5 days |
+| Severe | 75 bps | 50 bps | -1.41% | 3.39% | 1 | 62.5 days |
+
+The base-case 20%-allocated BTC buy-and-hold comparator returned -4.61%; the filter therefore lost less by staying in cash longer, but still lost money. Its only completed round trip was a losing trade. The result is **not** evidence of income, a stable positive expectancy or a promoted strategy.
+
+OOS period: 2026-04-24 to 2026-11-30 (1,321 completed 4h bars). The period had already been inspected for other strategy families, so it is not an untouched independent holdout. The test uses Binance historical candles rather than Tabdeal local fills/order-book replay. Decision: **do not start Paper or live execution from this historical result.**
+
 ## Promotion requirements
 
 Do not promote this historical screen to Paper or live execution. A future Paper implementation would first require a separate Tabdeal-local 4h candle stream built from verified trade-tape data, a durable position/fee ledger, restart reconciliation, exchange-filter validation, and risk sizing from trusted account state. Then it must pass a meaningful prospective sample with measured local spread, slippage and fees. The owner's standing BUY/SELL mandate does not waive these requirements.
