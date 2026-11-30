@@ -1,3 +1,16 @@
+## Strategy research refresh — 2026-11-30 17:36 UTC
+
+This is the newest strategy/research decision and supersedes earlier recommendations for promoting the long-horizon hypothesis.
+
+- Main commit: `27e8cb44a876315c96f0769fef77d50525863dc6`. Public Research CI run `46475066629` passed. Strategy tournament run `46475066430` passed its focused tests and completed its historical report.
+- The 4h international Spot strategy screen now uses the observed Tabdeal fee of 40 bps per side in its base case (plus 10 bps/side modeled slippage), with 50/25 and 75/50 bps stress cases. Run `46473908587` completed with **zero research-qualified candidates**.
+- The additional position strategy uses a 55-day breakout in a rising 200-day regime, a 20-day channel/200-day regime exit, and a 3×20-day **daily** Wilder ATR trailing stop. It has no fixed maximum holding time. The daily ATR is built from six completed 4h bars per UTC day; partial days do not leak into signal calculations.
+- Corrected long-horizon run `46475066430`: OOS (2026-02-09/10 to 2026-07-06) had zero entries in all five test symbols. The final holdout produced only three completed trades, all negative after base costs: BTCUSDT -0.184% portfolio return after 23.5 days, ETHUSDT -0.181% after 17 days, SOLUSDT -0.037% after 19.83 days. XRPUSDT and DOGEUSDT had no entries. Stress costs were also negative.
+- The first long-horizon run using a 4h-range proxy for daily ATR is superseded and invalid. The corrected final-20% holdout has now been inspected and is consumed; do not tune the strategy against it.
+- Neither the five-family tournament nor the low-turnover position hypothesis justifies Paper/live promotion. Historical Binance prices are not Tabdeal fills; prospective local data and actual execution costs remain necessary.
+
+**Current decision: keep automatic live trading disabled.** The current result does not create an income stream and must not be presented as one. Continue prospective local 4h evidence only; do not force signals or relax spread/depth/risk gates. No Worker deployment, D1 mutation, account read, order, cancellation, transfer or withdrawal was part of these research changes.
+
 ## Current verified production and forward evidence — 2026-11-30 10:25 UTC
 
 This block supersedes older snapshots below for current deployment and forward-Paper facts.
