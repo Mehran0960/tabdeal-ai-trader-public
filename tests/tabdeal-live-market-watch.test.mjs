@@ -100,6 +100,14 @@ test("rejects malformed or duplicate active Spot metadata",()=>{
   assert.equal(result.evaluationMarkets.length,2);
   assert.equal(result.universe.excluded.invalid,1);
   assert.equal(result.universe.excluded.duplicateSymbolMetadata,1);
+  const malformed=discoverTabdealSpotUniverse([
+    market("GOODUSDT","GOOD"),
+    {symbol:"BROKENUSDT",baseAsset:"BROKEN"}
+  ]);
+  assert.equal(malformed.evaluationMarkets.length,2);
+  assert.ok(malformed.evaluationMarkets.find(row=>row.symbol==="BROKENUSDT")
+    .evaluationBlockers.includes("market_identity_fields_invalid"));
+  assert.equal(malformed.markets.some(row=>row.symbol==="BROKENUSDT"),false);
 });
 
 test("evaluates every market and surfaces small early moves even when the book is missing",()=>{
