@@ -43,7 +43,7 @@ const average = values => values.length ? values.reduce((sum,value)=>sum+value,0
 const max = values => values.length ? Math.max(...values) : null;
 const min = values => values.length ? Math.min(...values) : null;
 
-function computePositionFeatures(candles) {
+export function computePositionFeatures(candles) {
   const count = candles.length;
   const closes = candles.map(row=>Number(row.close));
   const highs = candles.map(row=>Number(row.high));
@@ -419,6 +419,7 @@ export function runTabdealLongHorizonResearch({rows,nowMs=Date.now()}={}){
       costCases:TABDEAL_LONG_HORIZON_POLICY.costScenarios.map(row=>({...row,verifiedFee:true,slippageAssumption:true})),
       caveats:[
         "The discovery segment is warm-up/initial history only; this registered rule is not parameter-optimized on the OOS or holdout segment.",
+      "The trailing stop uses a true 20-day daily ATR from six closed 4h candles per UTC day; partial current-day ranges never enter the ATR and no daily lookahead is used.",
         "The final 20% holdout must remain untouched for future strategy changes; any change to the rule resets the holdout.",
         "Historical prices are Binance Spot candles, not Tabdeal fills, order books or liquidity. Local prospective Paper validation remains mandatory.",
         "A 40 bps per-side fee is the latest observed account commission; 10 bps base slippage is still an assumption.",
