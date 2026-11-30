@@ -10,9 +10,10 @@ export const INTERNATIONAL_RESEARCH_POLICY=Object.freeze({
   maximumWorstWindowDrawdownPct:1,minimumSevereStressReturnPct:1,maximumFdrQValue:0.05
 });
 export const INTERNATIONAL_COST_SCENARIOS=Object.freeze([
-  Object.freeze({id:"base",feeBpsPerSide:10,slippageBpsPerSide:10}),
-  Object.freeze({id:"moderate",feeBpsPerSide:20,slippageBpsPerSide:25}),
-  Object.freeze({id:"severe",feeBpsPerSide:35,slippageBpsPerSide:50})
+  // Match the latest verified Tabdeal account commission and stress it upward.
+  Object.freeze({id:"base",feeBpsPerSide:40,slippageBpsPerSide:10}),
+  Object.freeze({id:"moderate",feeBpsPerSide:50,slippageBpsPerSide:25}),
+  Object.freeze({id:"severe",feeBpsPerSide:75,slippageBpsPerSide:50})
 ]);
 export const INTERNATIONAL_STRATEGIES=Object.freeze(["ema-trend","donchian-breakout","rsi-mean-reversion"]);
 
