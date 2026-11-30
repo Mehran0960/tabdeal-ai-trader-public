@@ -182,7 +182,8 @@ export function discoverTabdealSpotUniverse(payload,{
   const sortMarkets=(a,b)=>
     (a.quoteAsset==="USDT"?0:a.quoteAsset==="IRT"?1:a.quoteAsset==="BTC"?2:3)-
       (b.quoteAsset==="USDT"?0:b.quoteAsset==="IRT"?1:b.quoteAsset==="BTC"?2:3)||
-    a.baseAsset.localeCompare(b.baseAsset)||a.symbol.localeCompare(b.symbol);
+    String(a.baseAsset??"").localeCompare(String(b.baseAsset??""))||
+    String(a.symbol??"").localeCompare(String(b.symbol??""));
   evaluationMarkets.sort(sortMarkets);
   const allActiveSpot=evaluationMarkets.filter(row=>row.watchEligible);
   const watchMarkets=allActiveSpot.slice(0,maxMarkets);
