@@ -28,6 +28,16 @@ export const STRATEGY_TOURNAMENT_POLICY = Object.freeze({
   meanReversionVwapDiscountFraction: 0.003,
   meanReversionSmaExitBars: 5,
   meanReversionMaximumHoldBars: 6,
+  // Slow dual-momentum candidate: one position, long-term cash filter and no forced exit.
+  dualMomentumSlowSmaBars: 1_200,
+  dualMomentumSlopeLookbackBars: 180,
+  dualMomentumFastReturnBars: 180,
+  dualMomentumSlowReturnBars: 540,
+  dualMomentumVolatilityBars: 180,
+  dualMomentumMinimumReturn30d: 0.02,
+  dualMomentumMinimumReturn90d: 0.05,
+  dualMomentumMinimumHoldBars: 180,
+  dualMomentumSwitchAdvantage: 0.20,
   windowBars: 30, minimumOosWindows: 20,
   minimumSwitches: 6, minimumOutperformanceWindowRatePct: 60,
   maximumDrawdownPct: 20, maximumFdrQValue: 0.05,
@@ -38,7 +48,8 @@ export const STRATEGY_FAMILIES = Object.freeze([
   Object.freeze({id:"momentum", name:"Cross-sectional momentum"}),
   Object.freeze({id:"hybrid", name:"Trend + relative-value hybrid"}),
   Object.freeze({id:"donchian_breakout", name:"Donchian channel breakout (55/20)"}),
-  Object.freeze({id:"mean_reversion_spot", name:"Bull-regime RSI(2)/VWAP mean reversion (Spot)"})
+  Object.freeze({id:"mean_reversion_spot", name:"Bull-regime RSI(2)/VWAP mean reversion (Spot)"}),
+  Object.freeze({id:"dual_momentum_cash_filter", name:"Slow dual momentum with BTC cash filter (Spot)"})
 ]);
 export const STRATEGY_TOURNAMENT_COSTS = Object.freeze([
   Object.freeze({id:"base", feeBpsPerOrder:40, slippageBpsPerOrder:10}),
@@ -76,6 +87,18 @@ function emaSeries(values,period) {
   for(let i=period;i<values.length;i++){
     current=alpha*values[i]+(1-alpha)*current;
     output[i]=current;
+  }
+  return output;
+}
+function smaSeries(values,period) {
+  const output=Array(values.length).fill(null);
+  if(values.length<period)return output;
+  let sum=0;
+  for(let i=0;i<period;i++)sum+=values[i];
+  output[period-1]=sum/period;
+  for(let i=period;i<values.length;i++){
+    sum+=values[i]-values[i-period];
+    output[i]=sum/period;
   }
   return output;
 }
@@ -241,6 +264,9 @@ function buildTournamentFeatures(history) {
     slow:emaSeries(closes[symbol],STRATEGY_TOURNAMENT_POLICY.trendSlowEmaBars),
     meanReversion:emaSeries(closes[symbol],STRATEGY_TOURNAMENT_POLICY.meanReversionTrendEmaBars)
   }]));
+  const dualMomentumSmas=Object.fromEntries(symbols.map(symbol=>[symbol,
+    smaSeries(closes[symbol],STRATEGY_TOURNAMENT_POLICY.dualMomentumSlowSmaBars)
+  ]));
   const relative=Object.fromEntries(symbols.map(symbol=>[symbol,Array(count).fill(null)]));
   const features=Array(count).fill(null),lookback=STRATEGY_TOURNAMENT_POLICY.relativeLookbackBars;
   for(let i=lookback;i<count;i++){
@@ -297,6 +323,33 @@ function buildTournamentFeatures(history) {
       ];
       const riskAdjustedMomentum=return60/Math.max((volatility30||0)*Math.sqrt(60),0.0001);
       const trendConfirmed=finite(fast)&&finite(slow)&&price[i]>slow&&fast>slow&&return12>0;
+      const dualMomentumSma200=dualMomentumSmas[symbol][i];
+      const priorDualMomentumSma200=dualMomentumSmas[symbol][
+        i-STRATEGY_TOURNAMENT_POLICY.dualMomentumSlopeLookbackBars
+      ];
+      const dualMomentumReturn30d=i>=STRATEGY_TOURNAMENT_POLICY.dualMomentumFastReturnBars
+        ?price[i]/price[i-STRATEGY_TOURNAMENT_POLICY.dualMomentumFastReturnBars]-1:null;
+      const dualMomentumReturn90d=i>=STRATEGY_TOURNAMENT_POLICY.dualMomentumSlowReturnBars
+        ?price[i]/price[i-STRATEGY_TOURNAMENT_POLICY.dualMomentumSlowReturnBars]-1:null;
+      const dualVolatilityReturns=[];
+      const dualVolatilityStart=i-STRATEGY_TOURNAMENT_POLICY.dualMomentumVolatilityBars+1;
+      if(dualVolatilityStart>=1){
+        for(let j=dualVolatilityStart;j<=i;j++){
+          dualVolatilityReturns.push(Math.log(price[j]/price[j-1]));
+        }
+      }
+      const dualMomentumVolatility30d=dualVolatilityReturns.length===
+        STRATEGY_TOURNAMENT_POLICY.dualMomentumVolatilityBars
+        ?sampleStd(dualVolatilityReturns):null;
+      const dualMomentumTrendConfirmed=finite(dualMomentumSma200)&&
+        finite(priorDualMomentumSma200)&&price[i]>dualMomentumSma200&&
+        dualMomentumSma200>priorDualMomentumSma200;
+      const dualMomentumScore=finite(dualMomentumReturn90d)&&
+        finite(dualMomentumVolatility30d)&&dualMomentumVolatility30d>EPS
+        ?dualMomentumReturn90d/
+          Math.max(dualMomentumVolatility30d*Math.sqrt(
+            STRATEGY_TOURNAMENT_POLICY.dualMomentumSlowReturnBars
+          ),0.0001):null;
 
       // Cutler RSI(2) uses only the last two completed close-to-close changes.
       const lastTwoChanges=[price[i-1]-price[i-2],price[i]-price[i-1]];
@@ -347,19 +400,42 @@ function buildTournamentFeatures(history) {
         meanReversionTrendConfirmed,
         meanReversionEntry,
         meanReversionExit,
-        meanReversionSmaExit:smaExit};
+        meanReversionSmaExit:smaExit,
+        dualMomentumSma200,
+        dualMomentumReturn30d,
+        dualMomentumReturn90d,
+        dualMomentumVolatility30d,
+        dualMomentumScore,
+        dualMomentumTrendConfirmed,
+        dualMomentumEligible:false};
       rawMomentum.push({symbol,value:riskAdjustedMomentum});
     }
     rawMomentum.sort((a,b)=>a.value-b.value||a.symbol.localeCompare(b.symbol));
     const ranks=new Map(rawMomentum.map((row,index)=>[row.symbol,rawMomentum.length<=1?0.5:index/(rawMomentum.length-1)]));
     const breadth=symbols.filter(symbol=>assets[symbol].trendConfirmed).length/symbols.length;
+    const dualMomentumBreadth=symbols.filter(symbol=>
+      assets[symbol].dualMomentumTrendConfirmed===true).length/symbols.length;
+    const btcBenchmark=assets.BTCUSDT;
+    // Stay in cash unless BTC itself is above a rising 200-day regime and at
+    // least half of the eligible universe confirms the same long-term trend.
+    const dualMomentumRiskOn=btcBenchmark?.dualMomentumTrendConfirmed===true&&
+      dualMomentumBreadth>=0.50;
     const medianReturn24=median(symbols.map(symbol=>assets[symbol].return24));
     for(const symbol of symbols){
+      const asset=assets[symbol];
+      asset.dualMomentumEligible=dualMomentumRiskOn&&
+        asset.dualMomentumTrendConfirmed===true&&
+        finite(asset.dualMomentumReturn30d)&&
+        asset.dualMomentumReturn30d>=STRATEGY_TOURNAMENT_POLICY.dualMomentumMinimumReturn30d&&
+        finite(asset.dualMomentumReturn90d)&&
+        asset.dualMomentumReturn90d>=STRATEGY_TOURNAMENT_POLICY.dualMomentumMinimumReturn90d&&
+        finite(asset.dualMomentumScore);
       assets[symbol].momentumRank=ranks.get(symbol);
       assets[symbol].hybridScore=0.60*assets[symbol].momentumRank+
         0.40*clamp((1-assets[symbol].relativeZ)/4,0,1);
     }
-    features[i]={assets,breadth,medianReturn24,riskOn:medianReturn24>0||breadth>=0.60};
+    features[i]={assets,breadth,medianReturn24,riskOn:medianReturn24>0||breadth>=0.60,
+      dualMomentumBreadth,dualMomentumRiskOn};
   }
   return {features,firstIndex};
 }
@@ -419,6 +495,34 @@ function chooseTarget(strategyId,featureRow,heldSymbol,heldBars) {
           ?"mean_reversion_exit_rotate":"mean_reversion_exit"};
     }
     return {target:heldSymbol,reason:"hold_mean_reversion_position"};
+  }else if(strategyId==="dual_momentum_cash_filter"){
+    if(featureRow.dualMomentumRiskOn!==true){
+      return {target:null,reason:"dual_momentum_btc_regime_risk_off"};
+    }
+    candidate=symbols.filter(symbol=>assets[symbol].dualMomentumEligible===true)
+      .sort((a,b)=>assets[b].dualMomentumScore-assets[a].dualMomentumScore||
+        a.localeCompare(b))[0]||null;
+    if(!heldSymbol){
+      return {target:candidate,reason:candidate
+        ?"dual_momentum_30d_90d_entry":"no_qualified_dual_momentum_asset"};
+    }
+    const held=assets[heldSymbol];
+    if(!held)return {target:candidate,reason:candidate
+      ?"dual_momentum_held_asset_missing_rotate":"dual_momentum_held_asset_missing_exit"};
+    if(held.dualMomentumEligible!==true){
+      return {target:candidate===heldSymbol?null:candidate,
+        reason:candidate&&candidate!==heldSymbol
+          ?"dual_momentum_trend_lost_rotate":"dual_momentum_trend_or_strength_lost"};
+    }
+    if(candidate&&candidate!==heldSymbol&&
+       heldBars>=STRATEGY_TOURNAMENT_POLICY.dualMomentumMinimumHoldBars&&
+       assets[candidate].dualMomentumScore>
+         held.dualMomentumScore+STRATEGY_TOURNAMENT_POLICY.dualMomentumSwitchAdvantage){
+      return {target:candidate,reason:"dual_momentum_leader_rotation"};
+    }
+    // No maximum holding period: keep the current asset while the long regime
+    // and both momentum horizons remain valid.
+    return {target:heldSymbol,reason:"hold_dual_momentum_position"};
   }else fail("tournament_strategy_not_allowlisted");
   if(!heldSymbol)return {target:candidate,reason:candidate?"qualified_entry":"no_qualified_asset"};
   const held=assets[heldSymbol],heldTrend=held?.trendConfirmed===true;
