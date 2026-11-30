@@ -503,7 +503,9 @@ export async function readTabdealDynamicWatchlist(env, {
 
   if (!refresh || refreshCoolingDown) {
     return {
-      status: cachedFresh ? "cached_fresh" : "core_only",
+      status: cachedFresh
+        ? (cached.symbols.length ? "cached_fresh" : "cached_no_candidates")
+        : "core_only",
       dynamicSymbols: cachedFresh ? [...cached.symbols] : [],
       symbols: buildTabdealPaperWatchlist(cachedFresh ? cached.symbols : []),
       generatedAtMs: cachedFresh ? cached.generatedAtMs : null,
@@ -531,7 +533,7 @@ export async function readTabdealDynamicWatchlist(env, {
     ).bind("active", JSON.stringify(payload), validated.generatedAtMs,
       validated.validUntilMs, nowMs).run();
     return {
-      status: "refreshed",
+      status: validated.status === "no_qualifying_dynamic_symbols" ? "refreshed_empty" : "refreshed",
       dynamicSymbols: [...validated.symbols],
       symbols: buildTabdealPaperWatchlist(validated.symbols),
       generatedAtMs: validated.generatedAtMs,
