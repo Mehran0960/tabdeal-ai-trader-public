@@ -438,7 +438,7 @@ function buildHistoryReadiness({markets,state,nowMs}) {
         bookAge<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs);
       const rulesReady=market.marketRulesReady===true&&positive(market.minNotional);
       const quoteVerified=market.quoteUnitVerified===true;
-      const marketEligible=(market.active===true||
+      const marketEligible=(market.active===true&&market.spotPermission!==false||
         (market.active===undefined&&(market.status===undefined||market.status==="TRADING")&&
          market.isSpotTradingAllowed!==false&&
          (!Array.isArray(market.permissions)||market.permissions.includes("SPOT"))))&&
@@ -620,7 +620,7 @@ function buildPermissiveMarketEvaluations({
     const marketRulesReady=market.marketRulesReady===true&&positive(market.minNotional);
     const marketOrderRulesReady=market.marketOrderRulesReady===true;
     const quoteUnitVerified=market.quoteUnitVerified===true;
-    const activeSpot=market.active===true||
+    const activeSpot=(market.active===true&&market.spotPermission!==false)||
       (market.active===undefined&&(market.status===undefined||market.status==="TRADING")&&
        market.isSpotTradingAllowed!==false&&
        (!Array.isArray(market.permissions)||market.permissions.includes("SPOT")));
