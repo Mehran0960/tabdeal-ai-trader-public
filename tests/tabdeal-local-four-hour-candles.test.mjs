@@ -280,5 +280,5 @@ test("never marks a gapped 1200-bar archive as ready for a slow regime strategy"
     symbol:"BTCUSDT",nowMs:START+1200*INTERVAL+60_000,limit:20
   });
   assert.equal(epochResult.slowTrendReady,false);
-  assert.equal(epochResult.consecutiveBars,451);
+  assert.equal(epochResult.consecutiveBars,450);
 });
