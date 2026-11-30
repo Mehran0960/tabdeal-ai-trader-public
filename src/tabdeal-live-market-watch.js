@@ -104,7 +104,7 @@ export function discoverTabdealSpotUniverse(payload,{
       excluded.invalid++;
       const placeholder={
         symbol:rawSymbol||"UNKNOWN_MARKET_"+index,
-        baseAsset:rawBase||null,quoteAsset:rawQuote||"UNKNOWN",
+        baseAsset:rawBase||null,quoteAsset:rawQuote||null,
         status:typeof market?.status==="string"?market.status:"UNKNOWN",
         isSpotTradingAllowed:false,spotPermission:false,active:false,
         quoteUnitVerified:false,quoteUnitKnown:false,
@@ -194,9 +194,12 @@ export function discoverTabdealSpotUniverse(payload,{
       row.evaluationBlockers.push("subscription_capacity_not_selected");
     }
   }
-  const distinctBaseAssets=[...new Set(evaluationMarkets.map(row=>row.baseAsset))].sort();
-  const distinctQuoteAssets=[...new Set(evaluationMarkets.map(row=>row.quoteAsset))].sort();
-  const currencies=[...new Set(evaluationMarkets.flatMap(row=>[row.baseAsset,row.quoteAsset]))].sort();
+  const distinctBaseAssets=[...new Set(evaluationMarkets.map(row=>row.baseAsset)
+    .filter(value=>typeof value==="string"&&value))].sort();
+  const distinctQuoteAssets=[...new Set(evaluationMarkets.map(row=>row.quoteAsset)
+    .filter(value=>typeof value==="string"&&value))].sort();
+  const currencies=[...new Set(evaluationMarkets.flatMap(row=>[row.baseAsset,row.quoteAsset])
+    .filter(value=>typeof value==="string"&&value))].sort();
   return {
     markets:watchMarkets,
     watchMarkets,
