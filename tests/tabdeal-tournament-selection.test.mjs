@@ -217,3 +217,42 @@ test("keeps the selection policy independent of external-exchange volume",()=>{
   assert.equal(TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumSymbols,20);
   assert.equal(TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars,2_000);
 });
+
+test("retains an explicit evaluation row for every manifest market, including thin or missing history",()=>{
+  const symbols=["READYUSDT","SHORTUSDT","MISSINGUSDT","WIDEUSDT","RULESUSDT"];
+  const rows=[
+    ...candleRows(["READYUSDT","WIDEUSDT","RULESUSDT"],2_001),
+    ...candleRows(["SHORTUSDT"],1_000)
+  ];
+  const markets=[
+    market("READYUSDT"),
+    market("SHORTUSDT"),
+    market("MISSINGUSDT"),
+    market("WIDEUSDT"),
+    market("RULESUSDT",{ready:false})
+  ];
+  const books=[
+    ...snapshots("READYUSDT"),
+    ...snapshots("WIDEUSDT",{spread:45}),
+    ...snapshots("RULESUSDT")
+  ];
+  const result=selectTabdealTournamentUniverse({
+    markets,candleRows:rows,bookSnapshots:books,nowMs:NOW
+  });
+  assert.equal(result.marketEvaluationCount,symbols.length);
+  assert.equal(result.marketEvaluationCoverage.totalMarkets,symbols.length);
+  assert.deepEqual(
+    result.marketEvaluations.map(row=>row.symbol).sort(),
+    [...symbols].sort()
+  );
+  const bySymbol=Object.fromEntries(result.marketEvaluations.map(row=>[row.symbol,row]));
+  assert.equal(bySymbol.READYUSDT.evaluationStatus,"qualified_for_tournament_selection");
+  assert.equal(bySymbol.SHORTUSDT.evaluationStatus,"awaiting_history");
+  assert.equal(bySymbol.SHORTUSDT.historyStatus,"warming_up");
+  assert.equal(bySymbol.MISSINGUSDT.evaluationStatus,"awaiting_history");
+  assert.equal(bySymbol.MISSINGUSDT.historyStatus,"unavailable_or_invalid");
+  assert.equal(bySymbol.WIDEUSDT.evaluationStatus,"blocked_wide_spread");
+  assert.equal(bySymbol.RULESUSDT.evaluationStatus,"blocked_market_rules");
+  assert.equal(bySymbol.MISSINGUSDT.evaluationIncluded,true);
+  assert.ok(bySymbol.MISSINGUSDT.blockers.includes("historical_data_missing_or_invalid"));
+});
