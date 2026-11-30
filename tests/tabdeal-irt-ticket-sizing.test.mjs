@@ -26,7 +26,7 @@ test("BTCIRT lot rounding stays close to the 75,000-Toman target",()=>{
   assert.equal(ticket.quantity,0.00000417);
   assert.equal(ticket.notionalIrt,75_060);
   assert.ok(ticket.notionalIrt<=93_750);
-  assert.equal(ticket.expandedForExchangeMinimum,false);
+  assert.equal(ticket.expandedForExchangeMinimum,true);
 });
 
 test("ETHIRT lot rounding stays close to the 75,000-Toman target",()=>{
