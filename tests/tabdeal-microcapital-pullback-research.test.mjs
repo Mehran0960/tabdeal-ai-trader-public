@@ -117,6 +117,9 @@ test("runs separate OOS and holdout simulations for the full five-symbol set and
   assert.equal(report.results[0].scenarios.length,3);
   assert.ok(report.results[0].scenarios[0].oos.tradeCount>=1);
   assert.ok(report.results[0].scenarios[0].holdout.tradeCount>=1);
+  assert.equal(report.results[0].scenarios[0].oos.trades[0].exitReason,
+    "initial_atr_stop_same_bar");
+  assert.equal(report.results[0].scenarios[0].oos.trades[0].holdDays,0);
   assert.equal(report.strategy.minimumExchangeNotionalApplied,false);
   assert.equal(report.promotion.paperAllowed,false);
   assert.equal(report.promotion.liveTradingAllowed,false);
