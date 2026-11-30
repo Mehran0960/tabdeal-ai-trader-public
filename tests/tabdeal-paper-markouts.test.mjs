@@ -35,7 +35,8 @@ function makePending({irt = false, targetMinutes = 0} = {}) {
     entry_observed_at_ms: ENTRY_AT,
     ...(irt ? {reference_notional_irt: 75_000} : {}),
     ...ALL_NULL_MARKOUTS,
-    ...resolved
+    ...resolved,
+    _testTargetMinutes: targetMinutes
   };
 }
 
@@ -59,10 +60,14 @@ function fakeDb({pending, lookup = () => ({
               async all() {
                 selects.push({sql, params});
                 if (sql.includes("FROM tabdeal_local_paper_signals ")) {
-                  return {results: [pending]};
+                  const isLong = sql.includes("markout_72h_close_price IS NULL");
+                  return {results: (isLong ? pending._testTargetMinutes >= 240
+                    : pending._testTargetMinutes < 240) ? [pending] : []};
                 }
                 if (sql.includes("FROM tabdeal_irt_local_paper_signals ")) {
-                  return {results: [pending]};
+                  const isLong = sql.includes("markout_72h_close_price IS NULL");
+                  return {results: (isLong ? pending._testTargetMinutes >= 240
+                    : pending._testTargetMinutes < 240) ? [pending] : []};
                 }
                 if (sql.includes("FROM tabdeal_spot_candles_1m")) {
                   const extra = lookup({sql, params});
@@ -96,31 +101,52 @@ function updateFor(db, suffix) {
   return db.updates.find(statement => statement.sql.includes("SET markout_" + suffix + "_candle_open_ms="));
 }
 
-test("records every horizon only in its own 15-minute observation window", async () => {
+test("records each short and long horizon from its own eligible queue", async () => {
   for (const [suffix, minutes] of HORIZONS) {
     const db = fakeDb({pending: makePending({targetMinutes: minutes})});
-    const nowMs = ENTRY_AT + minutes * 60_000 + 10 * 60_000;
+    const targetCloseMs = ENTRY_AT + minutes * 60_000;
+    const nowMs = targetCloseMs + 10 * 60_000;
+    const candles = minutes < 240 ? [{
+      minuteOpenMs: targetCloseMs - 60_000,
+      close: 101.25,
+      coverageStatus: "complete",
+      tradeCount: 1
+    }] : [];
     const result = await updateTabdealLocalPaperMarkouts(
       {DB: db.DB},
-      [],
+      candles,
       nowMs,
       "BTCUSDT"
     );
 
     assert.equal(result.resolvedMarkouts, 1, suffix);
     assert.deepEqual(updateSuffixes(db), [suffix]);
-    const queue = db.selects.find(row => row.sql.includes("FROM tabdeal_local_paper_signals "));
-    assert.match(queue.sql, /markout_72h_close_price IS NULL/);
-    assert.equal(queue.params[2], nowMs - (72 * 60 * 60_000 + 30 * 60_000));
+
+    const shortQueue = db.selects.find(row =>
+      row.sql.includes("FROM tabdeal_local_paper_signals ") &&
+      row.sql.includes("markout_60m_net_bps_fee10 IS NULL"));
+    const longQueue = db.selects.find(row =>
+      row.sql.includes("FROM tabdeal_local_paper_signals ") &&
+      row.sql.includes("markout_72h_close_price IS NULL"));
+    assert.ok(shortQueue);
+    assert.ok(longQueue);
+    assert.equal(shortQueue.params[2], nowMs - 80 * 60_000);
+    assert.equal(longQueue.params[2], nowMs - 80 * 60_000);
+    assert.equal(longQueue.params[3], nowMs - (72 * 60 * 60_000 + 30 * 60_000));
 
     const candleLookups = db.selects.filter(row => row.sql.includes("FROM tabdeal_spot_candles_1m"));
-    assert.equal(candleLookups.length, 1);
-    const lookup = candleLookups[0];
-    assert.ok(lookup.sql.includes("is_closed=1"));
-    assert.ok(lookup.sql.includes("coverage_status='complete'"));
-    assert.ok(lookup.sql.includes("trade_count>=1"));
-    assert.ok(lookup.sql.includes("ORDER BY minute_open_ms LIMIT 1"));
-    assert.equal(lookup.params[1], ENTRY_AT + minutes * 60_000 - 60_000);
+    if (minutes < 240) {
+      assert.equal(candleLookups.length, 0);
+    } else {
+      assert.equal(candleLookups.length, 1);
+      const lookup = candleLookups[0];
+      assert.ok(lookup.sql.includes("is_closed=1"));
+      assert.ok(lookup.sql.includes("coverage_status='complete'"));
+      assert.ok(lookup.sql.includes("trade_count>=1"));
+      assert.ok(lookup.sql.includes("ORDER BY minute_open_ms LIMIT 1"));
+      assert.equal(lookup.params[1], targetCloseMs - 60_000);
+      assert.equal(lookup.params[2], targetCloseMs + 15 * 60_000 - 60_000);
+    }
 
     const statement = updateFor(db, suffix);
     assert.ok(statement);
@@ -132,7 +158,8 @@ test("records every horizon only in its own 15-minute observation window", async
 test("IRT long-horizon markouts retain native Toman notional and the same fee schedule", async () => {
   for (const [suffix, minutes] of HORIZONS.filter(([, minutes]) => minutes >= 240)) {
     const db = fakeDb({pending: makePending({irt: true, targetMinutes: minutes})});
-    const nowMs = ENTRY_AT + minutes * 60_000 + 10 * 60_000;
+    const targetCloseMs = ENTRY_AT + minutes * 60_000;
+    const nowMs = targetCloseMs + 10 * 60_000;
     const result = await updateTabdealIrtLocalPaperMarkouts(
       {DB: db.DB},
       [],
@@ -142,7 +169,9 @@ test("IRT long-horizon markouts retain native Toman notional and the same fee sc
 
     assert.equal(result.resolvedMarkouts, 1, suffix);
     assert.deepEqual(updateSuffixes(db), [suffix]);
-    const queue = db.selects.find(row => row.sql.includes("FROM tabdeal_irt_local_paper_signals "));
+    const queue = db.selects.find(row =>
+      row.sql.includes("FROM tabdeal_irt_local_paper_signals ") &&
+      row.sql.includes("markout_72h_close_price IS NULL"));
     assert.ok(queue.sql.includes("reference_notional_irt"));
     assert.ok(queue.sql.includes("markout_72h_close_price IS NULL"));
     const statement = updateFor(db, suffix);
@@ -170,7 +199,7 @@ test("no-trade, unclosed or late candles never become markout prices", async () 
   assert.equal(result.resolvedMarkouts, 0);
   assert.equal(noTrade.updates.length, 0);
 
-  const late = fakeDb({pending});
+  const late = fakeDb({pending, lookup: () => null});
   const lateResult = await updateTabdealLocalPaperMarkouts(
     {DB: late.DB},
     [],
@@ -178,7 +207,7 @@ test("no-trade, unclosed or late candles never become markout prices", async () 
     "BTCUSDT"
   );
   assert.equal(lateResult.resolvedMarkouts, 0);
-  assert.equal(late.selects.filter(row => row.sql.includes("FROM tabdeal_spot_candles_1m")).length, 0);
+  assert.equal(late.selects.filter(row => row.sql.includes("FROM tabdeal_spot_candles_1m")).length, 1);
 });
 
 test("uses the current in-memory real-trade window without an extra D1 candle read", async () => {
