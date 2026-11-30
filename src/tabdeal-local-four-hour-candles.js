@@ -52,7 +52,7 @@ export function latestClosedTabdealFourHourWindow(nowMs=Date.now()){
   const closeMs=Math.floor(nowMs/FOUR_HOUR_MS)*FOUR_HOUR_MS;
   const openMs=closeMs-FOUR_HOUR_MS;
   if(openMs<=0)return null;
-  return {symbolWindowStartMs:openMs,windowOpenMs:openMs,windowCloseMs:closeMs};
+  return {windowOpenMs:openMs,windowCloseMs:closeMs};
 }
 
 /**
@@ -250,15 +250,15 @@ export async function readTabdealLocalFourHourHistory(env,{symbol,nowMs=Date.now
       "base_volume,quote_volume,trade_count,minute_count,trading_minute_count,no_trade_minute_count,"+
       "continuity_epoch,first_trade_time_ms,last_trade_time_ms,coverage_status "+
       "FROM tabdeal_spot_candles_4h WHERE symbol=? ORDER BY candle_open_ms DESC LIMIT ?"
-    ).bind(normalizedSymbol,limit).all()
+    ).bind(normalizedSymbol,SLOW_TREND_BARS).all()
   ]);
-  const candles=(rows.results||[]).reverse();
+  const historyRows=rows.results||[];
   let consecutiveBars=0;
-  for(let i=candles.length-1;i>=0;i--){
-    if(i<candles.length-1&&
-       Number(candles[i+1].candle_open_ms)-Number(candles[i].candle_open_ms)!==FOUR_HOUR_MS)break;
+  for(let i=0;i<historyRows.length;i++){
+    if(i>0&&Number(historyRows[i-1].candle_open_ms)-Number(historyRows[i].candle_open_ms)!==FOUR_HOUR_MS)break;
     consecutiveBars++;
   }
+  const candles=historyRows.slice(0,limit).reverse();
   const count=Number(summary?.candle_count||0);
   const latestCloseMs=summary?.latest_close_ms===null?null:Number(summary?.latest_close_ms);
   const latestAgeMs=latestCloseMs===null?null:nowMs-latestCloseMs;
