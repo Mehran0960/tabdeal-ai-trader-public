@@ -5,6 +5,7 @@ import readline from "node:readline";
 import path from "node:path";
 import {runStrategyFamilyTournament} from "../src/strategy-family-tournament.js";
 import {runTabdealBtcSlowTrendResearch} from "../src/tabdeal-btc-slow-trend-research.js";
+import {runTabdealLongHorizonResearch} from "../src/tabdeal-long-horizon-research.js";
 import {selectTabdealTournamentUniverse} from "../src/tabdeal-tournament-selection.js";
 import {parseStrategyHistoryJsonLine} from "../src/strategy-history-ingestion.js";
 
@@ -85,6 +86,7 @@ let report=runStrategyFamilyTournament({
 // Separate single-asset, low-turnover diagnostic. It is not part of the
 // existing tournament, does not alter its FDR gates, and cannot promote to Paper.
 report.btcSlowTrendResearch=runTabdealBtcSlowTrendResearch({rows,nowMs:Date.now()});
+report.longHorizonPositionResearch=runTabdealLongHorizonResearch({rows,nowMs:Date.now()});
 if(universeSelection){
   const historyCoverageSymbols=Array.isArray(universeSelection.historyCoverageSelectedSymbols)
     ?universeSelection.historyCoverageSelectedSymbols:[];
@@ -258,6 +260,29 @@ if(report.historyCoverageResearch?.results?.length){
       Number(row.maxDrawdownPct).toFixed(2)+"%; switches "+row.switchCount+
       "; q="+Number(row.fdrQValue).toFixed(4));
   }
+}
+if(report.longHorizonPositionResearch){
+  const research=report.longHorizonPositionResearch;
+  lines.push("","### Long-horizon position strategy (55-day breakout; no time stop)",
+    "- Status: "+research.status,
+    "- Holding rule: "+research.strategy.holdingPeriod,
+    "- Actual account fee model: 40 bps/side base; 50 and 75 bps/side stress cases");
+  for(const item of research.results||[]){
+    if(item.available!==true){
+      lines.push("- "+item.symbol+": not ready ("+item.reason+")");
+      continue;
+    }
+    const base=item.scenarios.find(row=>row.costScenario==="base");
+    const hold=base?.untouchedHoldout;
+    lines.push("- "+item.symbol+": OOS "+
+      Number(base?.oos?.totalReturnPct).toFixed(2)+"%; OOS DD "+
+      Number(base?.oos?.maxDrawdownPct).toFixed(2)+"%; trades "+
+      (base?.oos?.tradeCount??0)+"; average hold "+
+      (base?.oos?.averageHoldDays===null?"n/a":Number(base?.oos?.averageHoldDays).toFixed(1)+" days")+
+      "; untouched holdout "+(hold?.available?Number(hold.totalReturnPct).toFixed(2)+"%":"unavailable")+
+      "; holdout trades "+(hold?.tradeCount??0));
+  }
+  lines.push("- Paper/live promotion: disabled; historical Binance prices are not Tabdeal fills");
 }
 lines.push("","This is a fixed-parameter historical research screen. It does not initiate Paper or live trading.");
 const summary=lines.join("\n");
