@@ -12,7 +12,7 @@ The objective is to let a position remain open while the long-term trend remains
 - Universe for the first screen: BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT and DOGEUSDT. These are historical research symbols, not an instruction to trade all five.
 - Entry: the completed close breaks above the preceding 55 days' high, is above the 200-day SMA, and the 200-day SMA is higher than it was 30 days earlier.
 - Trend exit: after a completed close below the 200-day SMA, or below the preceding 20 days' low, exit at the next 4-hour open.
-- Protective exit: an ATR trailing stop at 3 times the 20-day ATR. The stop only tightens; an intrabar touch is filled conservatively using the worse of the current open and stop price, plus modeled slippage.
+- Protective exit: an ATR trailing stop at 3 times the 20-day **daily** ATR. Daily OHLC is built only from six consecutive closed 4-hour candles in each UTC day; the current day's ATR is unavailable until its sixth candle closes. ATR uses Wilder smoothing across 20 completed daily true ranges. The stop only tightens; an intrabar touch is filled conservatively using the worse of the current open and stop price, plus modeled slippage.
 - **No fixed maximum holding period.** A winning trade can remain open for weeks or months while the trend and stop conditions remain valid. An end-of-test liquidation is only a research accounting boundary, not a time-based trading exit.
 
 ## Risk and cost contract
@@ -32,7 +32,7 @@ The 40 bps fee is the latest observed account commission. Slippage remains a mod
 ## Research design
 
 - Chronological split: 60% discovery/warm-up, 20% fixed out-of-sample, and the final 20% untouched holdout.
-- Indicators use only completed candles. Signal evaluation occurs on a closed bar; modeled entry/exit is at the next 4-hour open.
+- Indicators use only completed candles. Signal evaluation occurs on a closed bar; modeled entry/exit is at the next 4-hour open. Daily ATR is only refreshed after the full UTC day closes; partial daily ranges do not leak into earlier 4-hour decisions.
 - Binance Spot OHLC is historical context only. It is not a Tabdeal executable price or order-book replay.
 - The holdout is not to be used for parameter tuning. Any rule change requires a new untouched holdout or, preferably, a prospective Tabdeal-local Paper period.
 - The 5-symbol set is not a point-in-time historical universe, so survivorship/selection bias remains possible.
