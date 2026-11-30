@@ -6,7 +6,7 @@ export const TABDEAL_LIVE_WATCH_POLICY = Object.freeze({
   // quote units with a known native scale for any later execution qualification.
   // Tabdeal IRT markets are quoted in Iranian Toman; see the verified USDTIRT bridge policy below.
   unverifiedQuoteAssets: Object.freeze([]),
-  excludedBaseAssets: Object.freeze(["IRT"]),
+  excludedBaseAssets: Object.freeze([]),
   maximumMarkets: 5000,
   subscriptionBatchSize: 25,
   maximumBookAgeMs: 8_000,
@@ -808,7 +808,9 @@ export function evaluateTabdealRelativeWatch({
   for(const market of markets){
     const symbol=String(market.symbol).toUpperCase();
     const base=String(market.baseAsset).toUpperCase();
-    if(base==="USDT"||TABDEAL_LIVE_WATCH_POLICY.excludedBaseAssets.includes(base))continue;
+    // Stablecoins and bridge assets remain in the comparison universe too.
+    // They may be poor trade targets, but they are not removed from evaluation.
+    if(TABDEAL_LIVE_WATCH_POLICY.excludedBaseAssets.includes(base))continue;
     const bars=state.barsBySymbol?.[symbol]||[];
     if(bars.length<TABDEAL_LIVE_WATCH_POLICY.minimumBarsForCandidate)continue;
     const aligned=alignedPriceRows(symbol,market,state.barsBySymbol,btcBars);
