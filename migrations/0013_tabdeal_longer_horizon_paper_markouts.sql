@@ -67,10 +67,16 @@ ALTER TABLE tabdeal_irt_local_paper_signals ADD COLUMN markout_72h_net_bps_fee10
 ALTER TABLE tabdeal_irt_local_paper_signals ADD COLUMN markout_72h_net_bps_fee20 REAL;
 ALTER TABLE tabdeal_irt_local_paper_signals ADD COLUMN markout_72h_net_bps_fee40 REAL;
 
-DROP INDEX IF EXISTS idx_tabdeal_local_paper_markout_pending;
 CREATE INDEX IF NOT EXISTS idx_tabdeal_local_paper_markout_pending_72h
   ON tabdeal_local_paper_signals (symbol, strategy_version, candle_open_ms)
   WHERE paper_eligible = 1 AND markout_72h_close_price IS NULL;
 CREATE INDEX IF NOT EXISTS idx_tabdeal_irt_local_paper_markout_pending_72h
   ON tabdeal_irt_local_paper_signals (symbol, strategy_version, candle_open_ms)
   WHERE paper_eligible = 1 AND markout_72h_close_price IS NULL;
+
+-- Preserve the existing USDT short-horizon pending index from migration 0009.
+-- Add its native-IRT counterpart so the original 5m/15m/60m queue remains bounded.
+CREATE INDEX IF NOT EXISTS idx_tabdeal_irt_local_paper_markout_pending
+  ON tabdeal_irt_local_paper_signals (symbol, strategy_version, candle_open_ms)
+  WHERE paper_eligible = 1
+    AND markout_60m_net_bps_fee10 IS NULL;
