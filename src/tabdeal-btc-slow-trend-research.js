@@ -8,7 +8,7 @@ export const TABDEAL_BTC_SLOW_TREND_POLICY = Object.freeze({
   trendSmaBars: 1_200, // 200 days on 4h candles
   trendSlopeLookbackBars: 180, // 30 days
   discoveryFraction: 0.70,
-  minimumBars: 2_000,
+  minimumBars: 2_100,
   minimumOosBars: 60,
   maximumLatestCandleAgeMs: 12 * 60 * 60 * 1000,
   exposureFraction: 0.20,
@@ -277,7 +277,7 @@ function simulate({bars, sma, splitIndex, cost, initialCapital, exposureFraction
     events.push({
       side: "SELL",
       signalBarOpenTimeMs: finalBar.time,
-      executionBarOpenTimeMs: finalBar.time + INTERVAL_MS,
+      executionBarOpenTimeMs: finalBar.closeTimeMs + 1,
       reason: "research_window_end_liquidation",
       price: finalBar.close,
       quantity: position.quantity,
