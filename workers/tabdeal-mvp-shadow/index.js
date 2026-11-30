@@ -1311,24 +1311,94 @@ export function shouldRunTabdealPaperBot(event, nowMs = Date.now(), hasOpenPosit
 const LOCAL_PAPER_MARKOUTS = Object.freeze([
   {minutes: 5, suffix: "5m"},
   {minutes: 15, suffix: "15m"},
-  {minutes: 60, suffix: "60m"}
+  {minutes: 60, suffix: "60m"},
+  {minutes: 240, suffix: "4h"},
+  {minutes: 720, suffix: "12h"},
+  {minutes: 1_440, suffix: "24h"},
+  {minutes: 4_320, suffix: "72h"}
 ]);
 // A quiet interval can delay the next real trade. Keep its actual elapsed time
 // and distinguish delayed observations from strict target-horizon statistics.
 const LOCAL_PAPER_MARKOUT_MAX_DELAY_MS = 15 * 60_000;
-const LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS = 80 * 60_000;
+// 72h horizon + 15m allowed observation delay + margin for the signal candle
+// opening before the actual virtual entry observation.
+const LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS = 72 * 60 * 60_000 + 30 * 60_000;
+
+async function findTabdealPaperMarkoutCandle(env, orderedCandles, symbol, targetCloseMs, nowMs,
+  allowDatabaseLookup = false) {
+  if (!Number.isSafeInteger(targetCloseMs) || targetCloseMs > nowMs) return null;
+  const isUsable = candidate => {
+    const closeMs = Number(candidate?.minuteOpenMs) + 60_000;
+    return closeMs >= targetCloseMs &&
+      closeMs <= targetCloseMs + LOCAL_PAPER_MARKOUT_MAX_DELAY_MS &&
+      candidate.coverageStatus === "complete" &&
+      Number(candidate.tradeCount) >= 1 &&
+      positive(candidate.close);
+  };
+  const inMemory = orderedCandles.find(isUsable);
+  if (inMemory) return inMemory;
+  if (!allowDatabaseLookup) return null;
+
+  // The live indicator window is intentionally short. Fetch only the 16-minute
+  // execution window around a matured long-horizon markout from the indexed
+  // local trade-candle table; never read 72 hours of candles on every tick.
+  try {
+    const result = await env.DB.prepare(
+      "SELECT minute_open_ms,close_price,coverage_status,trade_count " +
+      "FROM tabdeal_spot_candles_1m WHERE symbol=? AND minute_open_ms>=? AND minute_open_ms<=? " +
+      "AND is_closed=1 AND coverage_status='complete' AND trade_count>=1 " +
+      "ORDER BY minute_open_ms LIMIT 1"
+    ).bind(symbol, Math.max(0, targetCloseMs - 60_000),
+      targetCloseMs + LOCAL_PAPER_MARKOUT_MAX_DELAY_MS - 60_000).all();
+    const row = result.results?.[0];
+    if (!row) return null;
+    const candidate = {
+      minuteOpenMs: Number(row.minute_open_ms),
+      close: Number(row.close_price),
+      coverageStatus: String(row.coverage_status),
+      tradeCount: Number(row.trade_count)
+    };
+    return isUsable(candidate) ? candidate : null;
+  } catch {
+    // A delayed historical lookup must not interrupt live trade capture or
+    // prevent the next Paper evaluation. Missing evidence stays unresolved.
+    return null;
+  }
+}
+
+async function readTabdealPendingPaperMarkouts(env, table, symbol, strategyVersion, nowMs) {
+  const cutoffShortMs = nowMs - 80 * 60_000;
+  const cutoffLongMs = nowMs - LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS;
+  const columns =
+    "SELECT symbol,strategy_version,candle_open_ms,entry_price,entry_spread_bps,entry_observed_at_ms," +
+    (table === "tabdeal_irt_local_paper_signals" ? "reference_notional_irt," : "") +
+    "markout_5m_close_price,markout_15m_close_price,markout_60m_close_price," +
+    "markout_4h_close_price,markout_12h_close_price,markout_24h_close_price,markout_72h_close_price " +
+    "FROM " + table + " WHERE symbol=? AND strategy_version=? AND paper_eligible=1 ";
+  // Preserve the original short-horizon queue and its 80-minute bound.
+  const shortResult = await env.DB.prepare(
+    columns + "AND markout_60m_net_bps_fee10 IS NULL AND candle_open_ms>=? " +
+    "ORDER BY candle_open_ms LIMIT 10"
+  ).bind(symbol, strategyVersion, cutoffShortMs).all();
+  // Older rows stay eligible for 4h..72h markouts after their 60m result is
+  // already stored. The partial 72h-pending index bounds this queue separately.
+  const longResult = await env.DB.prepare(
+    columns + "AND markout_72h_close_price IS NULL AND candle_open_ms<? AND candle_open_ms>=? " +
+    "ORDER BY candle_open_ms LIMIT 10"
+  ).bind(symbol, strategyVersion, cutoffShortMs, cutoffLongMs).all();
+  return [
+    ...(longResult.results || []).map(row => ({...row, _longHorizonOnly: true})),
+    ...(shortResult.results || []).map(row => ({...row, _longHorizonOnly: false}))
+  ];
+}
 
 export async function updateTabdealLocalPaperMarkouts(env, candles, nowMs, symbol = TRADE_STREAM_SYMBOL) {
-  const pending = await env.DB.prepare(
-    "SELECT symbol,strategy_version,candle_open_ms,entry_price,entry_spread_bps,entry_observed_at_ms " +
-    "FROM tabdeal_local_paper_signals WHERE symbol=? AND strategy_version=? AND paper_eligible=1 " +
-    "AND markout_60m_net_bps_fee10 IS NULL AND candle_open_ms>=? " +
-    "ORDER BY candle_open_ms LIMIT 10"
-  ).bind(symbol, TABDEAL_LOCAL_PAPER_STRATEGY,
-    nowMs - LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS).all();
+  const pending = await readTabdealPendingPaperMarkouts(
+    env, "tabdeal_local_paper_signals", symbol, TABDEAL_LOCAL_PAPER_STRATEGY, nowMs
+  );
   const orderedCandles = [...candles].sort((a, b) => a.minuteOpenMs - b.minuteOpenMs);
   const statements = [];
-  for (const row of pending.results || []) {
+  for (const row of pending) {
     const openMs = Number(row.candle_open_ms);
     const entryObservedAtMs = Number(row.entry_observed_at_ms);
     const entryPrice = Number(row.entry_price);
@@ -1337,18 +1407,13 @@ export async function updateTabdealLocalPaperMarkouts(env, candles, nowMs, symbo
         !Number.isFinite(entryPrice) || entryPrice <= 0 ||
         !Number.isFinite(spread) || spread < 0) continue;
     for (const horizon of LOCAL_PAPER_MARKOUTS) {
-      // Horizons start at the actual virtual entry observation, not the signal candle open.
-      // Use the first real-trade closed minute at/after the target, allowing at most
-      // 15m of observation delay. The exact elapsed time is stored and delayed
-      // values are excluded from strict-horizon averages below.
+      if (row._longHorizonOnly ? horizon.minutes < 240 : horizon.minutes > 60) continue;
+      if (row["markout_" + horizon.suffix + "_close_price"] !== null &&
+          row["markout_" + horizon.suffix + "_close_price"] !== undefined) continue;
       const targetCloseMs = entryObservedAtMs + horizon.minutes * 60_000;
-      const closeRow = orderedCandles.find(candidate => {
-        const closeMs = candidate.minuteOpenMs + 60_000;
-        return closeMs >= targetCloseMs &&
-          closeMs <= targetCloseMs + LOCAL_PAPER_MARKOUT_MAX_DELAY_MS &&
-          candidate.coverageStatus === "complete" && candidate.tradeCount >= 1;
-      });
-      // No-trade carry-forward bars are never treated as an observed exit price.
+      const closeRow = await findTabdealPaperMarkoutCandle(
+        env, orderedCandles, row.symbol, targetCloseMs, nowMs, horizon.minutes >= 240
+      );
       if (!closeRow) continue;
       const actualElapsedMs = closeRow.minuteOpenMs + 60_000 - entryObservedAtMs;
       const base = calculateLocalPaperMarkout({
@@ -1382,16 +1447,12 @@ export async function updateTabdealLocalPaperMarkouts(env, candles, nowMs, symbo
 }
 
 export async function updateTabdealIrtLocalPaperMarkouts(env, candles, nowMs, symbol = TABDEAL_IRT_PAPER_WATCHLIST[0]) {
-  const pending = await env.DB.prepare(
-    "SELECT symbol,strategy_version,candle_open_ms,entry_price,entry_spread_bps,entry_observed_at_ms,reference_notional_irt " +
-    "FROM tabdeal_irt_local_paper_signals WHERE symbol=? AND strategy_version=? AND paper_eligible=1 " +
-    "AND markout_60m_net_bps_fee10 IS NULL AND candle_open_ms>=? " +
-    "ORDER BY candle_open_ms LIMIT 10"
-  ).bind(symbol, TABDEAL_IRT_LOCAL_PAPER_STRATEGY,
-    nowMs - LOCAL_PAPER_MARKOUT_PENDING_MAX_AGE_MS).all();
+  const pending = await readTabdealPendingPaperMarkouts(
+    env, "tabdeal_irt_local_paper_signals", symbol, TABDEAL_IRT_LOCAL_PAPER_STRATEGY, nowMs
+  );
   const orderedCandles = [...candles].sort((a,b)=>a.minuteOpenMs-b.minuteOpenMs);
   const statements=[];
-  for(const row of pending.results||[]){
+  for(const row of pending){
     const openMs=Number(row.candle_open_ms);
     const entryObservedAtMs=Number(row.entry_observed_at_ms);
     const entryPrice=Number(row.entry_price);
@@ -1399,12 +1460,13 @@ export async function updateTabdealIrtLocalPaperMarkouts(env, candles, nowMs, sy
     if(!Number.isSafeInteger(entryObservedAtMs)||entryObservedAtMs<=0||
        !positive(entryPrice)||!Number.isFinite(spread)||spread<0)continue;
     for(const horizon of LOCAL_PAPER_MARKOUTS){
+      if(row._longHorizonOnly ? horizon.minutes < 240 : horizon.minutes > 60) continue;
+      if(row["markout_"+horizon.suffix+"_close_price"]!==null&&
+         row["markout_"+horizon.suffix+"_close_price"]!==undefined)continue;
       const targetCloseMs=entryObservedAtMs+horizon.minutes*60_000;
-      const closeRow=orderedCandles.find(candidate=>{
-        const closeMs=candidate.minuteOpenMs+60_000;
-        return closeMs>=targetCloseMs&&closeMs<=targetCloseMs+LOCAL_PAPER_MARKOUT_MAX_DELAY_MS&&
-          candidate.coverageStatus==="complete"&&candidate.tradeCount>=1;
-      });
+      const closeRow=await findTabdealPaperMarkoutCandle(
+        env,orderedCandles,row.symbol,targetCloseMs,nowMs,horizon.minutes>=240
+      );
       if(!closeRow)continue;
       const actualElapsedMs=closeRow.minuteOpenMs+60_000-entryObservedAtMs;
       const quoteNotionalIrt=Number(row.reference_notional_irt);

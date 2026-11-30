@@ -378,7 +378,8 @@ test("forward paper markout stays unresolved when no real trade occurs within th
     {minuteOpenMs:base+480_000,close:100,coverageStatus:"no_trade",tradeCount:0}
   ],base+600_000);
   assert.equal(result.resolvedMarkouts,0);
-  assert.equal(writes.length,1);
+  assert.equal(writes.filter(row=>row.sql?.startsWith("UPDATE ")).length,0);
+  assert.equal(writes.filter(row=>row.sql?.includes("FROM tabdeal_local_paper_signals ")).length,2);
 });
 
 
@@ -422,7 +423,8 @@ test("paper markouts query and persist only the requested symbol",async()=>{
     {minuteOpenMs:base+360_000,close:102,coverageStatus:"complete",tradeCount:1}
   ],base+500_000,"ETHUSDT");
   assert.equal(result.resolvedMarkouts,1);
-  const query=writes.find(row=>row.sql?.includes("SELECT symbol,strategy_version,candle_open_ms"));
+  const query=writes.find(row=>row.sql?.includes("SELECT symbol,strategy_version,candle_open_ms") &&
+    row.sql?.includes("markout_60m_net_bps_fee10 IS NULL"));
   assert.ok(query.sql.includes("WHERE symbol=? AND strategy_version=? AND paper_eligible=1"));
   assert.equal(query.params[0],"ETHUSDT");
   assert.equal(query.params[1],"ema9-21-50-rsi14-macd-5m-v1");
