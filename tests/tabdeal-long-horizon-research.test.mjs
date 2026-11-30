@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   runTabdealLongHorizonResearch,
+  computePositionFeatures,
   TABDEAL_LONG_HORIZON_POLICY
 } from "../src/tabdeal-long-horizon-research.js";
 
@@ -41,6 +42,36 @@ function baseScenario(report){
   return report.results.find(row=>row.symbol==="BTCUSDT").scenarios
     .find(row=>row.costScenario==="base");
 }
+
+test("uses true 20-day UTC daily ATR and never reads an unfinished daily candle",()=>{
+  const candles=[];
+  const days=24;
+  let previousClose=100;
+  for(let day=0;day<days;day++){
+    const dayStart=Date.UTC(2025,0,1)/1000+day*86_400;
+    let open=previousClose;
+    for(let bar=0;bar<6;bar++){
+      const close=open+1;
+      candles.push({
+        time:dayStart+bar*INTERVAL/1000,
+        open,
+        high:close+0.1,
+        low:open-0.1,
+        close,
+        volume:10
+      });
+      open=close;
+    }
+    previousClose=open;
+  }
+  const features=computePositionFeatures(candles);
+  const lastBarOfDay20=20*6+5;
+  assert.equal(features.atr20d[lastBarOfDay20-1],null);
+  assert.ok(Math.abs(features.atr20d[lastBarOfDay20]-6.2)<1e-9);
+  // The next UTC day's first 4h bar still sees yesterday's completed ATR.
+  assert.ok(Math.abs(features.atr20d[21*6]-6.2)<1e-9);
+  assert.equal(TABDEAL_LONG_HORIZON_POLICY.atrLookbackDailyBars,20);
+});
 
 test("pre-registers a 55-day breakout, 200-day rising regime and no maximum holding time",()=>{
   assert.equal(TABDEAL_LONG_HORIZON_POLICY.entryLookbackBars,330);
