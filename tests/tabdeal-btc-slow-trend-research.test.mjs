@@ -128,7 +128,7 @@ test("refuses insufficient, stale, gapped or conflicting BTC histories", () => {
 
   const conflicting = makeRows();
   const referenceNow = nowAfter(conflicting);
-  conflicting.push({...conflicting[1_500], close: conflicting[1_500].close * 1.01});
+  conflicting.push({...conflicting[1_500], close: conflicting[1_500].close * 1.001});
   const result = runTabdealBtcSlowTrendResearch({
     rows: conflicting,
     nowMs: referenceNow
