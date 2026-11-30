@@ -439,8 +439,8 @@ function buildHistoryReadiness({markets,state,nowMs}) {
       const rulesReady=market.marketRulesReady===true&&positive(market.minNotional);
       const quoteVerified=market.quoteUnitVerified===true;
       const marketEligible=(market.active===true||
-        (market.active===undefined&&market.status==="TRADING"&&
-         market.isSpotTradingAllowed===true&&
+        (market.active===undefined&&(market.status===undefined||market.status==="TRADING")&&
+         market.isSpotTradingAllowed!==false&&
          (!Array.isArray(market.permissions)||market.permissions.includes("SPOT"))))&&
         market.duplicateSymbolMetadata!==true;
       const bridgeReady=quote!=="IRT"||fxBridgeReady;
@@ -621,9 +621,9 @@ function buildPermissiveMarketEvaluations({
     const marketOrderRulesReady=market.marketOrderRulesReady===true;
     const quoteUnitVerified=market.quoteUnitVerified===true;
     const activeSpot=market.active===true||
-      (market.active===undefined&&market.status==="TRADING"&&
-       market.isSpotTradingAllowed===true&&
-       Array.isArray(market.permissions)&&market.permissions.includes("SPOT"));
+      (market.active===undefined&&(market.status===undefined||market.status==="TRADING")&&
+       market.isSpotTradingAllowed!==false&&
+       (!Array.isArray(market.permissions)||market.permissions.includes("SPOT")));
     const duplicateSymbol=market.duplicateSymbolMetadata===true;
     let quoteToUsdtRate=quote==="USDT"?1:null;
     let quoteBridgeReady=quote==="USDT";
