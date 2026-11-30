@@ -9,6 +9,13 @@ This is a discovery feed that bridges the full Tabdeal USDT Spot market universe
 - This matters because the upstream research workflow runs on a much slower schedule than the one-minute Worker. A valid empty scan can therefore be more than 15 minutes old when the Worker reads it. It remains valid only while its source timestamps and safety/quality contract pass; the Worker caches that no-candidate result for another 15 minutes and then fetches again.
 - No market-quality threshold, candidate ranking, symbol cap, trade authorization, Paper eligibility or live-order permission changed. An empty scan still produces no dynamic symbols and the Worker remains on its six core symbols.
 
+## Production cache-timing recovery — 2026-11-30
+
+- PR #167 merged after Public Research CI passed.
+- Deployed version `1329272c-342f-4826-a060-75d87619c5e2` replaced only `src/tabdeal-dynamic-watchlist.js`; the Worker retained its existing D1 binding, three secrets, compatibility date and one-minute Cron.
+- The failed-refresh backoff was reset once so the next scheduled invocation could immediately exercise the fix. At 2026-11-30 09:49 UTC, D1 stored the still-valid upstream empty result successfully: `status=no_market_passed_book_and_activity_gates`, zero symbols, `last_error_code=NULL`, local cache valid for 15 minutes from that observation.
+- No candidate was added and no exchange order or funds movement occurred. The scan had no dynamically eligible symbol; the core capture set remains active.
+
 ## Inputs and selection
 
 - The existing four-hour Tabdeal-first capture discovers the complete active Tabdeal USDT Spot universe and fetches local Tabdeal REST depth snapshots for up to 500 markets.
