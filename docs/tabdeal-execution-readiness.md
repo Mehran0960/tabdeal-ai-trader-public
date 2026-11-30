@@ -15,7 +15,7 @@ This section supersedes earlier snapshots below where the same current-state fie
 
 ### Current Paper ledger
 
-- USDT Paper portfolio last updated 2026-11-30 09:36:02 UTC: no open position, 2 ledger events (one BUY and one stop-loss SELL), cash approximately 99.77501492 USDT from 100 USDT, realized Paper PnL approximately **-0.22498508 USDT**.
+- The USDT Paper portfolio was last verified at 2026-11-30 09:49:22 UTC (state last changed 09:45:11 UTC): no open position, 2 ledger events (one BUY and one stop-loss SELL), cash approximately 99.77501492 USDT from 100 USDT, realized Paper PnL approximately **-0.22498508 USDT**.
 - This remains one completed losing round trip. It verifies one Paper execution/stop lifecycle, not positive expectancy.
 
 ### Forward signal evidence
@@ -30,7 +30,9 @@ The last separately inspected 24-hour signal-level markout sample (not additiona
 ### Dynamic market discovery and local data
 
 - The last published dynamic Tabdeal scan (2026-11-30 03:47 UTC) covered 500 Spot USDT markets, selected 60 book-qualified candidates and found **0/60** with qualifying recent trade activity; it recorded zero fetch/parse failures.
-- At 09:37 UTC, the deployed Worker correctly rejected that now-expired watchlist with `tabdeal_dynamic_watchlist_stale_or_invalid_time`. The Worker remains on its core-symbol capture lane until a fresh valid scan is published. Do not treat the old one-symbol list as fresh.
+- The empty-result cache-expiry defect was corrected in PR #167 and deployed to the existing Worker at 100% on 2026-11-30 09:45:39 UTC (version `1329272c-342f-4826-a060-75d87619c5e2`). Only `src/tabdeal-dynamic-watchlist.js` was replaced; D1, all three Secret bindings, compatibility date and the one-minute Cron were preserved.
+- After clearing the failed-refresh backoff, the first scheduled read at 09:49 UTC accepted the current upstream empty result. D1 now records source generation 2026-11-30 03:47 UTC, status `no_market_passed_book_and_activity_gates`, zero selected symbols, local expiry 09:49–10:04 UTC and `last_error_code=NULL`. The six core symbols remain the active Paper capture set; no dynamic market was added and no order was placed.
+- This fixes cache freshness, not market opportunity: the upstream scan still found 0/60 book-qualified markets with enough recent local trading activity.
 - Current D1 BTCUSDT local trade-derived one-minute candle coverage begins at 2026-11-27 04:19 UTC; it is only about three days old. BTCIRT and ETHIRT coverage begins on 2026-11-29. This is not enough local history to validate a 200-day regime filter or other long-horizon strategy.
 
 ### Latest five-family tournament — 2026-11-30 09:36 UTC
