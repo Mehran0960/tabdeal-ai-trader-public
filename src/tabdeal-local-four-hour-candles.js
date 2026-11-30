@@ -254,7 +254,9 @@ export async function readTabdealLocalFourHourHistory(env,{symbol,nowMs=Date.now
   ]);
   const historyRows=rows.results||[];
   let consecutiveBars=0;
+  const latestEpoch=historyRows.length?Number(historyRows[0].continuity_epoch):null;
   for(let i=0;i<historyRows.length;i++){
+    if(Number(historyRows[i].continuity_epoch)!==latestEpoch)break;
     if(i>0&&Number(historyRows[i-1].candle_open_ms)-Number(historyRows[i].candle_open_ms)!==FOUR_HOUR_MS)break;
     consecutiveBars++;
   }
