@@ -1,6 +1,6 @@
 # Strategy-family tournament — fixed research screen
 
-**Current code set (2026-11-30): six pre-registered families × three cost cases = 18 hypotheses.** The newest addition, `dual_momentum_cash_filter`, is a research-only hypothesis and has not yet produced a tournament result. The historical five-family result later in this document is retained as a dated record, not evidence about the sixth family.
+**Current code set (2026-11-30): six pre-registered families × three cost cases = 18 hypotheses.** The six-family tournament completed successfully in run [46481179958](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46481179958); no family passed all gates. The new `dual_momentum_cash_filter` returned -19.30% base, -20.51% moderate and -22.87% severe after costs, with 23.08% base drawdown and global FDR q≈0.999999. It remains research-only. The historical five-family result later in this document is retained as a dated record, not evidence about the sixth family.
 
 ## Purpose
 
@@ -55,6 +55,13 @@ The selector emits `marketEvaluations` with one explicit row for every valid mar
 - The model is a research comparison, not a forecast or expected daily return.
 - The mean-reversion family is a pre-registered research hypothesis, not a copied external signal or a live recommendation. Its RSI/VWAP indicators use completed candles only and backtest execution occurs at the next bar open.
 - No private account data or credentials are read; no exchange orders are submitted; no funds move; live trading and Paper trading remain disabled by this tournament.
+
+## Latest six-family OOS result — 2026-11-30
+
+- Run: [46481179958](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46481179958). Twenty synchronized symbols, 4,396 aligned 4h bars and 1,319 fixed OOS bars; 18 strategy/cost hypotheses.
+- No family passed all cost, drawdown, consistency, turnover/sample and FDR gates. Base net returns: relative value +32.79%, momentum -93.16%, hybrid -74.82%, Donchian -98.00%, mean reversion -91.93%, dual momentum -19.30%.
+- Dual momentum beat the equal-weight benchmark by 15.81 percentage points but still lost 19.30% after base costs. It had 23.08% maximum drawdown, two switches, 53.49% positive excess-return windows and global FDR q≈0.999999. Moderate/severe net returns were -20.51%/-22.87%.
+- The research-universe selector used history-only fallback with no local-liquidity-ready markets and retrospective selection bias. Paper review was blocked; no private data or exchange orders were used. Keep Paper and live trading disabled.
 
 ## Historical five-family OOS result — 2026-11-29
 
