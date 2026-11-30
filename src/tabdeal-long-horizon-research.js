@@ -22,7 +22,7 @@ export const TABDEAL_LONG_HORIZON_POLICY = Object.freeze({
   regimeSlopeDays: 30,
   regimeSlopeBars: 30 * DAY_BARS,
   atrLookbackDays: 20,
-  atrLookbackBars: 20 * DAY_BARS,
+  atrLookbackDailyBars: 20,
   trailingAtrMultiple: 3,
   riskFraction: 0.0025,
   maxExposureFraction: 0.20,
@@ -52,17 +52,76 @@ function computePositionFeatures(candles) {
   const atr20d = Array(count).fill(null);
   const entryHigh = Array(count).fill(null);
   const exitLow = Array(count).fill(null);
-  const trueRanges = Array(count).fill(null);
 
-  for(let i=1;i<count;i++){
-    trueRanges[i]=Math.max(
-      highs[i]-lows[i],
-      Math.abs(highs[i]-closes[i-1]),
-      Math.abs(lows[i]-closes[i-1])
-    );
+  // Build true UTC daily candles from six consecutive, completed 4h candles.
+  // The ATR value becomes available only when that UTC day has fully closed.
+  const dayGroups = new Map();
+  for(let i=0;i<count;i++){
+    const dayStartSeconds=Math.floor(Number(candles[i].time)/86_400)*86_400;
+    if(!dayGroups.has(dayStartSeconds))dayGroups.set(dayStartSeconds,[]);
+    dayGroups.get(dayStartSeconds).push(i);
   }
+  const dailyBars=[];
+  for(const [dayStartSeconds,indexes] of dayGroups){
+    if(indexes.length!==DAY_BARS)continue;
+    const complete=indexes.every((index,offset)=>
+      Number(candles[index].time)===dayStartSeconds+offset*INTERVAL_SECONDS);
+    if(!complete)continue;
+    dailyBars.push({
+      dayStartSeconds,
+      closeTimeMs:(dayStartSeconds+86_400)*1000,
+      high:max(indexes.map(index=>highs[index])),
+      low:min(indexes.map(index=>lows[index])),
+      close:closes[indexes.at(-1)],
+      lastCandleIndex:indexes.at(-1)
+    });
+  }
+  dailyBars.sort((a,b)=>a.dayStartSeconds-b.dayStartSeconds);
+
+  const completedDailyAtr=[];
+  let previousDailyClose=null;
+  let atr=null;
+  let warmupRanges=[];
+  for(const daily of dailyBars){
+    if(previousDailyClose!==null){
+      const trueRange=Math.max(
+        daily.high-daily.low,
+        Math.abs(daily.high-previousDailyClose),
+        Math.abs(daily.low-previousDailyClose)
+      );
+      if(atr===null){
+        warmupRanges.push(trueRange);
+        if(warmupRanges.length===TABDEAL_LONG_HORIZON_POLICY.atrLookbackDailyBars){
+          atr=average(warmupRanges);
+          warmupRanges=[];
+        }
+      }else{
+        // Wilder's standard ATR smoothing over 20 completed daily ranges.
+        atr=((atr*(TABDEAL_LONG_HORIZON_POLICY.atrLookbackDailyBars-1))+trueRange)/
+          TABDEAL_LONG_HORIZON_POLICY.atrLookbackDailyBars;
+      }
+    }
+    previousDailyClose=daily.close;
+    if(positive(atr)){
+      completedDailyAtr.push({closeTimeMs:daily.closeTimeMs,value:atr});
+    }
+  }
+
+  // At each 4h close, expose only the most recent fully completed UTC daily ATR.
+  // For the first five bars of a UTC day, yesterday's ATR remains in force.
+  let dailyCursor=0;
+  let latestDailyAtr=null;
+  for(let i=0;i<count;i++){
+    const candleCloseTimeMs=(Number(candles[i].time)+INTERVAL_SECONDS)*1000;
+    while(dailyCursor<completedDailyAtr.length&&
+      completedDailyAtr[dailyCursor].closeTimeMs<=candleCloseTimeMs){
+      latestDailyAtr=completedDailyAtr[dailyCursor].value;
+      dailyCursor++;
+    }
+    atr20d[i]=latestDailyAtr;
+  }
+
   let closeSum=0;
-  let trSum=0;
   for(let i=0;i<count;i++){
     closeSum+=closes[i];
     if(i>=TABDEAL_LONG_HORIZON_POLICY.regimeSmaBars){
@@ -72,22 +131,10 @@ function computePositionFeatures(candles) {
       sma200[i]=closeSum/TABDEAL_LONG_HORIZON_POLICY.regimeSmaBars;
     }
 
-    if(i>=1)trSum+=trueRanges[i];
-    if(i>=TABDEAL_LONG_HORIZON_POLICY.atrLookbackBars+1){
-      trSum-=trueRanges[i-TABDEAL_LONG_HORIZON_POLICY.atrLookbackBars];
-    }
-    if(i>=TABDEAL_LONG_HORIZON_POLICY.atrLookbackBars){
-      atr20d[i]=trSum/TABDEAL_LONG_HORIZON_POLICY.atrLookbackBars;
-    }
-
     const entryStart=i-TABDEAL_LONG_HORIZON_POLICY.entryLookbackBars;
     const exitStart=i-TABDEAL_LONG_HORIZON_POLICY.exitLookbackBars;
-    if(entryStart>=0){
-      entryHigh[i]=max(highs.slice(entryStart,i));
-    }
-    if(exitStart>=0){
-      exitLow[i]=min(lows.slice(exitStart,i));
-    }
+    if(entryStart>=0)entryHigh[i]=max(highs.slice(entryStart,i));
+    if(exitStart>=0)exitLow[i]=min(lows.slice(exitStart,i));
   }
 
   return {sma200,atr20d,entryHigh,exitLow};
