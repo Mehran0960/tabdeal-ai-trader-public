@@ -438,7 +438,10 @@ function buildHistoryReadiness({markets,state,nowMs}) {
         bookAge<=TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs);
       const rulesReady=market.marketRulesReady===true&&positive(market.minNotional);
       const quoteVerified=market.quoteUnitVerified===true;
-      const marketEligible=market.active===true&&market.spotPermission!==false&&
+      const marketEligible=(market.active===true||
+        (market.active===undefined&&market.status==="TRADING"&&
+         market.isSpotTradingAllowed===true&&
+         (!Array.isArray(market.permissions)||market.permissions.includes("SPOT"))))&&
         market.duplicateSymbolMetadata!==true;
       const bridgeReady=quote!=="IRT"||fxBridgeReady;
       // Watch readiness reflects the availability of market history only.
@@ -617,7 +620,10 @@ function buildPermissiveMarketEvaluations({
     const marketRulesReady=market.marketRulesReady===true&&positive(market.minNotional);
     const marketOrderRulesReady=market.marketOrderRulesReady===true;
     const quoteUnitVerified=market.quoteUnitVerified===true;
-    const activeSpot=market.active===true&&market.spotPermission===true;
+    const activeSpot=market.active===true||
+      (market.active===undefined&&market.status==="TRADING"&&
+       market.isSpotTradingAllowed===true&&
+       Array.isArray(market.permissions)&&market.permissions.includes("SPOT"));
     const duplicateSymbol=market.duplicateSymbolMetadata===true;
     let quoteToUsdtRate=quote==="USDT"?1:null;
     let quoteBridgeReady=quote==="USDT";
