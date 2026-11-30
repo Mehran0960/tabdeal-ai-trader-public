@@ -132,12 +132,14 @@ test("accepts an explicit empty-selection outcome and retries it on a short cach
     coverage: {selectedSymbolCount: 0, activityQualifiedCount: 0, selectedBookCandidateCount: 60},
     validUntil: new Date(NOW + 7 * 60 * 60_000).toISOString()
   });
-  const result = validateTabdealRuntimeWatchlist(emptyPayload, {nowMs: NOW});
+  const observedAt = NOW + 60 * 60_000;
+  const result = validateTabdealRuntimeWatchlist(emptyPayload, {nowMs: observedAt});
   assert.equal(result.status, "no_qualifying_dynamic_symbols");
   assert.deepEqual(result.symbols, []);
   assert.equal(result.executionAllowed, false);
   assert.equal(result.liveTradingEnabled, false);
-  assert.equal(result.validUntilMs, Date.parse(emptyPayload.generatedAt) +
+  assert.equal(result.generatedAtMs, Date.parse(emptyPayload.generatedAt));
+  assert.equal(result.validUntilMs, observedAt +
     TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY.emptySelectionMaxAgeMs);
   assert.throws(() => validateTabdealRuntimeWatchlist(payload({
     status: "no_market_passed_book_and_activity_gates"

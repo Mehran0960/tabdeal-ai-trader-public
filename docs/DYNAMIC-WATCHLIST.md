@@ -2,6 +2,13 @@
 
 This is a discovery feed that bridges the full Tabdeal USDT Spot market universe to the limited forward trade-candle/Paper watchlist.
 
+## Empty-result cache timing correction — 2026-11-30
+
+- The source file's `generatedAt` and `validUntil` are validated against the eight-hour source freshness contract first.
+- When the source reports zero qualifying dynamic symbols, the Worker now sets its local D1 cache expiry to **15 minutes after the current successful observation** (bounded by the source `validUntil`), not 15 minutes after the original generation time.
+- This matters because the upstream research workflow runs on a much slower schedule than the one-minute Worker. A valid empty scan can therefore be more than 15 minutes old when the Worker reads it. It remains valid only while its source timestamps and safety/quality contract pass; the Worker caches that no-candidate result for another 15 minutes and then fetches again.
+- No market-quality threshold, candidate ranking, symbol cap, trade authorization, Paper eligibility or live-order permission changed. An empty scan still produces no dynamic symbols and the Worker remains on its six core symbols.
+
 ## Inputs and selection
 
 - The existing four-hour Tabdeal-first capture discovers the complete active Tabdeal USDT Spot universe and fetches local Tabdeal REST depth snapshots for up to 500 markets.

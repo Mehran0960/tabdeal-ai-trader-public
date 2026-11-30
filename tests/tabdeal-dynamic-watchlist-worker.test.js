@@ -308,14 +308,12 @@ test("caches a valid no-candidate result briefly instead of recording a schema e
   };
   const fetchImpl = async () => {
     fetchCount++;
-    const generatedAtMs = NOW + (fetchCount - 1) * 16 * 60_000;
+    // The upstream source is only refreshed every two hours. Repeated reads
+    // may therefore return the same valid empty result; each read should grant
+    // a fresh 15-minute Worker cache window without changing the source time.
     return {
       ok: true,
-      json: async () => ({
-        ...emptyPayload,
-        generatedAt: new Date(generatedAtMs).toISOString(),
-        validUntil: new Date(generatedAtMs + 7 * 60 * 60_000).toISOString()
-      })
+      json: async () => emptyPayload
     };
   };
   const first = await readTabdealDynamicWatchlist({DB: db.DB}, {nowMs: NOW, fetchImpl});

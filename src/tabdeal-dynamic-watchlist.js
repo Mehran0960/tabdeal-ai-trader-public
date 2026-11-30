@@ -109,8 +109,13 @@ export function validateTabdealRuntimeWatchlist(payload, {nowMs = Date.now()} = 
   }
 
   const noQualifiedSymbols = payload.symbols.length === 0;
+  // A no-candidate result is fresh for a short cache window from the time it
+  // is observed, not from its generation timestamp. The source timestamp has
+  // already passed the maxAge and validUntil checks above. This lets a valid
+  // empty scan remain usable between the upstream two-hour scans while still
+  // forcing the Worker to re-fetch it every 15 minutes.
   const effectiveValidUntilMs = noQualifiedSymbols
-    ? Math.min(validUntilMs, generatedAtMs + policy.emptySelectionMaxAgeMs)
+    ? Math.min(validUntilMs, nowMs + policy.emptySelectionMaxAgeMs)
     : validUntilMs;
   if (effectiveValidUntilMs <= nowMs) {
     fail("tabdeal_dynamic_watchlist_stale_or_invalid_time");
