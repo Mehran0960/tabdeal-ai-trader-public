@@ -382,7 +382,8 @@ async function main(){
         const runAttempt=String(process.env.GITHUB_RUN_ATTEMPT||"1");
         const captureId=runId+":"+runAttempt+":"+(checkpointSequence++)+":"+Math.floor(checkpointAtMs/60_000);
         marketSnapshot=buildTabdealPointInTimeMarketSnapshot({
-          universe:universe.universe,markets:universe.markets,stats,state,
+          universe:universe.universe,
+          markets:universe.evaluationMarkets||universe.markets,stats,state,
           evaluation:latestEvaluation,nowMs:checkpointAtMs,captureId,
           maxBookAgeMs:TABDEAL_LIVE_WATCH_POLICY.maximumBookAgeMs
         });
@@ -415,7 +416,9 @@ async function main(){
     if(evaluationBucket!==lastEvaluationBucket){
       lastEvaluationBucket=evaluationBucket;
       let evaluation;
-      try{evaluation=evaluateTabdealRelativeWatch({state,markets:universe.markets,nowMs:now});}
+      try{evaluation=evaluateTabdealRelativeWatch({
+        state,markets:universe.evaluationMarkets||universe.markets,nowMs:now
+      });}
       catch(error){evaluation={status:"evaluation_error",reason:String(error?.message||error).slice(0,120),tradeAuthorized:false};}
       const item={observedAt:new Date(now).toISOString(),...evaluation};
       latestEvaluation=item;
@@ -424,6 +427,8 @@ async function main(){
       console.log("TABDEAL_LIVE_RELATIVE_WATCH",JSON.stringify({
         observedAt:item.observedAt,status:item.status,
         availableAssets:item.availableAssets??0,
+        evaluatedMarketCount:item.evaluatedMarketCount??0,
+        marketsWithSignals:item.marketsWithSignalCandidates??0,
         candidate:item.candidate??null,
         discoveryCandidateCount:item.discoveryCandidates?.length??0,
         observationOnlyDiscoveryCandidateCount:item.observationOnlyDiscoveryCandidates?.length??0,
