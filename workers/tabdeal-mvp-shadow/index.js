@@ -20,6 +20,12 @@ import {
   TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY
 } from "../../src/tabdeal-dynamic-watchlist.js";
 
+import {
+  runTabdealLocalFourHourAggregation,
+  readTabdealLocalFourHourHistory,
+  shouldAggregateTabdealFourHourWindow
+} from "../../src/tabdeal-local-four-hour-candles.js";
+
 const KRAKEN_OHLC = "https://api.kraken.com/0/public/OHLC";
 const TABDEAL_API = "https://api1.tabdeal.org/r/api/v1";
 const SYMBOL = "BTCUSDT";
@@ -2455,6 +2461,24 @@ export default {
         return json({provider: "TABDEAL", market: "SPOT", status: "unavailable", liveTradingEnabled: false}, 503);
       }
     }
+    if (url.pathname === "/market-data/local-4h") {
+      const symbol=String(url.searchParams.get("symbol")||"BTCUSDT").trim().toUpperCase();
+      const rawLimit=url.searchParams.get("limit");
+      const limit=rawLimit===null?20:Number(rawLimit);
+      if(!Number.isSafeInteger(limit)||limit<1||limit>1200){
+        return json({error:"four_hour_history_limit_invalid"},400);
+      }
+      try{
+        const watch=await readTabdealOperationalWatchlist(env,{refresh:false});
+        const allowed=new Set([...watch.symbols,...TABDEAL_IRT_PAPER_WATCHLIST]);
+        if(!allowed.has(symbol))return json({error:"symbol_not_allowlisted"},400);
+        return json(await readTabdealLocalFourHourHistory(env,{symbol,nowMs:Date.now(),limit}));
+      }catch{
+        return json({provider:"TABDEAL",market:"SPOT",symbol,status:"unavailable",
+          slowTrendReady:false,execution:{researchOnly:true,liveTradingEnabled:false,
+            exchangeOrdersPlaced:0,fundsMoved:false}},503);
+      }
+    }
     if (url.pathname === "/market-data/paper-bot") {
       try {
         return json(await readTabdealPaperBotSummary(env));
@@ -2595,6 +2619,25 @@ export default {
         console.error("tabdeal_irt_local_paper_capture_failed",JSON.stringify({
           symbol,error:String(error?.message||error).slice(0,160)
         }));
+      }
+    }
+    // Persist one immutable local 4h OHLCV bar at each UTC 4h boundary.
+    // The builder rejects gaps, partial minutes and mixed continuity epochs.
+    if (shouldAggregateTabdealFourHourWindow(event,Date.now())) {
+      const aggregationSymbols=[...new Set([...activeSymbols,...TABDEAL_IRT_PAPER_WATCHLIST])];
+      const aggregationResults=await Promise.all(aggregationSymbols.map(async symbol=>{
+        try{
+          return await runTabdealLocalFourHourAggregation(env,{symbol,nowMs:Date.now()});
+        }catch(error){
+          return {status:"error",symbol,reason:errorCode(error,"tabdeal_four_hour_aggregation_failed")};
+        }
+      }));
+      for(const result of aggregationResults){
+        if(result.status==="aggregated"){
+          console.info("TABDEAL_LOCAL_4H_CANDLE_AGGREGATED "+JSON.stringify(result));
+        }else if(result.status==="incomplete"||result.status==="error"){
+          console.warn("TABDEAL_LOCAL_4H_CANDLE_SKIPPED "+JSON.stringify(result));
+        }
       }
     }
     if (shouldRunTabdealDailyRetention(event)) {
