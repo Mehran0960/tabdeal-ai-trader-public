@@ -1,7 +1,7 @@
 # Slow dual momentum with a BTC cash filter
 
 **Added:** 2026-11-30  
-**Status:** Pre-registered historical research only. Not a Paper candidate and not authorized for live execution.
+**Status:** Historical screen completed; rejected for Paper/live promotion. Not authorized for execution.
 
 ## Objective
 
@@ -29,3 +29,13 @@ The family is evaluated on the same chronological out-of-sample segment and benc
 Passing this historical screen is not enough. Current-liquidity symbol selection can be retrospective, historical candles are not Tabdeal fills, and a 4-hour research signal is not a complete order-management engine. A future Paper review still requires a point-in-time market universe, prospective Tabdeal-local candles and order-book evidence, measured fills/fees/slippage, durable position and order reconciliation, and a meaningful completed-trade sample.
 
 The strategy must not be used to manufacture trades. A small balance may be unable to meet an exchange's minimum notional without exceeding the risk budget; the allocator must reject such an order rather than round quantity up. No order is placed and no funds are moved by this research module.
+
+
+## Completed historical screen — 2026-11-30
+
+- Tournament: [run 46481179958](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46481179958).
+- Coverage: 20 synchronized symbols, 4,396 complete 4-hour bars and 1,319 fixed OOS bars, using Binance Spot historical candles. This is not a Tabdeal execution-price backtest.
+- Dual-momentum net returns: base **-19.30%**, moderate **-20.51%**, severe **-22.87%**. Base maximum drawdown **23.08%**; severe drawdown **25.36%**. It had one entry, two rotations, one exit, and 53.49% positive excess-return windows. Global FDR q≈**0.999999**.
+- It outperformed the equal-weight benchmark by 15.81 percentage points, but it still lost money and failed the 20% drawdown, six-switch, 60% consistency and FDR gates. The result is not promotable.
+- The final 30% OOS sample has now been consumed. Do not adjust the current thresholds, 30-day hold, or switch advantage against it. Any changed rule requires a new future holdout or prospective Tabdeal-local Paper evidence.
+- The market selector used a history-only fallback with no local-liquidity-ready symbols. The tournament did not read private account data or submit orders. Automatic live trading and Paper promotion remain disabled.

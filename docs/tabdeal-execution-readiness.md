@@ -1,3 +1,19 @@
+## Six-family tournament result — 2026-11-30 18:09 UTC
+
+This is the newest completed historical strategy screen and supersedes the earlier five-family and long-horizon-only research snapshots for the active strategy set.
+
+- Main commit: `da91059fe2647499962bf35c64f2d5a4e993c7a4`. Public Research CI passed on the merged code (the corrected PR validation run `46481000561` passed). Main-branch CI run `46481180057` was triggered by the merge.
+- Six pre-registered long-only Spot families were evaluated under three fee/slippage cases (18 strategy/cost hypotheses) in tournament run `46481179958`, which completed successfully.
+- Data: 20 synchronized symbols, 4,396 complete 4h bars, 1,319 fixed OOS bars, ending 2026-11-30 16:00 UTC. Historical signal candles are Binance Spot, not Tabdeal fills.
+- **No family passed all research gates.** Base-case net returns: relative value +32.79%, momentum -93.16%, hybrid -74.82%, Donchian -98.00%, mean reversion -91.93%, dual momentum/cash filter -19.30%. Relative value failed the maximum-drawdown, cost-stress, consistency and global FDR requirements; its positive base case is not promotable.
+- New dual-momentum result: base -19.30% net, moderate -20.51%, severe -22.87%; maximum drawdown was 23.08% in the base case and 25.36% severe. It made one entry, two rotations and one exit, with 53.49% positive excess-return windows and global FDR q≈0.999999. It beat the equal-weight benchmark by 15.81 percentage points, but the strategy itself still lost money and failed the drawdown, turnover/sample, consistency and FDR gates.
+- The selected research universe used the history-coverage fallback: 20 historical symbols were selected from 323 eligible histories. Current Tabdeal universe coverage was marked complete, but there were zero local-liquidity-qualified candidates, `localBooksReady=false`, and `retrospectiveSelectionBias=true`. Paper review remained blocked by `retrospective_local_liquidity_selection_bias`.
+- The tournament report records public historical data only: no private account read, Worker/D1 mutation, exchange order, cancellation, transfer, withdrawal or funds movement.
+
+**Current decision: keep automatic live trading disabled and do not promote any family to Paper from this run.** The dual-momentum OOS segment is now consumed; do not tune its thresholds or switch rules against this same sample. Continue prospective Tabdeal-local 4h evidence, measured spreads/fills/fees and a new future evaluation period. A successful CI or tournament workflow means the code/report ran; it does not mean a profitable strategy exists.
+
+Report: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46481179958
+
 ## Strategy research refresh — 2026-11-30 17:36 UTC
 
 This is the newest strategy/research decision and supersedes earlier recommendations for promoting the long-horizon hypothesis.
