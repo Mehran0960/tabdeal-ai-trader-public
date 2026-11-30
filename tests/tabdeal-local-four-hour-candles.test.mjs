@@ -262,4 +262,23 @@ test("never marks a gapped 1200-bar archive as ready for a slow regime strategy"
   });
   assert.equal(result.slowTrendReady,false);
   assert.equal(result.status,"collecting_local_4h_history");
+
+  const epochRows=descendingFourHourRows();
+  epochRows[450].continuity_epoch=8;
+  const epochDb={
+    prepare(sql){
+      const statement={sql,args:[],bind(...args){this.args=args;return this;}};
+      statement.first=async()=>({
+        candle_count:1200,first_open_ms:START,
+        latest_open_ms:START+1199*INTERVAL,latest_close_ms:START+1200*INTERVAL
+      });
+      statement.all=async()=>({results:epochRows});
+      return statement;
+    }
+  };
+  const epochResult=await readTabdealLocalFourHourHistory({DB:epochDb},{
+    symbol:"BTCUSDT",nowMs:START+1200*INTERVAL+60_000,limit:20
+  });
+  assert.equal(epochResult.slowTrendReady,false);
+  assert.equal(epochResult.consecutiveBars,451);
 });
