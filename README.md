@@ -88,6 +88,12 @@ This is **fixed-horizon forward signal validation**, not a full stop/target posi
 
 The Worker exposes the recorded monitor at `/market-data/local-paper`. Records are deduplicated by symbol, strategy version and closed candle time and retained for 30 days.
 
+## Tabdeal-local four-hour candle archive
+
+The Worker now has a strict 4h archive path built only from 240 closed, contiguous Tabdeal-local 1m candles. A gap, partial minute, mixed continuity epoch, invalid no-trade row or window without real trades blocks the 4h candle. Aggregates use decimal volume arithmetic and are immutable/idempotent. The archive is separate from the rolling 30-day 1m table and is not included in its retention sweep.
+
+A slow 200-day regime screen requires 1,200 consecutive completed local 4h bars. This is prospective collection; recent one-minute data cannot be extrapolated to invent older candles. The read-only status endpoint is `GET /market-data/local-4h?symbol=BTCUSDT&limit=20`. Data readiness alone never qualifies a strategy for Paper or live trading. See [Tabdeal-local 4h archive](docs/TABDEAL-LOCAL-4H-ARCHIVE.md).
+
 ## Research and execution gates
 
 Do not treat a strategy as eligible for real-money use until it has:
