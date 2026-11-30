@@ -383,7 +383,10 @@ const TRADE_STREAM_SYMBOL = "BTCUSDT";
 export const TABDEAL_PAPER_WATCHLIST = Object.freeze(["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "PAXGUSDT", "DOGEUSDT"]);
 export const TABDEAL_IRT_PAPER_WATCHLIST = Object.freeze(["BTCIRT", "ETHIRT"]);
 export const TABDEAL_IRT_LOCAL_PAPER_STRATEGY = "ema9-21-5m-rsi14-macd-recovery-irt-v2";
-export const TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT = 1_500_000;
+export const TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT = 75_000;
+export const TABDEAL_IRT_PAPER_MAX_NOTIONAL_MULTIPLE = 1.25;
+export const TABDEAL_IRT_PAPER_MAX_NOTIONAL_IRT =
+  TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT * TABDEAL_IRT_PAPER_MAX_NOTIONAL_MULTIPLE;
 export const TABDEAL_IRT_MIN_SIDE_DEPTH_USDT = 25;
 export const TABDEAL_IRT_MIN_SIDE_DEPTH_MULTIPLE = 5;
 export const TABDEAL_IRT_MAX_USDTIRT_SPREAD_BPS = 5;
@@ -1466,20 +1469,24 @@ function ceilIrtPriceToTick(price,tickSize){
 }
 
 /**
- * Size an IRT Paper observation at the larger of the reference ticket and
- * the exchange's minimum base quantity / quote notional. The result remains
- * virtual and is never an instruction to submit a live order.
+ * Size an IRT Paper observation around the owner's 75,000-Toman reference.
+ * Quantity/step rounding and exchange minimums may move it slightly, but a
+ * symbol is rejected rather than simulating an oversized ticket.
+ * This is measurement-only and never constructs or submits a live order.
  */
 export function calculateTabdealIrtPaperTicket({
   price,
   referenceNotionalIrt=TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT,
+  maxNotionalIrt=referenceNotionalIrt*TABDEAL_IRT_PAPER_MAX_NOTIONAL_MULTIPLE,
   minQty,
   stepSize,
   minNotional
 }={}) {
-  const values=[price,referenceNotionalIrt,minQty,stepSize,minNotional].map(Number);
-  if(!values.every(positive))return {usable:false,reason:"irt_paper_ticket_rules_invalid"};
-  const [p,reference,minQ,step,minimumNotional]=values;
+  const values=[price,referenceNotionalIrt,maxNotionalIrt,minQty,stepSize,minNotional].map(Number);
+  if(!values.every(positive)||Number(maxNotionalIrt)<Number(referenceNotionalIrt)) {
+    return {usable:false,reason:"irt_paper_ticket_rules_invalid"};
+  }
+  const [p,reference,maximum,minQ,step,minimumNotional]=values;
   const requiredQuantity=Math.max(reference/p,minQ,minimumNotional/p);
   const decimals=Math.min(12,(String(stepSize).split(".")[1]||"").length);
   const units=Math.ceil(requiredQuantity/step-1e-10);
@@ -1489,11 +1496,21 @@ export function calculateTabdealIrtPaperTicket({
      notionalIrt+Math.max(1e-7,minimumNotional*1e-10)<minimumNotional) {
     return {usable:false,reason:"irt_paper_ticket_cannot_meet_exchange_minimums"};
   }
+  if(notionalIrt>maximum+Math.max(1e-7,maximum*1e-10)) {
+    return {
+      usable:false,
+      reason:"irt_paper_ticket_exceeds_target_size_tolerance",
+      requiredNotionalIrt:notionalIrt,
+      referenceNotionalIrt:reference,
+      maxNotionalIrt:maximum
+    };
+  }
   return {
     usable:true,
     quantity,
     notionalIrt,
     referenceNotionalIrt:reference,
+    maxNotionalIrt:maximum,
     minimumQuantity:minQ,
     minimumNotionalIrt:minimumNotional,
     expandedForExchangeMinimum:notionalIrt>reference+Math.max(1e-7,reference*1e-10)
@@ -1604,9 +1621,14 @@ export async function runTabdealLocalIrtPaperCapture(env,{
               usdtIrtSpreadBps:bridge.spreadBps,observedAt:new Date(nowMs).toISOString(),
               source:"Tabdeal public Spot REST depth",sourceTimestampProvided:false,
               marketMinimums:{minQty:marketInfo.rules.minQty,stepSize:marketInfo.rules.stepSize,
-                minNotional:marketInfo.rules.minNotional}
+                minNotional:marketInfo.rules.minNotional},
+              ticketSizing:{reason:ticket.reason??null,
+                referenceNotionalIrt:TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT,
+                maxNotionalIrt:TABDEAL_IRT_PAPER_MAX_NOTIONAL_IRT,
+                requiredNotionalIrt:ticket.requiredNotionalIrt??null}
             });
-            decisionReason+="|paper_lot_or_min_notional_block";
+            decisionReason+="|paper_target_size_or_exchange_minimum_block:"+
+              String(ticket.reason||"unknown");
           }else{
             const minSideDepthQuoteIrt=Math.max(
               bridge.minSideDepthQuoteIrt,
@@ -1685,7 +1707,7 @@ export async function runTabdealLocalIrtPaperCapture(env,{
 }
 
 export async function readTabdealIrtLocalPaperSummary(env,symbol=TABDEAL_IRT_PAPER_WATCHLIST[0]){
-  const [latest,stats]=await Promise.all([
+  const [latest,stats,targetSizeStats]=await Promise.all([
     env.DB.prepare(
       "SELECT * FROM tabdeal_irt_local_paper_signals WHERE symbol=? AND strategy_version=? "+
       "ORDER BY candle_open_ms DESC LIMIT 1"
@@ -1698,7 +1720,15 @@ export async function readTabdealIrtLocalPaperSummary(env,symbol=TABDEAL_IRT_PAP
       "AVG(CASE WHEN markout_60m_actual_elapsed_ms<=3780000 THEN markout_60m_net_bps_fee40 END) AS avg_60m_net_bps_fee40,"+
       "SUM(CASE WHEN markout_60m_actual_elapsed_ms<=3780000 AND markout_60m_net_bps_fee40>0 THEN 1 ELSE 0 END) AS wins_60m_fee40 "+
       "FROM tabdeal_irt_local_paper_signals WHERE symbol=? AND strategy_version=?"
-    ).bind(symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY).first()
+    ).bind(symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY).first(),
+    env.DB.prepare(
+      "SELECT COUNT(*) AS target_size_paper_entry_count,"+
+      "SUM(CASE WHEN markout_60m_net_bps_fee40 IS NOT NULL THEN 1 ELSE 0 END) AS target_size_completed_60m_count,"+
+      "AVG(CASE WHEN markout_60m_actual_elapsed_ms<=3780000 THEN markout_60m_net_bps_fee40 END) AS target_size_avg_60m_net_bps_fee40,"+
+      "SUM(CASE WHEN markout_60m_actual_elapsed_ms<=3780000 AND markout_60m_net_bps_fee40>0 THEN 1 ELSE 0 END) AS target_size_wins_60m_fee40 "+
+      "FROM tabdeal_irt_local_paper_signals WHERE symbol=? AND strategy_version=? "+
+      "AND paper_eligible=1 AND reference_notional_irt<=?"
+    ).bind(symbol,TABDEAL_IRT_LOCAL_PAPER_STRATEGY,TABDEAL_IRT_PAPER_MAX_NOTIONAL_IRT).first()
   ]);
   const parse=value=>{try{return value?JSON.parse(value):null;}catch{return null;}};
   return {
@@ -1719,7 +1749,10 @@ export async function readTabdealIrtLocalPaperSummary(env,symbol=TABDEAL_IRT_PAP
         sixtyMinuteActualElapsedMs:latest.markout_60m_actual_elapsed_ms
       }
     }:null,
-    performance:stats||{},referenceNotionalIrt:TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT,
+    performance:stats||{},
+    performanceAtTargetSize:targetSizeStats||{},
+    referenceNotionalIrt:TABDEAL_IRT_LOCAL_PAPER_NOTIONAL_IRT,
+    maximumTargetNotionalIrt:TABDEAL_IRT_PAPER_MAX_NOTIONAL_IRT,
     feeScenariosBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS,
     execution:{paperOnly:true,liveTradingEnabled:false,accountApiUsed:false,exchangeOrdersCreated:0,fundsMoved:false}
   };

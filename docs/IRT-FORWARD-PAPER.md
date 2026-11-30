@@ -12,8 +12,9 @@
 
 - The bounded IRT observation set is BTCIRT and ETHIRT. It is deliberately separate from the USDT watchlist and shares the one-minute trade-candle tables.
 - A fresh Cloudflare inspection on 2026-11-29 confirmed that the Worker was polling both IRT symbols, preserving continuous capture epoch 0, with no recorded gap events at the inspected time.
-- The reference virtual ticket starts at 1,500,000 IRT (about 5 USDT at the observed bridge midpoint), but it is a floor, not a hard order size. The Paper evaluator now increases it when the exchange's current LOT_SIZE minimum quantity or MIN_NOTIONAL requires a larger ticket, rounding quantity up to the actual step size.
-- Two-sided book depth must be at least the greater of 25 USDT-equivalent per side or five times the actual exchange-minimum-adjusted virtual ticket, measured inside 25 bps. The bridge spread must be no more than 5 bps and IRT spread no more than 30 bps.
+- The reference virtual ticket is 75,000 IRT (Toman), with a 25% size tolerance (maximum 93,750 IRT). Quantity is rounded up to the exchange LOT_SIZE step, but the evaluator rejects the symbol if current minimum quantity/notional would force a ticket above 93,750 IRT. It no longer silently expands the simulated ticket into a much larger order.
+- Two-sided book depth must be at least the greater of 25 USDT-equivalent per side or five times the accepted virtual ticket, measured inside 25 bps. The bridge spread must be no more than 5 bps and IRT spread no more than 30 bps. A symbol that cannot meet the target-size tolerance is blocked rather than simulated at an inflated size.
+- Public exchangeInfo observed 2026-11-30: BTCIRT LOT_SIZE minQty=0.00000100 / stepSize=0.00000001; ETHIRT minQty=0.00001000 / stepSize=0.00000100; both report MIN_NOTIONAL=50,000 IRT. These values are dynamic and must be reread before any order. The returned MIN_NOTIONAL has applyToMarket=false; MARKET orders must separately satisfy MARKET_LOT_SIZE and the venue's current order semantics. quoteOrderQtyMarketAllowed=false, so the bot must not invent quoteOrderQty for IRT MARKET orders.
 - This dynamic sizing is measurement-only. It does not allocate user capital, does not claim the account has sufficient free IRT, and does not create an order.
 
 ## Signal and measurement
@@ -21,7 +22,7 @@
 - The IRT signal version is ema9-21-5m-rsi14-macd-recovery-irt-v2. It accepts either an EMA9/EMA21 continuation with bullish five-minute trend or a recovery above a rising EMA9 with improving MACD histogram; RSI is 45–72 and ATR percentage is 0.015%–1.0%.
 - Data still requires 240 usable one-minute trade-derived candles, a fresh five-minute evaluation, no more than 75% no-trade share over the 60/240-minute windows, and valid exchange market rules.
 - Markouts are measured 5, 15 and 60 minutes from the actual observation time, using the first complete real-trade candle at or after the horizon. No-trade carry-forward candles are excluded.
-- Fee scenarios are 10, 20 and 40 bps per side. The confirmed account-level 40 bps/side is the relevant current baseline; 10/20 bps are sensitivity cases only. All markouts include modeled spread and latency.
+- Fee scenarios are 10, 20 and 40 bps per side. The confirmed account-level 40 bps/side is the relevant current baseline; 10/20 bps are sensitivity cases only. All markouts include modeled spread and latency. The read endpoint now also reports `performanceAtTargetSize`, excluding older virtual entries above the current 93,750-IRT ceiling so unlike ticket sizes are not silently mixed.
 - This is not yet a full stop/target position simulator. It is not evidence that the IRT strategy has positive expectancy.
 
 ## Account and execution verification

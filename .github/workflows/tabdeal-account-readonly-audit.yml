@@ -10,6 +10,8 @@ on:
       - "src/tabdeal-account-read-auth.js"
       - "scripts/tabdeal-account-readonly-audit.mjs"
       - "tests/tabdeal-account-readonly-audit.test.mjs"
+      - "config/live-trading-mandate.json"
+      - "docs/IRT-FORWARD-PAPER.md"
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:

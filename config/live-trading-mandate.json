@@ -27,6 +27,15 @@
       "asset": "USDT",
       "role": "historical_reference_only"
     },
+    "referenceQuoteNotionalIRT": {
+      "amount": "75000",
+      "asset": "IRT",
+      "unit": "TOMAN",
+      "role": "initial_target_reference_only",
+      "maximumExchangeMinimumAdjustmentMultiple": 1.25,
+      "maximumReferenceAdjustedNotional": "93750",
+      "note": "The actual amount must remain within fresh free IRT balance, fee reserve, market filters, and portfolio risk limits; reject rather than inflate above the ceiling."
+    },
     "sizingMode": "dynamic_portfolio_risk_budget",
     "orderTypes": [
       "LIMIT",
