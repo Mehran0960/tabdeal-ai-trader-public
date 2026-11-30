@@ -123,3 +123,23 @@ test("accepts selected symbols ranked anywhere in the 60-book-candidate shortlis
     symbols:[{...ranked50,rank:61}]
   }), {nowMs:NOW}), /symbol_quality_invalid/);
 });
+
+
+test("accepts an explicit empty-selection outcome and retries it on a short cache window", () => {
+  const emptyPayload = payload({
+    status: "no_market_passed_book_and_activity_gates",
+    symbols: [],
+    coverage: {selectedSymbolCount: 0, activityQualifiedCount: 0, selectedBookCandidateCount: 60},
+    validUntil: new Date(NOW + 7 * 60 * 60_000).toISOString()
+  });
+  const result = validateTabdealRuntimeWatchlist(emptyPayload, {nowMs: NOW});
+  assert.equal(result.status, "no_qualifying_dynamic_symbols");
+  assert.deepEqual(result.symbols, []);
+  assert.equal(result.executionAllowed, false);
+  assert.equal(result.liveTradingEnabled, false);
+  assert.equal(result.validUntilMs, Date.parse(emptyPayload.generatedAt) +
+    TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY.emptySelectionMaxAgeMs);
+  assert.throws(() => validateTabdealRuntimeWatchlist(payload({
+    status: "no_market_passed_book_and_activity_gates"
+  }), {nowMs: NOW}), /schema_invalid/);
+});

@@ -4,6 +4,7 @@ export const TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY = Object.freeze({
   maxBookCandidateRank: 60,
   maxRuntimeSymbols: 2,
   maxAgeMs: 8 * 60 * 60_000,
+  emptySelectionMaxAgeMs: 15 * 60_000,
   maxFutureSkewMs: 30_000,
   maxBookAgeMs: 15 * 60_000,
   maxSpreadBps: 35,
@@ -30,9 +31,12 @@ export function validateTabdealRuntimeWatchlist(payload, {nowMs = Date.now()} = 
   if (!isRecord(payload) || !Number.isSafeInteger(nowMs) || nowMs <= 0 ||
       payload.schemaVersion !== 2 ||
       payload.watchlistType !== "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH" ||
-      payload.status !== "ready" || payload.quoteAsset !== "USDT" ||
-      !Array.isArray(payload.symbols) || payload.symbols.length < 1 ||
+      !["ready", "no_market_passed_book_and_activity_gates"].includes(payload.status) ||
+      payload.quoteAsset !== "USDT" ||
+      !Array.isArray(payload.symbols) ||
       payload.symbols.length > policy.maxSymbols ||
+      (payload.status === "ready" && payload.symbols.length < 1) ||
+      (payload.status === "no_market_passed_book_and_activity_gates" && payload.symbols.length !== 0) ||
       !isRecord(payload.coverage) || !isRecord(payload.safety) ||
       !isRecord(payload.source)) {
     fail("tabdeal_dynamic_watchlist_schema_invalid");
@@ -104,11 +108,19 @@ export function validateTabdealRuntimeWatchlist(payload, {nowMs = Date.now()} = 
     symbols.push(symbol);
   }
 
+  const noQualifiedSymbols = payload.symbols.length === 0;
+  const effectiveValidUntilMs = noQualifiedSymbols
+    ? Math.min(validUntilMs, generatedAtMs + policy.emptySelectionMaxAgeMs)
+    : validUntilMs;
+  if (effectiveValidUntilMs <= nowMs) {
+    fail("tabdeal_dynamic_watchlist_stale_or_invalid_time");
+  }
+
   return Object.freeze({
-    status: "ready",
-    source: "tabdeal_dynamic_local_liquidity_and_trade_activity",
+    status: noQualifiedSymbols ? "no_qualifying_dynamic_symbols" : "ready",
+    source: "tabdeal_dynamic_local_liquidity_and_trade_activity_research",
     generatedAtMs,
-    validUntilMs,
+    validUntilMs: effectiveValidUntilMs,
     symbols: Object.freeze(symbols.slice(0, policy.maxRuntimeSymbols)),
     executionAllowed: false,
     liveTradingEnabled: false

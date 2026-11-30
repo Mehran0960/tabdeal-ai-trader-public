@@ -295,3 +295,46 @@ test("runs five-minute Paper gating for an explicitly active dynamic symbol", as
   assert.equal(result.exchangeOrdersCreated, 0);
   assert.equal(queries.length, 2);
 });
+
+
+test("caches a valid no-candidate result briefly instead of recording a schema error", async () => {
+  const db = dynamicWatchlistDb();
+  let fetchCount = 0;
+  const emptyPayload = {
+    ...validPayload(),
+    status: "no_market_passed_book_and_activity_gates",
+    symbols: [],
+    coverage: {selectedSymbolCount: 0, activityQualifiedCount: 0, selectedBookCandidateCount: 60}
+  };
+  const fetchImpl = async () => {
+    fetchCount++;
+    const generatedAtMs = NOW + (fetchCount - 1) * 16 * 60_000;
+    return {
+      ok: true,
+      json: async () => ({
+        ...emptyPayload,
+        generatedAt: new Date(generatedAtMs).toISOString(),
+        validUntil: new Date(generatedAtMs + 7 * 60 * 60_000).toISOString()
+      })
+    };
+  };
+  const first = await readTabdealDynamicWatchlist({DB: db.DB}, {nowMs: NOW, fetchImpl});
+  assert.equal(first.status, "refreshed_empty");
+  assert.deepEqual(first.dynamicSymbols, []);
+  assert.deepEqual(first.symbols, [...TABDEAL_PAPER_WATCHLIST]);
+  assert.equal(first.lastErrorCode, null);
+  assert.equal(db.row.last_error_code, null);
+
+  const second = await readTabdealDynamicWatchlist({DB: db.DB}, {
+    nowMs: NOW + 60_000, fetchImpl
+  });
+  assert.equal(second.status, "cached_no_candidates");
+  assert.deepEqual(second.dynamicSymbols, []);
+  assert.equal(fetchCount, 1);
+
+  const third = await readTabdealDynamicWatchlist({DB: db.DB}, {
+    nowMs: NOW + 16 * 60_000, fetchImpl
+  });
+  assert.equal(third.status, "refreshed_empty");
+  assert.equal(fetchCount, 2);
+});
