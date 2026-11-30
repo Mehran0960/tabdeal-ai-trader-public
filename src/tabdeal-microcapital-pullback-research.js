@@ -90,7 +90,7 @@ export function computeTrendPullbackFeatures(candles){
   const closes=candles.map(row=>Number(row.close));
   const highs=candles.map(row=>Number(row.high));
   const lows=candles.map(row=>Number(row.low));
-  if(candles.some((row,index)=>!positive(closes[index])||
+  if(candles.some((row,index)=>!positive(closes[index])||!positive(Number(row.open))||
     !positive(highs[index])||!positive(lows[index])||
     highs[index]<Math.max(Number(row.open),closes[index],lows[index])||
     lows[index]>Math.min(Number(row.open),closes[index],highs[index])||
