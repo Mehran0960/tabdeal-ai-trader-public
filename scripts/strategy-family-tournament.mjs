@@ -4,6 +4,7 @@ import {createReadStream} from "node:fs";
 import readline from "node:readline";
 import path from "node:path";
 import {runStrategyFamilyTournament} from "../src/strategy-family-tournament.js";
+import {runTabdealBtcSlowTrendResearch} from "../src/tabdeal-btc-slow-trend-research.js";
 import {selectTabdealTournamentUniverse} from "../src/tabdeal-tournament-selection.js";
 import {parseStrategyHistoryJsonLine} from "../src/strategy-history-ingestion.js";
 
@@ -81,6 +82,9 @@ if(dynamicUniverse){
 let report=runStrategyFamilyTournament({
   rows,symbols:requestedSymbols,dynamicUniverse
 });
+// Separate single-asset, low-turnover diagnostic. It is not part of the
+// existing tournament, does not alter its FDR gates, and cannot promote to Paper.
+report.btcSlowTrendResearch=runTabdealBtcSlowTrendResearch({rows,nowMs:Date.now()});
 if(universeSelection){
   const historyCoverageSymbols=Array.isArray(universeSelection.historyCoverageSelectedSymbols)
     ?universeSelection.historyCoverageSelectedSymbols:[];
