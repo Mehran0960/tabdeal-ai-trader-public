@@ -1348,7 +1348,7 @@ async function findTabdealPaperMarkoutCandle(env, orderedCandles, symbol, target
       "AND is_closed=1 AND coverage_status='complete' AND trade_count>=1 " +
       "ORDER BY minute_open_ms LIMIT 1"
     ).bind(symbol, Math.max(0, targetCloseMs - 60_000),
-      targetCloseMs + LOCAL_PAPER_MARKOUT_MAX_DELAY_MS).all();
+      targetCloseMs + LOCAL_PAPER_MARKOUT_MAX_DELAY_MS - 60_000).all();
     const row = result.results?.[0];
     if (!row) return null;
     const candidate = {
