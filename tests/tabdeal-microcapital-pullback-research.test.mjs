@@ -37,7 +37,7 @@ function makeRows({count=2_400,scale=1}={}){
         closeTimeMs:START+(i+1)*INTERVAL_MS-1,
         open,
         high:Math.max(open,close)+0.4*scale,
-        low:Math.min(open,close)-0.4*scale,
+        low:[1_553,2_053].includes(i)?open-3*scale:Math.min(open,close)-0.4*scale,
         close,
         baseVolume:100,
         quoteVolume:close*100,
@@ -115,6 +115,11 @@ test("runs separate OOS and holdout simulations for the full five-symbol set and
   assert.equal(report.results.length,5);
   assert.equal(report.results.every(row=>row.available),true);
   assert.equal(report.results[0].scenarios.length,3);
+  const btcRows=rows.filter(row=>row.symbol==="BTCUSDT").map(row=>({
+    time:Math.floor(row.openTimeMs/1000),open:row.open,high:row.high,low:row.low,close:row.close
+  }));
+  assert.equal(computeTrendPullbackFeatures(btcRows).entrySignals[1_552],true);
+  assert.equal(btcRows[1_553].low<btcRows[1_553].open-2.5*computeTrendPullbackFeatures(btcRows).atr[1_552],true);
   assert.ok(report.results[0].scenarios[0].oos.tradeCount>=1);
   assert.ok(report.results[0].scenarios[0].holdout.tradeCount>=1);
   assert.equal(report.results[0].scenarios[0].oos.trades[0].exitReason,
