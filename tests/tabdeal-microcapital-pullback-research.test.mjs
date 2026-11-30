@@ -13,8 +13,8 @@ const SYMBOLS=TABDEAL_MICROCAPITAL_PULLBACK_POLICY.symbols;
 
 function closeAt(index){
   const base=100+index*0.08;
-  if([1_550,2_050].includes(index))return base-4;
-  if([1_551,2_051].includes(index))return base-2;
+  if([350,1_550,2_050].includes(index))return base-4;
+  if([351,1_551,2_051].includes(index))return base-2;
   return base;
 }
 
@@ -78,11 +78,9 @@ test("detects an EMA20 pullback reclaim only after the closed recovery candle",(
     previousClose=close;
   }
   const features=computeTrendPullbackFeatures(candles);
-  assert.equal(features.entrySignals[1_551],undefined);
+  assert.equal(features.entrySignals.slice(0,230).some(Boolean),false);
   assert.equal(features.entrySignals[351],false);
-  assert.equal(features.entrySignals[352],false);
-  assert.ok(features.entrySignals[351]===true||features.entrySignals[352]===true||
-    features.entrySignals.slice(345,360).some(Boolean));
+  assert.equal(features.entrySignals[352],true);
 });
 
 test("does not use future candles to calculate an earlier pullback signal",()=>{
