@@ -28,6 +28,12 @@ All families may hold USDT cash when no eligible asset exists. None uses leverag
   - Severe: 75 bps fee + 50 bps slippage.
 - The 40 bps base fee matches the latest read-only Tabdeal account audit; the base 10 bps slippage is still a modeling assumption. Moderate and severe cases remain stress scenarios.
 
+## Complete per-market evaluation ledger
+
+The selector emits `marketEvaluations` with one explicit row for every valid market symbol in the supplied dynamic manifest. The 20-symbol limit applies only to the synchronized cross-sectional tournament shortlist; it does not cap or erase the per-market ledger. Markets with too little or unavailable/invalid history, missing or stale local books, incomplete market rules, excessive spread, or insufficient depth remain visible with a named status and blocker. A blocker means “not ready for this particular research/execution step,” not “the currency was not evaluated.”
+
+**Scope limitation:** the current historical tournament input manifest is still the 500-market active Tabdeal Spot **USDT** universe. Its long-history feed is Binance Spot 4h history where available, and the synchronized tournament still selects at most 20 symbols. The all-quote-asset Tabdeal live watcher separately evaluates the broader exchangeInfo universe (including IRT and BTC quote groups). This ledger makes coverage gaps explicit inside the 4h tournament; it does not yet create long 4h histories for IRT-only, Tabdeal-only, newly listed, delisted, or non-cross-listed markets. Those markets must remain in the broad live-evaluation ledger while their historical coverage is acquired, and must not be presented as deep-history-tested.
+
 ## Validation and promotion gates
 
 - One chronological 70% discovery/warm-up and 30% fixed out-of-sample split.

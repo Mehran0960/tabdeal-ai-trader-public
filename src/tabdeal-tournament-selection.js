@@ -138,48 +138,106 @@ export function selectTabdealTournamentUniverse({
   };
   const ranked=[];
   const historyOnlyCandidates=[];
+  // Keep a row for every symbol in the supplied manifest, including assets
+  // without enough history or usable books. Selection limits below affect
+  // only the synchronized tournament shortlist, never this evaluation ledger.
+  const marketEvaluations=[];
   for(const [symbol,market] of marketBySymbol){
+    const baseAsset=String(market.baseAsset||symbol.replace(/USDT$/,"")).toUpperCase();
+    const quoteAsset=String(market.quoteAsset||"USDT").toUpperCase();
     const historyBars=counts.get(symbol)||0;
-    if(historyBars<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars){
-      excluded.historyBelowMinimum++;continue;
-    }
     const marketRulesReady=market.marketRulesReady===true||market.marketRules?.ready===true;
     const allValidSamples=(booksBySymbol.get(symbol)||[]).sort((a,b)=>a.capturedAtMs-b.capturedAtMs);
     const latestAnyBook=allValidSamples.at(-1);
-    historyOnlyCandidates.push({
-      symbol,baseAsset:String(market.baseAsset||symbol.replace(/USDT$/,"")).toUpperCase(),
-      historyBars,marketRulesReady,
+    const sampleSpanMs=allValidSamples.length
+      ?allValidSamples.at(-1).capturedAtMs-allValidSamples[0].capturedAtMs:0;
+    const evaluation={
+      symbol,baseAsset,quoteAsset,
+      evaluationIncluded:true,
+      historyBars,
+      requiredHistoryBars:TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars,
+      historyStatus:historyBars>=TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars
+        ?"sufficient":historyBars>0?"warming_up":"unavailable_or_invalid",
+      marketRulesReady,
       localBookSnapshotCount:allValidSamples.length,
-      localBookSnapshotSpanMs:allValidSamples.length
-        ?allValidSamples.at(-1).capturedAtMs-allValidSamples[0].capturedAtMs:0,
+      localBookSnapshotSpanMs:sampleSpanMs,
+      latestLocalBookAgeMs:latestAnyBook?nowMs-latestAnyBook.capturedAtMs:null,
+      localBookStatus:allValidSamples.length?"observed":"missing",
+      localLiquidityStatus:"not_qualified",
+      evaluationStatus:null,
+      blockers:[]
+    };
+    if(historyBars<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumHistoryBars){
+      excluded.historyBelowMinimum++;
+      evaluation.blockers.push(historyBars>0
+        ?"history_below_minimum":"historical_data_missing_or_invalid");
+      evaluation.evaluationStatus="awaiting_history";
+      marketEvaluations.push(evaluation);
+      continue;
+    }
+    historyOnlyCandidates.push({
+      symbol,baseAsset,historyBars,marketRulesReady,
+      localBookSnapshotCount:allValidSamples.length,
+      localBookSnapshotSpanMs:sampleSpanMs,
       latestLocalBookAgeMs:latestAnyBook?nowMs-latestAnyBook.capturedAtMs:null,
       localLiquidityQualified:false
     });
-    if(!marketRulesReady){excluded.orderRulesNotReady++;continue;}
+    if(!marketRulesReady){
+      excluded.orderRulesNotReady++;
+      evaluation.localLiquidityStatus="blocked_market_rules";
+      evaluation.blockers.push("market_rules_not_ready");
+      evaluation.evaluationStatus="blocked_market_rules";
+      marketEvaluations.push(evaluation);
+      continue;
+    }
     const samples=allValidSamples;
     const latest=samples.at(-1);
-    const spanMs=samples.length?latest.capturedAtMs-samples[0].capturedAtMs:0;
+    const spanMs=samples.length?samples.at(-1).capturedAtMs-samples[0].capturedAtMs:0;
     if(samples.length<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumBookSnapshots||
        spanMs<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumBookSpanMs||
        !latest||nowMs-latest.capturedAtMs>TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumBookAgeMs){
-      excluded.insufficientFreshBookSnapshots++;continue;
+      excluded.insufficientFreshBookSnapshots++;
+      evaluation.localBookStatus=samples.length?"insufficient_or_stale":"missing";
+      evaluation.localLiquidityStatus="awaiting_local_book";
+      evaluation.blockers.push("insufficient_fresh_local_book_snapshots");
+      evaluation.evaluationStatus="awaiting_local_book";
+      marketEvaluations.push(evaluation);
+      continue;
     }
     const medianSpreadBps=median(samples.map(row=>row.spreadBps));
     const medianBidDepthUsdt=median(samples.map(row=>row.bidDepth));
     const medianAskDepthUsdt=median(samples.map(row=>row.askDepth));
     const medianBottleneckDepthUsdt=median(samples.map(row=>row.bottleneckDepth));
     const medianDepthBalanceRatio=median(samples.map(row=>row.depthBalanceRatio));
+    Object.assign(evaluation,{
+      localBookStatus:"fresh",
+      medianSpreadBps,medianBidDepthUsdt,medianAskDepthUsdt,
+      medianBottleneckDepthUsdt,medianDepthBalanceRatio
+    });
     if(medianSpreadBps>TABDEAL_TOURNAMENT_SELECTION_POLICY.maximumMedianSpreadBps){
-      excluded.spreadTooWide++;continue;
+      excluded.spreadTooWide++;
+      evaluation.localLiquidityStatus="blocked_wide_spread";
+      evaluation.blockers.push("median_spread_above_tournament_limit");
+      evaluation.evaluationStatus="blocked_wide_spread";
+      marketEvaluations.push(evaluation);
+      continue;
     }
     if(medianBottleneckDepthUsdt<TABDEAL_TOURNAMENT_SELECTION_POLICY.minimumMedianDepthPerSideUsdt){
-      excluded.depthTooThin++;continue;
+      excluded.depthTooThin++;
+      evaluation.localLiquidityStatus="blocked_thin_depth";
+      evaluation.blockers.push("median_two_sided_depth_below_tournament_limit");
+      evaluation.evaluationStatus="blocked_thin_depth";
+      marketEvaluations.push(evaluation);
+      continue;
     }
     const latestBookAgeMs=nowMs-latest.capturedAtMs;
     const liquidityScore=medianBottleneckDepthUsdt*medianDepthBalanceRatio/(1+medianSpreadBps);
+    evaluation.localLiquidityStatus="qualified";
+    evaluation.evaluationStatus="qualified_for_tournament_selection";
+    evaluation.liquidityScore=liquidityScore;
+    marketEvaluations.push(evaluation);
     ranked.push({
-      symbol,baseAsset:String(market.baseAsset||symbol.replace(/USDT$/,"")).toUpperCase(),
-      historyBars,marketRulesReady:true,
+      symbol,baseAsset,historyBars,marketRulesReady:true,
       bookSnapshotCount:samples.length,bookSnapshotSpanMs:spanMs,latestBookAgeMs,
       medianSpreadBps,medianBidDepthUsdt,medianAskDepthUsdt,
       medianBottleneckDepthUsdt,medianDepthBalanceRatio,liquidityScore
@@ -221,6 +279,23 @@ export function selectTabdealTournamentUniverse({
     historyCoverageSelectedCount:historyCoverageSelected.length,
     historyCoverageSelectedSymbols,
     historyCoverageSelected,
+    marketEvaluationCount:marketEvaluations.length,
+    marketEvaluationCoverage:{
+      scope:"every_market_in_supplied_manifest",
+      totalMarkets:marketEvaluations.length,
+      statusCounts:marketEvaluations.reduce((counts,row)=>{
+        counts[row.evaluationStatus]=(counts[row.evaluationStatus]||0)+1;
+        return counts;
+      },{}),
+      marketsWithSufficientHistory:marketEvaluations.filter(row=>row.historyStatus==="sufficient").length,
+      marketsAwaitingHistory:marketEvaluations.filter(row=>row.historyStatus!=="sufficient").length,
+      marketsWithFreshLocalBook:marketEvaluations.filter(row=>row.localBookStatus==="fresh").length,
+      marketsQualifiedForTournamentSelection:marketEvaluations.filter(
+        row=>row.evaluationStatus==="qualified_for_tournament_selection").length,
+      shortlistCap:maximumSymbols,
+      note:"Every manifest market is represented here; history/book blockers and the tournament shortlist do not erase its evaluation row."
+    },
+    marketEvaluations,
     selectedCount:selected.length,
     selectedSymbols,
     selected,
