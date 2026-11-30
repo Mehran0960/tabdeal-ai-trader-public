@@ -1,3 +1,11 @@
+## Tabdeal-local 4h archive work — 2026-11-30
+
+- Added `tabdeal_spot_candles_4h` as a compact, immutable local OHLCV archive, sourced only from 240 closed consecutive Tabdeal 1m candles per aligned UTC 4h window.
+- Mixed continuity epochs, missing minutes, partial rows, malformed zero-trade rows and windows with no real trades are rejected. No synthetic price or external-venue candle is used.
+- The Worker source now contains UTC-boundary aggregation for active USDT watchlist symbols and the separately captured IRT canary set. Production D1 migration and Worker deployment remain pending release. Once deployed, the read-only route `GET /market-data/local-4h` will report archive coverage and whether 1,200 consecutive bars (200 days) are available.
+- This is prospective local data collection, not an instant historical backfill. The current local 1m history is only a few days; the 200-day readiness flag will remain false until sufficient contiguous data actually accrue.
+- This change does not alter Paper strategy eligibility, live execution activation, account permissions, balances or the fail-closed kill switch.
+
 ## Micro-capital 4h trend-pullback result — 2026-11-30 18:34 UTC
 
 - Research tournament run [46485369184](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46485369184) completed successfully on the corrected main commit. Public Research CI [46485369181](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46485369181) also passed.
