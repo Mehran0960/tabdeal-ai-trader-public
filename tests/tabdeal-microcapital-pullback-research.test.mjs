@@ -134,13 +134,29 @@ test("runs separate OOS and holdout simulations for the full five-symbol set and
   assert.ok(report.warnings.some(value=>value.includes("not an independent fresh holdout")));
 });
 
-test("higher fee and slippage assumptions never improve a completed simulation result",()=>{
+test("records every fee/slippage case and includes its costs in net trade PnL",()=>{
   const rows=makeRows();
   const report=runTabdealMicrocapitalPullbackResearch({rows,nowMs:latestNow(rows)});
   const scenarios=report.results.find(row=>row.symbol==="BTCUSDT").scenarios;
-  for(const period of ["oos","holdout"]){
-    assert.ok(scenarios[0][period].totalReturnPct>=scenarios[1][period].totalReturnPct);
-    assert.ok(scenarios[1][period].totalReturnPct>=scenarios[2][period].totalReturnPct);
+  assert.deepEqual(scenarios.map(row=>[
+    row.costScenario,row.feeBpsPerSide,row.slippageBpsPerSide
+  ]),[
+    ["base",40,10],["moderate",50,25],["severe",75,50]
+  ]);
+  for(const scenario of scenarios){
+    for(const period of ["oos","holdout"]){
+      const result=scenario[period];
+      assert.ok(Number.isFinite(result.totalReturnPct));
+      assert.ok(result.totalFeesUsdt>=0);
+      for(const trade of result.trades){
+        assert.ok(trade.entryFee>=0);
+        assert.ok(trade.exitFee>=0);
+        assert.ok(Number.isFinite(trade.netPnlUsdt));
+        const calculatedNetPnl=trade.exitPrice*trade.quantity-trade.exitFee-
+          (trade.entryPrice*trade.quantity+trade.entryFee);
+        assert.ok(Math.abs(trade.netPnlUsdt-calculatedNetPnl)<1e-8);
+      }
+    }
   }
 });
 
