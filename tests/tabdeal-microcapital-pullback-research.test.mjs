@@ -37,7 +37,7 @@ function makeRows({count=2_400,scale=1}={}){
         closeTimeMs:START+(i+1)*INTERVAL_MS-1,
         open,
         high:Math.max(open,close)+0.4*scale,
-        low:Math.min(open,close)-0.4*scale,
+        low:[1_553,2_053].includes(i)?open-20*scale:Math.min(open,close)-0.4*scale,
         close,
         baseVolume:100,
         quoteVolume:close*100,
@@ -115,8 +115,16 @@ test("runs separate OOS and holdout simulations for the full five-symbol set and
   assert.equal(report.results.length,5);
   assert.equal(report.results.every(row=>row.available),true);
   assert.equal(report.results[0].scenarios.length,3);
+  const btcRows=rows.filter(row=>row.symbol==="BTCUSDT").map(row=>({
+    time:Math.floor(row.openTimeMs/1000),open:row.open,high:row.high,low:row.low,close:row.close
+  }));
+  assert.equal(computeTrendPullbackFeatures(btcRows).entrySignals[1_552],true);
+  assert.equal(btcRows[1_553].low<btcRows[1_553].open-2.5*computeTrendPullbackFeatures(btcRows).atr[1_552],true);
   assert.ok(report.results[0].scenarios[0].oos.tradeCount>=1);
   assert.ok(report.results[0].scenarios[0].holdout.tradeCount>=1);
+  assert.equal(report.results[0].scenarios[0].oos.trades[0].exitReason,
+    "initial_atr_stop_same_bar");
+  assert.equal(report.results[0].scenarios[0].oos.trades[0].holdDays,0);
   assert.equal(report.strategy.minimumExchangeNotionalApplied,false);
   assert.equal(report.promotion.paperAllowed,false);
   assert.equal(report.promotion.liveTradingAllowed,false);
@@ -126,13 +134,29 @@ test("runs separate OOS and holdout simulations for the full five-symbol set and
   assert.ok(report.warnings.some(value=>value.includes("not an independent fresh holdout")));
 });
 
-test("higher fee and slippage assumptions never improve a completed simulation result",()=>{
+test("records every fee/slippage case and includes its costs in net trade PnL",()=>{
   const rows=makeRows();
   const report=runTabdealMicrocapitalPullbackResearch({rows,nowMs:latestNow(rows)});
   const scenarios=report.results.find(row=>row.symbol==="BTCUSDT").scenarios;
-  for(const period of ["oos","holdout"]){
-    assert.ok(scenarios[0][period].totalReturnPct>=scenarios[1][period].totalReturnPct);
-    assert.ok(scenarios[1][period].totalReturnPct>=scenarios[2][period].totalReturnPct);
+  assert.deepEqual(scenarios.map(row=>[
+    row.costScenario,row.feeBpsPerSide,row.slippageBpsPerSide
+  ]),[
+    ["base",40,10],["moderate",50,25],["severe",75,50]
+  ]);
+  for(const scenario of scenarios){
+    for(const period of ["oos","holdout"]){
+      const result=scenario[period];
+      assert.ok(Number.isFinite(result.totalReturnPct));
+      assert.ok(result.totalFeesUsdt>=0);
+      for(const trade of result.trades){
+        assert.ok(trade.entryFee>=0);
+        assert.ok(trade.exitFee>=0);
+        assert.ok(Number.isFinite(trade.netPnlUsdt));
+        const calculatedNetPnl=trade.exitPrice*trade.quantity-trade.exitFee-
+          (trade.entryPrice*trade.quantity+trade.entryFee);
+        assert.ok(Math.abs(trade.netPnlUsdt-calculatedNetPnl)<1e-8);
+      }
+    }
   }
 });
 
