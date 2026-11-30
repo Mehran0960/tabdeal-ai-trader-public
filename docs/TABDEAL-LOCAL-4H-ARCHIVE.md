@@ -8,7 +8,7 @@ The project has no verified Tabdeal historical-kline endpoint for the requested 
 
 ## Aggregation contract
 
-At a UTC 4-hour boundary, the Worker attempts one aggregation for each active USDT watchlist symbol and the separately captured IRT canary symbols.
+The Worker source is wired to attempt one aggregation at a UTC 4-hour boundary for each active USDT watchlist symbol and the separately captured IRT canary symbols. The new D1 migration and Worker code must both be deployed before production aggregation begins.
 
 A 4-hour candle is written only if all of these conditions pass:
 
