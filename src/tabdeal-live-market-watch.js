@@ -108,7 +108,7 @@ export function discoverTabdealSpotUniverse(payload,{
       continue;
     }
     const duplicateSymbolMetadata=seen.has(symbol);
-    if(duplicateSymbolMetadata)excluded.duplicateSymbolMetadata++;
+    if(duplicateSymbolMetadata){excluded.duplicateSymbolMetadata++;excluded.invalid++;}
     const spotPermission=market.isSpotTradingAllowed===true&&
       Array.isArray(market.permissions)&&market.permissions.includes("SPOT");
     const active=market.status==="TRADING";
@@ -671,7 +671,7 @@ function buildPermissiveMarketEvaluations({
     if(!latestBarFresh)blockers.push("latest_minute_bar_stale_or_missing");
     if(!freshBook)blockers.push(book?"order_book_stale":"order_book_missing");
     if(!marketRulesReady)blockers.push("market_rules_unavailable");
-    if(!marketOrderRulesReady)blockers.push("market_order_rules_unavailable");
+    // MARKET_LOT_SIZE is an execution prerequisite, not a discovery filter.
     if(!quoteUnitVerified)blockers.push("quote_unit_unverified");
     if(!quoteBridgeGatePassed)blockers.push(quote==="IRT"
       ?"usdt_irt_bridge_unavailable_or_stale":quote==="BTC"
@@ -752,7 +752,7 @@ function buildPermissiveMarketEvaluations({
       quoteToUsdtRate,quoteBridgeReady,quoteBridgeAgeMs,quoteBridgeSpreadBps,
       marketRulesReady,marketOrderRulesReady,
       metrics,signalFamilies:signalDetails.map(row=>row.family),signalDetails,
-      marketQualityStatus:bookQualityGatePassed?"book_quality_passed":"blocked_market_quality",
+      marketQualityStatus:bookQualityGatePassed?"book_quality_passed":"blocked_book_quality",
       executionReadiness,blockers:[...new Set(blockers)],
       signalBasis:"tabdeal_orderbook_mid_price_1m",
       requiresActualTradeTapeConfirmation:signalDetails.length>0,
