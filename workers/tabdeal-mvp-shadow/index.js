@@ -2514,6 +2514,128 @@ export async function runTabdealCloudflareReadOnlyAuthDiagnostic(env, fetchImpl 
   }
 }
 
+
+function parseTabdealBalanceDecimal(value) {
+  if ((typeof value !== "string" && typeof value !== "number") ||
+      String(value).trim() === "") return null;
+  const text = String(value).trim();
+  if (!/^(?:0|[1-9][0-9]*)(?:\\.[0-9]{1,24})?$/.test(text)) return null;
+  const [whole, fraction = ""] = text.split(".");
+  if (whole.length > 40) return null;
+  return {text, whole, fraction};
+}
+
+function addTabdealBalanceDecimals(left, right) {
+  const a = parseTabdealBalanceDecimal(left), b = parseTabdealBalanceDecimal(right);
+  if (!a || !b) return null;
+  const scale = Math.max(a.fraction.length, b.fraction.length);
+  const aInt = BigInt(a.whole) * (10n ** BigInt(scale)) +
+    BigInt((a.fraction + "0".repeat(scale)).slice(0, scale) || "0");
+  const bInt = BigInt(b.whole) * (10n ** BigInt(scale)) +
+    BigInt((b.fraction + "0".repeat(scale)).slice(0, scale) || "0");
+  const total = aInt + bInt;
+  const base = 10n ** BigInt(scale);
+  const whole = (total / base).toString();
+  const fraction = scale
+    ? (total % base).toString().padStart(scale, "0").replace(/0+$/, "")
+    : "";
+  return fraction ? whole + "." + fraction : whole;
+}
+
+function readTabdealQuoteBalance(balances, asset, quoteUnit) {
+  const matches = balances.filter(row =>
+    isRecord(row) && String(row.asset ?? "").trim().toUpperCase() === asset
+  );
+  if (matches.length === 0) {
+    return {status: "not_returned", asset, quoteUnit, free: null, locked: null, total: null};
+  }
+  if (matches.length !== 1) {
+    return {status: "ambiguous_rows", asset, quoteUnit, free: null, locked: null, total: null};
+  }
+  const row = matches[0];
+  const free = parseTabdealBalanceDecimal(row.free);
+  const locked = parseTabdealBalanceDecimal(row.locked);
+  if (!free || !locked) {
+    return {status: "invalid_amount", asset, quoteUnit, free: null, locked: null, total: null};
+  }
+  const total = addTabdealBalanceDecimals(free.text, locked.text);
+  if (total === null) {
+    return {status: "invalid_amount", asset, quoteUnit, free: null, locked: null, total: null};
+  }
+  return {status: "verified", asset, quoteUnit, free: free.text, locked: locked.text, total};
+}
+
+export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
+  env, fetchImpl = fetch, nowMs = Date.now()
+) {
+  const apiKey = env.TABDEAL_API_KEY;
+  const apiSecret = env.TABDEAL_API_SECRET;
+  const safety = {
+    securityClass: "TRADE_READ_ONLY",
+    ordersSubmitted: false,
+    cancelAttempted: false,
+    fundsMoved: false,
+    rawBalancesReturned: false,
+    balancesLogged: false,
+    credentialsLogged: false
+  };
+  if (typeof apiKey !== "string" || !apiKey.trim() ||
+      typeof apiSecret !== "string" || !apiSecret.trim()) {
+    return {status: "credentials_missing", credentialsPresent: {
+      apiKey: typeof apiKey === "string" && !!apiKey.trim(),
+      apiSecret: typeof apiSecret === "string" && !!apiSecret.trim()
+    }, accountRead: {ok: false, result: "not_attempted"}, ...safety};
+  }
+  if (!Number.isSafeInteger(nowMs) || nowMs <= 0) {
+    return {status: "diagnostic_clock_invalid", accountRead: {ok: false, result: "not_attempted"}, ...safety};
+  }
+  try {
+    const query = new URLSearchParams({timestamp: String(nowMs), recvWindow: "5000"});
+    const key = await crypto.subtle.importKey(
+      "raw", new TextEncoder().encode(apiSecret),
+      {name: "HMAC", hash: "SHA-256"}, false, ["sign"]
+    );
+    const signatureBytes = new Uint8Array(await crypto.subtle.sign(
+      "HMAC", key, new TextEncoder().encode(query.toString())
+    ));
+    const signature = Array.from(signatureBytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    const response = await fetchImpl(
+      TABDEAL_API + "/account?" + query.toString() + "&signature=" + signature,
+      {method: "GET", headers: {accept: "application/json", "X-MBX-APIKEY": apiKey},
+        redirect: "error", signal: AbortSignal.timeout(10_000)}
+    );
+    if (!response.ok) {
+      return {status: "signed_account_read_failed",
+        credentialsPresent: {apiKey: true, apiSecret: true},
+        accountRead: {ok: false, httpStatus: response.status, result: "http_error"}, ...safety};
+    }
+    const payload = await response.json();
+    if (!isRecord(payload) || !Array.isArray(payload.balances)) {
+      return {status: "signed_account_read_invalid_response",
+        credentialsPresent: {apiKey: true, apiSecret: true},
+        accountRead: {ok: false, httpStatus: response.status, result: "unexpected_schema"}, ...safety};
+    }
+    const assets = {
+      USDT: readTabdealQuoteBalance(payload.balances, "USDT", "USDT"),
+      IRT: readTabdealQuoteBalance(payload.balances, "IRT", "TOMAN")
+    };
+    const complete = Object.values(assets).every(item => item.status === "verified");
+    return {
+      status: complete ? "signed_account_balances_confirmed" : "signed_account_balance_rows_incomplete",
+      checkedAt: new Date(nowMs).toISOString(),
+      credentialsPresent: {apiKey: true, apiSecret: true},
+      accountRead: {ok: true, httpStatus: response.status},
+      assets,
+      quoteUnits: {USDT: "USDT", IRT: "TOMAN"},
+      ...safety
+    };
+  } catch {
+    return {status: "signed_account_read_error",
+      credentialsPresent: {apiKey: true, apiSecret: true},
+      accountRead: {ok: false, result: "network_or_signing_error"}, ...safety};
+  }
+}
+
 function constantTimeTokenMatch(expected, supplied) {
   if (typeof expected !== "string" || !expected || typeof supplied !== "string") return false;
   const encoder = new TextEncoder();
@@ -2537,6 +2659,17 @@ export default {
       }
       const result = await runTabdealCloudflareReadOnlyAuthDiagnostic(env);
       return json(result, result.status === "signed_account_read_confirmed" ? 200 : 503);
+    }
+    if (url.pathname === "/internal/diagnostics/tabdeal-balances") {
+      const authorization = request.headers.get("authorization") || "";
+      const suppliedToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+      const authorized = [
+        env.TABDEAL_DIAGNOSTIC_TOKEN,
+        env.TABDEAL_BALANCE_ONESHOT_TOKEN
+      ].some(token => constantTimeTokenMatch(token, suppliedToken));
+      if (url.search || !authorized) return json({error: "not_found"}, 404);
+      const result = await runTabdealCloudflareReadOnlyBalanceDiagnostic(env);
+      return json(result, result.status === "signed_account_balances_confirmed" ? 200 : 503);
     }
     if (url.pathname === "/market-data/irt-health") {
       const symbol=String(url.searchParams.get("symbol")||TABDEAL_IRT_PAPER_WATCHLIST[0]).trim().toUpperCase();
