@@ -227,11 +227,11 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   // Seed virtual USDT + Toman equity only from the fresh synthetic matched-pair
   // bridge included in this scan. Until then discovery continues but Paper
   // allocation remains blocked rather than inventing a conversion price.
+  const conservativeFxRate=Number(report.fxBridge?.bestAsk??report.fxBridge?.midIrtPerUsdt);
   if(!priorPaperState && report.fxBridge?.usable===true &&
-      Number.isFinite(Number(report.fxBridge.midIrtPerUsdt)) &&
-      Number(report.fxBridge.midIrtPerUsdt)>0) {
+      Number.isFinite(conservativeFxRate) && conservativeFxRate>0) {
     priorPaperState=await initializeDualMarketPaperPortfolio(
-      env,capturedAtMs,Number(report.fxBridge.midIrtPerUsdt)
+      env,capturedAtMs,conservativeFxRate
     );
   }
   const snapshotId="dual-market-v1:"+Math.floor(capturedAtMs/300_000);
