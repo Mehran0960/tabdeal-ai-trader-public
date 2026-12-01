@@ -153,6 +153,9 @@ test("discovers and ranks scalp/momentum candidates after conservative costs wit
   assert.equal(candidate.liveEligible,false);
   assert.equal(candidate.successProbability,null);
   assert.equal(candidate.probabilityCalibration,"uncalibrated_no_success_probability_claim");
+  assert.equal(candidate.signalAtMs,NOW);
+  assert.equal(candidate.sourceCandleCloseAtMs,minuteStart+240*60_000);
+  assert.ok(candidate.signalAtMs>=candidate.sourceCandleCloseAtMs);
   assert.ok(candidate.estimatedRoundTripFrictionBps>=80);
   assert.ok(candidate.historicalMoveMinusEstimatedCostsBps>0);
   assert.equal(result.execution.liveTradingEnabled,false);
