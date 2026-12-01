@@ -41,7 +41,8 @@ import {
   backfillTabdealLocalFourHourHistory,
   runTabdealLocalFourHourAggregation,
   readTabdealLocalFourHourHistory,
-  shouldAggregateTabdealFourHourWindow
+  shouldAggregateTabdealFourHourWindow,
+  shouldRunTabdealFourHourBackfill
 } from "../../src/tabdeal-local-four-hour-candles.js";
 
 const KRAKEN_OHLC = "https://api.kraken.com/0/public/OHLC";
@@ -3064,10 +3065,11 @@ export default {
       }
 
     }
-    // Recover archived local 4h windows on the existing quarter-hour research
-    // cadence, rather than waiting for the next 4h candle boundary. The bounded
-    // sweep writes only historical archive rows and never creates trading signals.
-    if(shouldRunTabdealQuarterHourScan(event)){
+    // Historical 4h recovery is best-effort and runs once daily. The live 4h
+    // boundary aggregator above remains every four hours; reducing this broad
+    // seven-day scan avoids repeatedly reading the full minute-candle history.
+    // It writes only archival research rows and never creates trading signals.
+    if(shouldRunTabdealFourHourBackfill(event)){
       const backfillSymbols=[...new Set([...activeSymbols,...TABDEAL_IRT_PAPER_WATCHLIST])];
       const backfillNowMs=Date.now();
       const backfillResults=await Promise.all(backfillSymbols.map(async symbol=>{
