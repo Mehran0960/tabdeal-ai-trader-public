@@ -213,6 +213,7 @@ test("publishes multi-timeframe regime diagnostics for both markets without chan
   assert.ok(candidate);
   assert.equal(candidate.regimeDiagnosticsOnly,true);
   assert.equal(candidate.marketRegime.trendState,"trending_up");
+  assert.equal(candidate.strategyRegimeTimeframe,"1m");
   assert.equal(candidate.strategyRegimeFit,"compatible");
   assert.equal(candidate.paperEligible,true);
   assert.equal(candidate.liveEligible,false);
