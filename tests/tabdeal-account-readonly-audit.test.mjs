@@ -199,7 +199,9 @@ test("exposes only per-row positive/zero statuses when Tabdeal returns duplicate
           accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40,
           balances:[
             {asset:"IRT",free:privateAmount,locked:"0"},
-            {asset:"IRT",free:"0",locked:"0"}
+            {asset:"IRT",free:"0",locked:"0"},
+            {asset:"USDT",free:"765432.10",locked:"0"},
+            {asset:"USDT",free:"0",locked:"0"}
           ]
         })
       };
@@ -215,10 +217,18 @@ test("exposes only per-row positive/zero statuses when Tabdeal returns duplicate
   assert.equal(report.accountRead.irtBalanceEntryCount,2);
   assert.deepEqual(report.accountRead.irtFreeBalanceEntryStatuses,["positive","zero"]);
   assert.equal(report.accountRead.irtHasPositiveFreeBalanceEntry,true);
+  assert.equal(report.accountRead.usdtBalanceAssetCodeStatus,"ambiguous");
+  assert.equal(report.accountRead.usdtFreeBalanceStatus,"ambiguous");
+  assert.equal(report.accountRead.usdtBalanceEntryCount,2);
+  assert.deepEqual(report.accountRead.usdtFreeBalanceEntryStatuses,["positive","zero"]);
+  assert.equal(report.accountRead.usdtHasPositiveFreeBalanceEntry,true);
   assert.equal(safeAuditSummary(report).irtBalanceVerified,false);
   assert.equal(safeAuditSummary(report).irtHasPositiveFreeBalanceEntry,true);
+  assert.equal(safeAuditSummary(report).usdtBalanceVerified,false);
+  assert.equal(safeAuditSummary(report).usdtHasPositiveFreeBalanceEntry,true);
   const safe=JSON.stringify(safeAuditSummary(report));
   assert.equal(safe.includes(privateAmount),false);
+  assert.equal(safe.includes("765432.10"),false);
   assert.equal(report.balanceAmountDisclosed,false);
   assert.equal(report.balanceAmountPersisted,false);
   assert.equal(report.balanceAmountLogged,false);
