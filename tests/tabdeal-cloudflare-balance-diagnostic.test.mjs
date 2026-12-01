@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {runTabdealCloudflareReadOnlyBalanceDiagnostic} from "../workers/tabdeal-mvp-shadow/index.js";
+import {runTabdealCloudflareReadOnlyBalanceDiagnostic, processTabdealBalanceDiagnosticOneShot} from "../workers/tabdeal-mvp-shadow/index.js";
 
 const env = {TABDEAL_API_KEY: "test-key-not-real", TABDEAL_API_SECRET: "test-secret-not-real"};
 const nowMs = 1_798_000_000_000;
