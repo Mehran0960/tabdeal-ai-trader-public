@@ -96,6 +96,22 @@ function findFutureTradeBar(bars,targetCloseMs,maxDelayMs=15*60_000){
   }
   return null;
 }
+export function calculateDualMarketForwardMarkout({
+  signalAtMs,horizonMinutes,entryPrice,frictionBps,minuteBars,maxDelayMs=15*60_000
+}={}){
+  if(!Number.isSafeInteger(signalAtMs)||signalAtMs<=0||
+     !Number.isSafeInteger(horizonMinutes)||horizonMinutes<1||
+     !Number.isFinite(Number(entryPrice))||Number(entryPrice)<=0||
+     !Number.isFinite(Number(frictionBps))||Number(frictionBps)<0||
+     !Array.isArray(minuteBars)||!Number.isSafeInteger(maxDelayMs)||maxDelayMs<0)
+    return {status:"blocked",reason:"forward_markout_input_invalid"};
+  const targetCloseMs=signalAtMs+horizonMinutes*60_000;
+  const exit=findFutureTradeBar(minuteBars,targetCloseMs,maxDelayMs);
+  if(!exit)return {status:"pending",targetCloseMs};
+  const grossBps=(exit.closePrice/Number(entryPrice)-1)*10_000;
+  return {status:"ready",targetCloseMs,closeMs:exit.closeMs,closePrice:exit.closePrice,
+    actualElapsedMs:exit.closeMs-signalAtMs,grossBps,netBps:grossBps-Number(frictionBps)};
+}
 
 async function updateForwardMarkouts(env,symbol,minuteBars,nowMs){
   const pending=await env.DB.prepare(
@@ -116,18 +132,19 @@ async function updateForwardMarkouts(env,symbol,minuteBars,nowMs){
       if(row[column]!==null&&row[column]!==undefined) continue;
       const target=signalAt+horizon.minutes*60_000;
       if(nowMs<target) continue;
-      const exit=findFutureTradeBar(minuteBars,target);
-      if(!exit) continue;
-      const gross=(exit.closePrice/entry-1)*10_000;
-      const net=gross-friction;
+      const markout=calculateDualMarketForwardMarkout({
+        signalAtMs:signalAt,horizonMinutes:horizon.minutes,entryPrice:entry,
+        frictionBps:friction,minuteBars
+      });
+      if(markout.status!=="ready") continue;
       assignments.push("markout_"+horizon.column+"_close_price=?");
-      values.push(exit.closePrice);
+      values.push(markout.closePrice);
       assignments.push("markout_"+horizon.column+"_actual_elapsed_ms=?");
-      values.push(exit.closeMs-(signalAt+60_000));
+      values.push(markout.actualElapsedMs);
       assignments.push("markout_"+horizon.column+"_gross_bps=?");
-      values.push(gross);
+      values.push(markout.grossBps);
       assignments.push(column+"=?");
-      values.push(net);
+      values.push(markout.netBps);
     }
     if(!assignments.length) continue;
     assignments.push("updated_at_ms=?");values.push(nowMs);
