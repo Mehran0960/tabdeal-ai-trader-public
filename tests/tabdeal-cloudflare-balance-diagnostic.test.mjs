@@ -59,8 +59,10 @@ test("read-only diagnostic reports Spot and funding balances separately and thei
   });
   assert.equal(result.fundingAssets.USDT.total, "1.5");
   assert.equal(result.fundingAssets.IRT.total, "3000");
-  assert.equal(result.combined.USDT.total, "14.5");
-  assert.equal(result.combined.IRT.total, "2538000");
+  assert.equal(result.combined.USDT.status, "sources_differ_do_not_sum");
+  assert.equal(result.combined.IRT.status, "sources_differ_do_not_sum");
+  assert.equal(result.combined.USDT.total, null);
+  assert.equal(result.combined.IRT.total, null);
   assert.deepEqual(Object.keys(result.assets).sort(), ["IRT", "USDT"]);
   assert.deepEqual(Object.keys(result.fundingAssets).sort(), ["IRT", "USDT"]);
   assert.equal(calls.length, 4);
@@ -167,8 +169,10 @@ test("scheduled one-shot stores only the two selected assets and consumes its re
   const stored = JSON.parse(state.get("balance-diagnostic-result"));
   assert.deepEqual(Object.keys(stored.assets).sort(), ["IRT","USDT"]);
   assert.deepEqual(Object.keys(stored.fundingAssets).sort(), ["IRT","USDT"]);
-  assert.equal(stored.combined.USDT.total, "7.25");
-  assert.equal(stored.combined.IRT.total, "1250000");
+  assert.equal(stored.combined.USDT.status, "sources_differ_do_not_sum");
+  assert.equal(stored.combined.IRT.status, "sources_differ_do_not_sum");
+  assert.equal(stored.combined.USDT.total, null);
+  assert.equal(stored.combined.IRT.total, null);
   assert.equal(state.has("balance-diagnostic-request"), false);
   assert.equal(stored.fundsMoved, false);
   assert.equal(stored.ordersSubmitted, false);
