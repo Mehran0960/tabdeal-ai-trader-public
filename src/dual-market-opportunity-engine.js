@@ -259,7 +259,7 @@ export function normalizeDualMarketHigherTimeframeBars(rows,{
       continue;
     }
     clean.push({openTimeMs,closeTimeMs,open,high,low,close,quoteVolume,baseVolume,
-      tradeCount,tradeMinuteCount,noTradeMinuteCount:intervalMinutes-tradingMinuteCount,
+      tradeCount,tradingMinuteCount,noTradeMinuteCount:intervalMinutes-tradingMinuteCount,
       continuityEpoch});
   }
   clean.sort((a,b)=>a.openTimeMs-b.openTimeMs);
@@ -607,7 +607,7 @@ function calculateRankScore(signal,quality,timeframes) {
   return round(clamp(moveScore+alignmentScore+bookScore+costScore+volumeScore,0,100));
 }
 
-function buildCandidate({market,signal,quality,history,tradeState,fxBridge,nowMs}) {
+function buildCandidate({market,signal,quality,history,tradeState,fxBridge,nowMs,timeframes}) {
   const recentBars=history.bars.slice(-15);
   const recentTradeCount=recentBars.reduce((sum,row)=>sum+row.tradeCount,0);
   const tradeAgeMs=tradeState?.last_trade_time_ms===undefined
@@ -812,7 +812,7 @@ export function buildDualMarketOpportunityReport({
       blockers:[...new Set(blockers)]
     });
     for(const signal of signals) {
-      const candidate=buildCandidate({market,signal,quality,history,tradeState:data.tradeState,fxBridge,nowMs});
+      const candidate=buildCandidate({market,signal,quality,history,tradeState:data.tradeState,fxBridge,nowMs,timeframes});
       discoveryCandidates.push(candidate);
     }
   }
