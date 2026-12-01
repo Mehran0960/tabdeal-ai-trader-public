@@ -940,6 +940,8 @@ export function buildDualMarketOpportunityReport({
       sourceBase:fxBridge.sourceBase??null,
       sourceBases:fxBridge.sourceBases??[],
       sourceSymbols:fxBridge.sourceSymbols??[],
+      sourceDisagreementBps:fxBridge.sourceDisagreementBps??fxBridge.dispersionBps??null,
+      sourceErrors:fxBridge.sourceErrors??[],
       reason:fxBridge.reason??"usdt_irt_bridge_ready"
     },
     timeframeCoverage,
