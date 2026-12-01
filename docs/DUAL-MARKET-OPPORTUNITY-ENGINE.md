@@ -59,13 +59,13 @@ Current conservative Paper assumptions:
 - 5 bps entry and exit slippage reserves per side.
 - 5 bps latency reserve.
 - Maximum spread 30 bps for the underlying market.
-- Maximum FX bridge spread 5 bps.
+- Maximum synthetic FX valuation-bridge spread 100 bps; the bridge is not an executable conversion market.
 - Maximum order-book age 8 seconds.
 - Minimum two-sided top-five depth: 1,000 USDT equivalent for USDT markets and 25 USDT equivalent for IRT markets.
 - Entry walk is checked against the ask side of the current public REST depth response. A Paper fill is a simulation, not an exchange fill.
 - Historical exit triggers are derived from local trade candles; because no time-aligned executable exit book exists for the historical trigger, the Paper engine reserves up to the 30 bps market spread limit plus 5 bps exit slippage. A newer REST book is never applied retroactively to an older candle.
 - A failed order-book request does not discard local candles or stop managing an open Paper position. It blocks new entries for the affected market.
-- A failed/stale USDTIRT bridge does not stop independent market discovery; it blocks new shared-portfolio entries until a fresh bridge is available. An already-open IRT Paper position may still be marked and managed using its last verified conversion rate, explicitly as a stale valuation fallback.
+- A failed/stale synthetic BTCUSDT/BTCIRT bridge does not stop independent market discovery; it blocks new shared-portfolio entries until both source books recover. An already-open IRT Paper position may still be marked and managed using its last verified conversion rate, explicitly as a stale valuation fallback.
 
 The actual account fee tier may differ. The Paper model is conservative by assumption and must be compared with the real fee schedule before promotion.
 
@@ -75,9 +75,9 @@ Simulation-only starting wallets:
 - 100 USDT.
 - 30,000,000 Toman (IRT).
 
-These figures are virtual test capital, not the user's exchange balances. The first valid USDTIRT bridge rate establishes their initial USDT-equivalent equity.
+These figures are virtual test capital, not the user's exchange balances. The first valid synthetic BTCUSDT/BTCIRT reference establishes their initial USDT-equivalent equity.
 
-The first virtual equity valuation is initialized only after a fresh public USDTIRT bridge is available; no hardcoded FX rate is used. If the bridge later becomes stale, new entries stop until it recovers, while an existing position continues to be managed using the last verified FX rate for portfolio valuation.
+Tabdeal currently has no USDTIRT Spot symbol. The engine therefore derives a synthetic Toman-per-USDT valuation reference from fresh BTCUSDT and BTCIRT Spot books: the conservative bid is BTCIRT best bid divided by BTCUSDT best ask; the conservative ask is BTCIRT best ask divided by BTCUSDT best bid. Both books must pass freshness, spread and two-sided depth checks. This is a valuation reference only, not a conversion route or executable FX trade. If either source book is stale, new shared-portfolio entries stop; an existing position continues to be managed using the last verified rate for portfolio valuation.
 
 The shared portfolio enforces:
 - One open position globally across USDT and IRT.
@@ -126,7 +126,7 @@ The existing readiness endpoint remains authoritative for live activation. This 
 - Tabdeal Spot public documentation does not define a sequence-verified snapshot/delta order-book recovery contract. The current REST snapshot supports bounded Paper depth-walk estimates only.
 - Public Spot recent-trades polling is bounded; gaps or sparse trading cause candidates to be rejected.
 - The 1h, 4h and daily histories need time to accumulate locally; there is no verified public native Spot kline endpoint to backfill them.
-- FX bridge conversion is only a comparison and sizing estimate; cross-quote execution remains disabled.
+- FX bridge conversion is only a synthetic comparison and sizing estimate; it is not an executable conversion route and cross-quote execution remains disabled.
 - The strategy rank score is not calibrated; no positive net strategy is asserted.
 - The live order lifecycle, private free-balance read and venue-specific fee/permission reconciliation remain separate gates.
 - GitHub Actions scheduled workflows are best-effort; the Worker Cron is the primary five-minute runtime for this selected symbol set, not a claim that every market has a 24/7 native trade feed.
