@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {calculateDualMarketForwardMarkout} from "../src/dual-market-opportunity-runtime.js";
+import {calculateDualMarketForwardMarkout,getJson} from "../src/dual-market-opportunity-runtime.js";
 
 test("forward markout elapsed time starts at the actual observation timestamp",()=>{
   const signalAtMs=Date.UTC(2026,11,1,8,0,30);
@@ -27,4 +27,30 @@ test("forward markout waits for a real trade candle and rejects invalid inputs",
   });
   assert.equal(pending.status,"pending");
   assert.equal(calculateDualMarketForwardMarkout({signalAtMs,horizonMinutes:0}).status,"blocked");
+});
+
+test("public market data fetch uses manual redirects and parses JSON",async()=>{
+  let requestUrl=null,requestOptions=null;
+  const payload=[{symbol:"BTCUSDT"}];
+  const result=await getJson("https://api1.tabdeal.org/r/api/v1/exchangeInfo",
+    async(url,options)=>{
+      requestUrl=url;requestOptions=options;
+      return {ok:true,status:200,json:async()=>payload};
+    });
+  assert.equal(requestUrl,"https://api1.tabdeal.org/r/api/v1/exchangeInfo");
+  assert.equal(requestOptions.method,"GET");
+  assert.equal(requestOptions.redirect,"manual");
+  assert.deepEqual(result,payload);
+});
+
+test("public market data fetch rejects redirects rather than following them",async()=>{
+  let jsonCalled=false;
+  await assert.rejects(
+    getJson("https://api1.tabdeal.org/r/api/v1/exchangeInfo",async(_url,options)=>{
+      assert.equal(options.redirect,"manual");
+      return {ok:false,status:302,json:async()=>{jsonCalled=true;return {};}};
+    }),
+    /dual_market_public_get_http_302/
+  );
+  assert.equal(jsonCalled,false);
 });
