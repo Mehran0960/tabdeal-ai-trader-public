@@ -36,7 +36,7 @@ function marketLookup(rows,symbol){
   return matches.length===1?matches[0]:null;
 }
 async function readSymbolInputs(env,symbol,market,nowMs,fetchImpl){
-  const [candles,state,bookPayload]=await Promise.all([
+  const [candles,state,bookResult]=await Promise.all([
     env.DB.prepare(
       "SELECT minute_open_ms,open_price,high_price,low_price,close_price,base_volume,quote_volume,"+
       "trade_count,continuity_epoch,coverage_status,is_closed "+
@@ -48,13 +48,13 @@ async function readSymbolInputs(env,symbol,market,nowMs,fetchImpl){
       "FROM tabdeal_spot_trade_state WHERE symbol=?"
     ).bind(symbol).first(),
     getJson(API_BASE+"/depth?symbol="+encodeURIComponent(symbol)+"&limit=100",fetchImpl)
+      .then(payload=>({payload,receivedAtMs:Date.now()}))
   ]);
-  const bookReceivedAtMs=Date.now();
   return {
     minuteBars:[...(candles.results||[])].reverse(),
     tradeState:state,
-    orderBook:bookPayload,
-    bookReceivedAtMs
+    orderBook:bookResult.payload,
+    bookReceivedAtMs:bookResult.receivedAtMs
   };
 }
 
@@ -120,9 +120,10 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   if(!Number.isSafeInteger(nowMs)||nowMs<=0||!normalized.length)
     return {status:"blocked",reason:"dual_market_scan_clock_or_symbol_list_invalid",
       execution:{paperOnly:true,liveTradingEnabled:false,exchangeOrdersCreated:0,fundsMoved:false}};
-  const [exchangeInfo,bridgePayload]=await Promise.all([
+  const [exchangeInfo,bridgeResult]=await Promise.all([
     getJson(API_BASE+"/exchangeInfo",fetchImpl),
     getJson(API_BASE+"/depth?symbol=USDTIRT&limit=100",fetchImpl)
+      .then(payload=>({payload,receivedAtMs:Date.now()}))
   ]);
   const marketRows=rowsFromExchangeInfo(exchangeInfo);
   const markets=normalized.map(symbol=>marketLookup(marketRows,symbol)).filter(Boolean);
@@ -140,9 +141,10 @@ export async function runTabdealDualMarketOpportunityScan(env,{
         marketDataBySymbol[result.value[0]]=result.value[1];
     }
   }
-  const fxBridgeReceivedAtMs=Date.now();
+  const scanAtMs=Date.now();
   const report=buildDualMarketOpportunityReport({
-    markets,marketDataBySymbol,usdtIrtBook:bridgePayload,nowMs:Date.now()
+    markets,marketDataBySymbol,usdtIrtBook:bridgeResult.payload,
+    usdtIrtBookReceivedAtMs:bridgeResult.receivedAtMs,nowMs:scanAtMs
   });
   report.scanCadenceMinutes=5;
   report.scannedSymbols=normalized;
@@ -168,8 +170,9 @@ export async function runTabdealDualMarketOpportunityScan(env,{
     const book=data?.orderBook;
     const bestAsk=Number(book?.asks?.[0]?.[0]);
     if(!Number.isFinite(bestAsk)||bestAsk<=0) continue;
-    const entryPrice=bestAsk*(1+DUAL_MARKET_OPPORTUNITY_POLICY.slippageReserveBpsPerSide/10_000+
-      DUAL_MARKET_OPPORTUNITY_POLICY.latencyReserveBps/10_000);
+    // Markout starts from the observed best ask; friction already includes
+    // entry/exit slippage and latency reserves, so do not double count them.
+    const entryPrice=bestAsk;
     const signalId=[candidate.symbol,candidate.family,candidate.timeframe,candidate.signalAtMs].join(":");
     signalStatements.push(env.DB.prepare(
       "INSERT OR IGNORE INTO tabdeal_dual_market_opportunity_signals "+
@@ -249,6 +252,9 @@ export async function readTabdealDualMarketOpportunitySummary(env){
       signalFamilyCounts:report.signalFamilyCounts??{},
       quoteGroups:report.universe?.byQuoteAsset??{}
     }:null,
+    topCandidates:report?.topCandidates??[],
+    timeframeCoverage:report?.timeframeCoverage??{},
+    methodologyLimitations:report?.limitations??[],
     performanceByFamily:(groups.results||[]).map(row=>({
       quoteAsset:row.quote_asset,
       quoteUnit:row.quote_asset==="IRT"?"TOMAN":row.quote_asset,
