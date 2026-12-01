@@ -376,15 +376,21 @@ export async function readTabdealDualMarketOpportunitySummary(env){
     env.DB.prepare(
       "SELECT quote_asset,strategy_family,COUNT(*) AS signal_count,"+
       "SUM(CASE WHEN paper_eligible=1 THEN 1 ELSE 0 END) AS paper_eligible_count,"+
-      "COUNT(markout_5m_net_bps) AS marked_5m,AVG(markout_5m_net_bps) AS avg_5m_net_bps,"+
-      "COUNT(markout_15m_net_bps) AS marked_15m,AVG(markout_15m_net_bps) AS avg_15m_net_bps,"+
-      "COUNT(markout_60m_net_bps) AS marked_60m,AVG(markout_60m_net_bps) AS avg_60m_net_bps "+
+      "AVG(observed_move_bps) AS avg_observed_move_bps,AVG(friction_bps) AS avg_friction_bps,"+
+      "COUNT(markout_5m_net_bps) AS marked_5m,AVG(markout_5m_gross_bps) AS avg_5m_gross_bps,"+
+      "AVG(markout_5m_net_bps) AS avg_5m_net_bps,"+
+      "COUNT(markout_15m_net_bps) AS marked_15m,AVG(markout_15m_gross_bps) AS avg_15m_gross_bps,"+
+      "AVG(markout_15m_net_bps) AS avg_15m_net_bps,"+
+      "COUNT(markout_60m_net_bps) AS marked_60m,AVG(markout_60m_gross_bps) AS avg_60m_gross_bps,"+
+      "AVG(markout_60m_net_bps) AS avg_60m_net_bps "+
       "FROM tabdeal_dual_market_opportunity_signals GROUP BY quote_asset,strategy_family"
     ).all(),
     env.DB.prepare(
       "SELECT signal_id,symbol,quote_asset,quote_unit,strategy_family,timeframe,signal_at_ms,"+
-      "observed_move_bps,friction_bps,rank_score,paper_eligible,markout_5m_net_bps,"+
-      "markout_15m_net_bps,markout_60m_net_bps FROM tabdeal_dual_market_opportunity_signals "+
+      "observed_move_bps,friction_bps,rank_score,paper_eligible,"+
+      "markout_5m_gross_bps,markout_5m_net_bps,"+
+      "markout_15m_gross_bps,markout_15m_net_bps,"+
+      "markout_60m_gross_bps,markout_60m_net_bps FROM tabdeal_dual_market_opportunity_signals "+
       "ORDER BY signal_at_ms DESC LIMIT 25"
     ).all(),
     readDualMarketPaperPortfolioSummary(env)
@@ -416,10 +422,24 @@ export async function readTabdealDualMarketOpportunitySummary(env){
       family:row.strategy_family,
       signalCount:Number(row.signal_count),
       paperEligibleCount:Number(row.paper_eligible_count),
+      averageObservedMoveBps:row.avg_observed_move_bps===null?null:Number(row.avg_observed_move_bps),
+      averageFrictionBps:row.avg_friction_bps===null?null:Number(row.avg_friction_bps),
       markouts:{
-        fiveMinute:{count:Number(row.marked_5m),averageNetBps:row.avg_5m_net_bps===null?null:Number(row.avg_5m_net_bps)},
-        fifteenMinute:{count:Number(row.marked_15m),averageNetBps:row.avg_15m_net_bps===null?null:Number(row.avg_15m_net_bps)},
-        sixtyMinute:{count:Number(row.marked_60m),averageNetBps:row.avg_60m_net_bps===null?null:Number(row.avg_60m_net_bps)}
+        fiveMinute:{
+          count:Number(row.marked_5m),
+          averageGrossBps:row.avg_5m_gross_bps===null?null:Number(row.avg_5m_gross_bps),
+          averageNetBps:row.avg_5m_net_bps===null?null:Number(row.avg_5m_net_bps)
+        },
+        fifteenMinute:{
+          count:Number(row.marked_15m),
+          averageGrossBps:row.avg_15m_gross_bps===null?null:Number(row.avg_15m_gross_bps),
+          averageNetBps:row.avg_15m_net_bps===null?null:Number(row.avg_15m_net_bps)
+        },
+        sixtyMinute:{
+          count:Number(row.marked_60m),
+          averageGrossBps:row.avg_60m_gross_bps===null?null:Number(row.avg_60m_gross_bps),
+          averageNetBps:row.avg_60m_net_bps===null?null:Number(row.avg_60m_net_bps)
+        }
       }
     })),
     paperPortfolio,
@@ -436,15 +456,18 @@ export async function readTabdealDualMarketOpportunitySummary(env){
       rankScore:Number(row.rank_score),
       paperEligible:Number(row.paper_eligible)===1,
       markouts:{
+        fiveMinuteGrossBps:row.markout_5m_gross_bps===null?null:Number(row.markout_5m_gross_bps),
         fiveMinuteNetBps:row.markout_5m_net_bps===null?null:Number(row.markout_5m_net_bps),
+        fifteenMinuteGrossBps:row.markout_15m_gross_bps===null?null:Number(row.markout_15m_gross_bps),
         fifteenMinuteNetBps:row.markout_15m_net_bps===null?null:Number(row.markout_15m_net_bps),
+        sixtyMinuteGrossBps:row.markout_60m_gross_bps===null?null:Number(row.markout_60m_gross_bps),
         sixtyMinuteNetBps:row.markout_60m_net_bps===null?null:Number(row.markout_60m_net_bps)
       }
     })),
     methodology:{
       rankScore:"heuristic research priority only",
       successProbability:"not calibrated; intentionally null",
-      forwardMarkouts:"actual local trade-candle closing prices minus modeled round-trip costs; not an exchange fill or realized PnL",
+      forwardMarkouts:"gross is the move from the recorded entry ask to the next eligible local trade-candle close; net subtracts modeled round-trip costs. Neither is an exchange fill or realized PnL",
       liveTradingEnabled:false
     },
     execution:{paperOnly:true,liveTradingEnabled:false,automaticLiveTradingEnabled:false,
