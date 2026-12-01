@@ -663,11 +663,13 @@ export function buildDualMarketOpportunityReport({
   markets=[],
   marketDataBySymbol={},
   usdtIrtBook=null,
-  usdtIrtBookReceivedAtMs=nowMs,
-  nowMs=Date.now()
+  nowMs=Date.now(),
+  usdtIrtBookReceivedAtMs=null
 }={}) {
   if(!Number.isSafeInteger(nowMs)||nowMs<=0||!Array.isArray(markets)||!isRecord(marketDataBySymbol))
     fail("dual_market_opportunity_input_invalid");
+  const bridgeReceivedAtMs=Number.isSafeInteger(usdtIrtBookReceivedAtMs)
+    ?usdtIrtBookReceivedAtMs:nowMs;
   const normalizedMarkets=[];
   const excluded=[];
   for(const row of markets) {
@@ -682,7 +684,7 @@ export function buildDualMarketOpportunityReport({
     else unique.set(market.symbol,market);
   }
   for(const symbol of duplicates) unique.delete(symbol);
-  const fxBridge=normalizeFxBridge(usdtIrtBook,usdtIrtBookReceivedAtMs,nowMs);
+  const fxBridge=normalizeFxBridge(usdtIrtBook,bridgeReceivedAtMs,nowMs);
   const evaluations=[],discoveryCandidates=[],booksBySymbol=new Map(),historyBySymbol=new Map();
   const timeframeCoverage={};
   for(const market of unique.values()) {
