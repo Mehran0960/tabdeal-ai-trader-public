@@ -45,6 +45,7 @@ export function createDualMarketPaperPortfolioState(nowMs=Date.now(),fxRateIrtPe
     realizedPnlUsdtEquivalent:0,
     unrealizedPnlUsdtEquivalent:0,
     peakEquityUsdtEquivalent:initialEquity,
+    lastFxRateIrtPerUsdt:Number(fxRateIrtPerUsdt),
     maxDrawdownPct:0,
     dayKeyUtc:utcDateKey(nowMs),
     dayStartEquityUsdtEquivalent:initialEquity,
@@ -117,10 +118,10 @@ function positionLiquidationQuote(position,markPrice){
 }
 
 function calculatePortfolioEquity(state,bridge,markPrice=null){
-  const irtRate=fxRate("IRT",bridge);
-  if(Number(state.cashByQuoteAsset.IRT||0)>0&&irtRate===null)return null;
+  const irtRate=fxRate("IRT",bridge)||Number(state.lastFxRateIrtPerUsdt);
+  if(Number(state.cashByQuoteAsset.IRT||0)>0&&!positive(irtRate))return null;
   let equity=Number(state.cashByQuoteAsset.USDT||0)+
-    (irtRate===null?0:Number(state.cashByQuoteAsset.IRT||0)/irtRate);
+    (positive(irtRate)?Number(state.cashByQuoteAsset.IRT||0)/irtRate:0);
   if(state.position){
     const rate=fxRate(state.position.quoteAsset,bridge);
     if(rate===null)return null;
@@ -324,8 +325,8 @@ function normalizeState(input,nowMs,bridge){
 
 function portfolioView(state,bridge,nowMs){
   const equity=calculatePortfolioEquity(state,bridge,state.position?.lastMarkPrice);
-  const fx=fxRate("IRT",bridge);
-  if(equity===null||fx===null)return {status:"blocked",reason:"current_fx_or_equity_missing"};
+  const fx=fxRate("IRT",bridge)||Number(state.lastFxRateIrtPerUsdt);
+  if(equity===null||!positive(fx))return {status:"blocked",reason:"current_fx_or_equity_missing"};
   const exposure=state.position
     ?Number(state.position.remainingQuantity)*Number(state.position.lastMarkPrice)/
       (state.position.quoteAsset==="IRT"?fx:1):0;
@@ -347,6 +348,8 @@ export function advanceDualMarketPaperPortfolio(inputState,{
   if(!Number.isSafeInteger(nowMs)||nowMs<=0)throw new Error("dual_market_paper_clock_invalid");
   const bridge=fxBridge;
   const state=normalizeState(inputState,nowMs,bridge);
+  if(bridge?.usable===true&&positive(bridge.midIrtPerUsdt))
+    state.lastFxRateIrtPerUsdt=Number(bridge.midIrtPerUsdt);
   const events=[];
   let position=state.position;
   if(position){
