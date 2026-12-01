@@ -28,6 +28,11 @@ import {
 } from "../../src/dual-market-opportunity-runtime.js";
 
 import {
+  shouldAggregateTabdealHigherTimeframe,
+  runTabdealHigherTimeframeAggregation
+} from "../../src/dual-market-timeframe-aggregation.js";
+
+import {
   runTabdealIrtPaperPortfolio,
   readTabdealIrtPaperPortfolioSummary
 } from "../../src/tabdeal-irt-paper-portfolio.js";
@@ -2795,6 +2800,29 @@ export default {
           console.info("TABDEAL_LOCAL_4H_CANDLE_AGGREGATED "+JSON.stringify(result));
         }else if(result.status==="incomplete"||result.status==="error"){
           console.warn("TABDEAL_LOCAL_4H_CANDLE_SKIPPED "+JSON.stringify(result));
+        }
+      }
+    }
+    // Persist native trade-derived 1h and 1d candles only at their UTC
+    // boundaries. 4h candles use the existing independent 4h aggregator above.
+    const higherTimeframeSymbols=[...new Set([...activeSymbols,...TABDEAL_IRT_PAPER_WATCHLIST])];
+    for(const intervalMinutes of [60,1_440]){
+      if(!shouldAggregateTabdealHigherTimeframe(event,Date.now(),intervalMinutes))continue;
+      const results=await Promise.all(higherTimeframeSymbols.map(async symbol=>{
+        try{
+          return await runTabdealHigherTimeframeAggregation(env,{
+            symbol,intervalMinutes,nowMs:Date.now()
+          });
+        }catch(error){
+          return {status:"error",symbol,intervalMinutes,
+            reason:errorCode(error,"higher_timeframe_aggregation_failed")};
+        }
+      }));
+      for(const result of results){
+        if(result.status==="aggregated"){
+          console.info("TABDEAL_HIGHER_TIMEFRAME_CANDLE_AGGREGATED "+JSON.stringify(result));
+        }else if(result.status==="incomplete"||result.status==="error"){
+          console.warn("TABDEAL_HIGHER_TIMEFRAME_CANDLE_SKIPPED "+JSON.stringify(result));
         }
       }
     }
