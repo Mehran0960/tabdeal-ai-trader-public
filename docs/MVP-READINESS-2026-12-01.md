@@ -135,7 +135,7 @@ Do not interpret the running Paper worker as permission to trade live. Its next 
 
 ## IRT/Toman persistent Paper portfolio — branch implementation
 
-The branch \`codex/irt-toman-paper-ledger-2026-12-01\` adds an isolated D1 portfolio ledger for native IRT spot pairs. The account unit is explicitly **Toman**; it does not reuse USDT-labelled state or PnL fields.
+The branch `codex/irt-toman-paper-ledger-2026-12-01` adds an isolated D1 portfolio ledger for native IRT spot pairs. The account unit is explicitly **Toman**; it does not reuse USDT-labelled state or PnL fields.
 
 - Virtual initial balance: 1,000,000 Toman (simulation capital only).
 - One open position across BTCIRT/ETHIRT; a new position is rejected while another is open.
@@ -143,9 +143,9 @@ The branch \`codex/irt-toman-paper-ledger-2026-12-01\` adds an isolated D1 portf
 - Execution assumptions: 40 bps fee per side, spread/latency allowance, and one-minute real-trade candle fills only. No-trade carry-forward candles may mark continuity but never create fills.
 - Exit lifecycle: stop loss, 40%/30%/30% targets at 1R/2R/3R, fee-adjusted stop movement after TP1, and 24-hour time stop.
 - Persistence: single-portfolio lease, atomic state/event batch, deterministic event IDs, and a restart cursor using the last processed closed minute.
-- New read-only endpoint: \`/market-data/irt-portfolio\`.
+- New read-only endpoint: `/market-data/irt-portfolio`.
 - The Worker manages an existing IRT position on every minute tick, independently of the five-minute signal cadence.
 
 This is a forward-Paper implementation, not evidence of profitability. The portfolio seed is not the user's exchange balance. The strategy qualification gate remains failed (0 of 18 hypotheses qualified). The 1,200-bar local 4h slow-trend history gate, order-book recovery semantics, durable **live** order lifecycle, and read-only free-balance verification remain separate release blockers.
 
-The migration \`0015_tabdeal_irt_paper_portfolio.sql\` must be applied before the Worker version containing this module is deployed. The Worker must remain Paper-only, with all exchange order and account-write flags false.
+The migration `0015_tabdeal_irt_paper_portfolio.sql` must be applied before the Worker version containing this module is deployed. The Worker must remain Paper-only, with all exchange order and account-write flags false.
