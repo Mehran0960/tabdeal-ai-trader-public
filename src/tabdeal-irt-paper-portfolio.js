@@ -157,7 +157,7 @@ function makeEvent({eventId, symbol, side, eventAtMs, candleOpenMs, quantity,
   };
 }
 
-function sellQuantity(position, quantity, candle, price, reason, nowMs, events) {
+function sellQuantity(state, position, quantity, candle, price, reason, nowMs, events) {
   const available = Number(position.remainingQuantity);
   const amount = Math.min(available, Number(quantity));
   if (!finitePositive(amount) || !finitePositive(price)) return false;
@@ -179,8 +179,7 @@ function sellQuantity(position, quantity, candle, price, reason, nowMs, events) 
   position.tradeRealizedPnlToman = roundMoney(Number(position.tradeRealizedPnlToman) + realized);
   position.exitFeePaidToman = roundMoney(Number(position.exitFeePaidToman) + exitFee);
 
-  const state = position._portfolioState;
-  if (state) state.cashToman = roundMoney(Number(state.cashToman) + netProceeds);
+  state.cashToman = roundMoney(Number(state.cashToman) + netProceeds);
 
   events.push(makeEvent({
     eventId: "irtp-v1:" + position.symbol + ":SELL:" + position.entryCandleOpenMs +
@@ -241,7 +240,7 @@ function finalizePosition(state, position, nowMs) {
 
 function closeRemaining(state, position, candle, referencePrice, reason, nowMs, events) {
   const exitPrice = referencePrice * (1 - Number(position.exitCostBps) / 10_000);
-  const wasSold = sellQuantity(position, Number(position.remainingQuantity), candle,
+  const wasSold = sellQuantity(state, position, Number(position.remainingQuantity), candle,
     exitPrice, reason, nowMs, events);
   if (wasSold) {
     position.lastExitReason = reason;
@@ -290,7 +289,19 @@ function processPositionCandle(state, position, candle, nowMs, events) {
   // a simulated fill. Exits wait for the next observed execution trade candle.
   if (candle.coverageStatus === "no_trade") {
     updateEquity(state, candle.close, position.lastMarkAtMs);
-    return checkRiskHalt(state, position, candle, nowMs, events) ? "halted" : "marked";
+    return "marked";
+  }
+
+  const dailyLimitAlreadyReached = state.dailyLossPct >= POLICY.maxDailyLossPct * 100;
+  const drawdownLimitAlreadyReached = state.maxDrawdownPct >= POLICY.maxDrawdownPct * 100;
+  if (dailyLimitAlreadyReached || drawdownLimitAlreadyReached) {
+    const reason = dailyLimitAlreadyReached ? "portfolio_daily_loss_halt" : "portfolio_drawdown_halt";
+    closeRemaining(state, position, candle, candle.open, reason, nowMs, events);
+    state.halted = true;
+    state.haltReason = dailyLimitAlreadyReached ? "daily_loss_limit_reached" : "maximum_drawdown_reached";
+    state.lastDecision = {status: "halted", reason: state.haltReason, atMs: nowMs};
+    updateEquity(state, candle.close, position.lastMarkAtMs);
+    return "halted";
   }
 
   const stop = Number(position.stopPrice);
@@ -310,7 +321,7 @@ function processPositionCandle(state, position, candle, nowMs, events) {
     const desiredQuantity = target.name === "TP3"
       ? Number(position.remainingQuantity)
       : Number(position.initialQuantity) * target.fraction;
-    const sold = sellQuantity(position, desiredQuantity, candle,
+    const sold = sellQuantity(state, position, desiredQuantity, candle,
       targetPrice * (1 - Number(position.exitCostBps) / 10_000),
       target.name, nowMs, events);
     if (!sold) continue;
@@ -400,12 +411,13 @@ export function advanceTabdealIrtPaperPortfolio(inputState, {
   }
   if (position) {
     for (const candle of orderedCandles) {
+      if (!state.position) break;
       const result = processPositionCandle(state, position, candle, nowMs, events);
       if (result === "blocked") {
         state.updatedAtMs = nowMs;
         return {status: "blocked", reason: state.executionBlockedReason, state, events};
       }
-      if (!state.position) {
+      if (!state.position || result === "halted") {
         position = null;
         break;
       }
