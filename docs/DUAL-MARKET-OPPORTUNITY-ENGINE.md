@@ -94,7 +94,7 @@ Sizing is performed after quote-unit conversion and uses actual local market LOT
 
 ## Forward performance and reporting
 
-Every opportunity signal is persisted with the observed entry reference, modeled round-trip friction, rank score, quote unit and blockers. The runtime later measures 5m, 15m and 60m close-to-close forward markouts from complete native trade-candle closes.
+Every opportunity signal is persisted with the observed entry reference, modeled round-trip friction, rank score, quote unit and blockers. The forward-markout clock starts at the actual opportunity observation time when that reference was captured; the source candle close is retained separately so movement before the scan cannot leak into the forward return. The runtime later measures 5m, 15m and 60m close-to-close forward markouts from complete native trade-candle closes.
 
 The shared Paper ledger separately records simulated depth-walk BUY and candle-triggered SELL events, quote-denominated fees and realized PnL, and a USDT-equivalent portfolio view. These are modeled Paper results, not exchange fills, audited market impact or real-money PnL.
 
