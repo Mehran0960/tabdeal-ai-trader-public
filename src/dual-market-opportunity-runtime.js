@@ -57,8 +57,11 @@ async function readSymbolInputs(env,symbol,market,nowMs,fetchImpl){
       "SELECT last_successful_poll_at_ms,last_trade_time_ms,last_poll_status,continuity_epoch "+
       "FROM tabdeal_spot_trade_state WHERE symbol=?"
     ).bind(symbol).first(),
+    // A book outage must not discard the local candle history needed to
+    // manage an already-open Paper position. Missing books only block entries.
     getJson(API_BASE+"/depth?symbol="+encodeURIComponent(symbol)+"&limit=100",fetchImpl)
-      .then(payload=>({payload,receivedAtMs:Date.now()})),
+      .then(payload=>({payload,receivedAtMs:Date.now()}))
+      .catch(()=>({payload:null,receivedAtMs:0})),
     env.DB.prepare(higherSelect+"tabdeal_spot_candles_1h WHERE symbol=? ORDER BY candle_open_ms DESC LIMIT 120")
       .bind(symbol).all(),
     env.DB.prepare(
@@ -146,10 +149,23 @@ export async function runTabdealDualMarketOpportunityScan(env,{
     return {status:"blocked",reason:"dual_market_scan_clock_or_symbol_list_invalid",
       execution:{paperOnly:true,liveTradingEnabled:false,exchangeOrdersCreated:0,fundsMoved:false}};
 
-  // Restore the shared Paper portfolio before building the scan universe so an
-  // open symbol cannot disappear from the managed set after a watchlist change.
-  const priorPaperState=await initializeDualMarketPaperPortfolio(env,nowMs,300_000);
-  const normalized=normalizeSymbols([...suppliedSymbols,priorPaperState.position?.symbol]);
+  // Read an existing state before building the universe so an open symbol
+  // remains managed even if it leaves the current watchlist. Do not initialize
+  // cross-quote equity with a guessed USDT/IRT conversion rate.
+  const priorStateRow=await env.DB.prepare(
+    "SELECT state_json FROM tabdeal_dual_market_paper_state WHERE portfolio_id=?"
+  ).bind("tabdeal-dual-market-paper-v1").first();
+  let priorPaperState=null;
+  try {
+    priorPaperState=priorStateRow?.state_json?JSON.parse(priorStateRow.state_json):null;
+  } catch {
+    fail("dual_market_paper_state_json_invalid");
+  }
+  if(priorPaperState && (priorPaperState.schemaVersion!==1 ||
+      priorPaperState.portfolioId!=="tabdeal-dual-market-paper-v1")) {
+    fail("dual_market_paper_state_identity_invalid");
+  }
+  const normalized=normalizeSymbols([...suppliedSymbols,priorPaperState?.position?.symbol]);
 
   const [exchangeInfo,bridgeResult]=await Promise.all([
     getJson(API_BASE+"/exchangeInfo",fetchImpl),
@@ -187,6 +203,16 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   };
 
   const capturedAtMs=Date.now();
+  // Seed the virtual USDT + Toman equity only from the fresh public USDTIRT
+  // bridge included in this scan. Until then discovery continues but Paper
+  // allocation remains blocked rather than inventing a conversion price.
+  if(!priorPaperState && report.fxBridge?.usable===true &&
+      Number.isFinite(Number(report.fxBridge.midIrtPerUsdt)) &&
+      Number(report.fxBridge.midIrtPerUsdt)>0) {
+    priorPaperState=await initializeDualMarketPaperPortfolio(
+      env,capturedAtMs,Number(report.fxBridge.midIrtPerUsdt)
+    );
+  }
   const snapshotId="dual-market-v1:"+Math.floor(capturedAtMs/300_000);
   const snapshotInsert=await env.DB.prepare(
     "INSERT OR REPLACE INTO tabdeal_dual_market_opportunity_snapshots "+
@@ -232,9 +258,10 @@ export async function runTabdealDualMarketOpportunityScan(env,{
     booksBySymbol[symbol]=data.orderBook;
   }
 
-  const candidate=priorPaperState.position?null:
-    report.topCandidates.find(row=>row.paperEligible===true&&
-      historiesBySymbol[row.symbol]?.status==="ready")??null;
+  const candidate=priorPaperState?.position?null:priorPaperState
+    ?(report.topCandidates.find(row=>row.paperEligible===true&&
+      historiesBySymbol[row.symbol]?.status==="ready")??null)
+    :null;
   const lockToken=crypto.randomUUID();
   await env.DB.prepare(
     "UPDATE tabdeal_dual_market_paper_state SET lease_token=?,lease_until_ms=?,updated_at_ms=? "+
@@ -244,8 +271,9 @@ export async function runTabdealDualMarketOpportunityScan(env,{
     "SELECT state_json FROM tabdeal_dual_market_paper_state WHERE portfolio_id=? AND lease_token=?"
   ).bind("tabdeal-dual-market-paper-v1",lockToken).first();
 
-  let paperUpdate={status:"skipped_lock_held",reason:"dual_market_paper_lease_held",
-    events:[],state:null};
+  let paperUpdate=priorPaperState
+    ?{status:"skipped_lock_held",reason:"dual_market_paper_lease_held",events:[],state:null}
+    :{status:"blocked",reason:"fresh_usdt_irt_bridge_required_for_initial_equity",events:[],state:null};
   let paperCommitted=false;
   if(locked?.state_json){
     try{
