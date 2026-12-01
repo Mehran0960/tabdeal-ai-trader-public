@@ -2600,6 +2600,21 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
     return {status: "diagnostic_clock_invalid", accountRead: {ok: false, result: "not_attempted"}, ...safety};
   }
   let stage = "timestamp_setup";
+  let publicProbe = {ok: false, status: null, errorName: null, causeCode: null};
+  try {
+    const publicResponse = await fetchImpl(TABDEAL_API + "/exchangeInfo", {
+      method: "GET", headers: {accept: "application/json"},
+      signal: AbortSignal.timeout(8_000)
+    });
+    publicProbe = {ok: publicResponse.ok, status: publicResponse.status, errorName: null, causeCode: null};
+  } catch (probeError) {
+    const probeCode = String(probeError?.cause?.code || "");
+    publicProbe = {
+      ok: false, status: null,
+      errorName: ["TypeError", "RangeError", "DOMException"].includes(probeError?.name) ? probeError.name : "Error",
+      causeCode: /^[A-Z0-9_]{2,40}$/.test(probeCode) ? probeCode : null
+    };
+  }
   try {
     const query = new URLSearchParams({timestamp: String(nowMs), recvWindow: "5000"});
     stage = "key_import";
@@ -2616,8 +2631,19 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
     const response = await fetchImpl(
       TABDEAL_API + "/account?" + query.toString() + "&signature=" + signature,
       {method: "GET", headers: {accept: "application/json", "X-MBX-APIKEY": apiKey},
-        redirect: "error", signal: AbortSignal.timeout(10_000)}
+        redirect: "manual", signal: AbortSignal.timeout(10_000)}
     );
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      let redirectHost = null;
+      try { redirectHost = location ? new URL(location, TABDEAL_API).hostname : null; } catch {}
+      return {status: "signed_account_redirect_detected",
+        credentialsPresent: {apiKey: true, apiSecret: true},
+        publicProbe,
+        accountRead: {ok: false, httpStatus: response.status, result: "redirect_received",
+          redirectHost: redirectHost && /^[a-z0-9.-]+$/.test(redirectHost) ? redirectHost : "unavailable"},
+        ...safety};
+    }
     if (!response.ok) {
       return {status: "signed_account_read_failed",
         credentialsPresent: {apiKey: true, apiSecret: true},
@@ -2640,6 +2666,7 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
       status: complete ? "signed_account_balances_confirmed" : "signed_account_balance_rows_incomplete",
       checkedAt: new Date(nowMs).toISOString(),
       credentialsPresent: {apiKey: true, apiSecret: true},
+      publicProbe,
       accountRead: {ok: true, httpStatus: response.status},
       assets,
       quoteUnits: {USDT: "USDT", IRT: "TOMAN"},
@@ -2648,9 +2675,20 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
   } catch (error) {
     const errorName = ["TypeError", "RangeError", "SyntaxError", "DOMException"].includes(error?.name)
       ? error.name : "Error";
+    const causeCode = String(error?.cause?.code || "");
+    const message = String(error?.message || "").toLowerCase();
+    const messageClass = message.includes("redirect") ? "redirect"
+      : message.includes("invalid url") ? "invalid_url"
+      : message.includes("header") ? "header_validation"
+      : message.includes("timeout") || message.includes("aborted") ? "timeout"
+      : message.includes("network") || message.includes("fetch") || message.includes("socket") ? "network"
+      : "other";
     return {status: "signed_account_read_error",
       credentialsPresent: {apiKey: true, apiSecret: true},
-      accountRead: {ok: false, result: stage + "_failed", errorName}, ...safety};
+      publicProbe,
+      accountRead: {ok: false, result: stage + "_failed", errorName, messageClass,
+        causeCode: /^[A-Z0-9_]{2,40}$/.test(causeCode) ? causeCode : null},
+      ...safety};
   }
 }
 
