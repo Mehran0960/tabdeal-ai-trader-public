@@ -159,3 +159,9 @@ Migration `0015_tabdeal_irt_paper_portfolio.sql` was applied to the production D
 - USDT Paper still has one completed round trip with realized PnL -0.224985 USDT and no open position. No live exchange order was created, no private account data was read, and no funds were moved.
 
 The Worker remains Paper-only: automatic live trading, exchange orders, account writes and transfers are all disabled. Passing the IRT ledger gate verifies persistence and lifecycle plumbing, not strategy profitability.
+
+### Historical OHLCV source verification — 2026-12-01
+
+Reviewed the official [Tabdeal API documentation](https://docs.tabdeal.org/) and the official [Tabdeal API Postman collection](https://github.com/Tabdeal-Exchange/tabdeal-api-postman). The documented Spot market endpoints include depth/order book, recent trades, exchange market metadata, ping and server time; the market WebSocket documents the `@depth@2000ms` order-book stream. The published Spot API navigation does not document a historical kline/candlestick endpoint.
+
+Therefore the bot does **not** assume Binance-compatible `/klines` routes or ingest guessed/undocumented OHLCV endpoints for research backfill. Local 4h bars continue to be aggregated only from contiguous, closed, native Tabdeal trade-derived 1m candles. Without a verified historical source, the 1,200-bar/200-day regime remains blocked until sufficient valid local history accumulates or Tabdeal supplies a supported historical feed.
