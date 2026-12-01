@@ -2699,6 +2699,27 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method !== "GET") return json({error: "method_not_allowed"}, 405);
+
+    if (url.pathname.startsWith("/internal/diagnostics/tabdeal-balances-trigger/")) {
+      const requestId = url.pathname.slice("/internal/diagnostics/tabdeal-balances-trigger/".length);
+      if (url.search || !/^[a-f0-9]{32}$/.test(requestId) || !env.BALANCE_ONESHOT_KV) {
+        return json({error: "not_found"}, 404);
+      }
+      try {
+        const queuedRequest = await env.BALANCE_ONESHOT_KV.get("balance-diagnostic-request");
+        if (queuedRequest !== requestId) return json({error: "not_found"}, 404);
+        const result = await processTabdealBalanceDiagnosticOneShot(env);
+        return json({
+          status: result.status,
+          resultStatus: result.resultStatus || null,
+          balanceValuesReturned: false,
+          ordersSubmitted: false,
+          fundsMoved: false
+        }, result.status === "completed" ? 200 : 503);
+      } catch {
+        return json({error: "one_shot_trigger_failed"}, 503);
+      }
+    }
     if (url.pathname === "/internal/diagnostics/tabdeal-auth") {
       const expectedToken = env.TABDEAL_DIAGNOSTIC_TOKEN;
       const authorization = request.headers.get("authorization") || "";
