@@ -105,7 +105,7 @@ The latest Worker logs and D1 checks exposed these recurring constraints:
 - Report markouts by holding horizon and net return per capital-hour; distinguish every forward markout from a fill.
 - Promote no family until the preregistered gates are passed.
 
-The holding-horizon efficiency report is being developed separately in [PR #201](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/201).
+The holding-horizon efficiency report was merged in [PR #201](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/201).
 
 ### Phase 3 — persistent Paper qualification (not passed)
 
@@ -124,3 +124,45 @@ The holding-horizon efficiency report is being developed separately in [PR #201]
 **Remain in Shadow + Paper. Do not submit live orders. Do not force a Paper trade.**
 
 The next engineering priority is reliable local trade-tape/candle capture and an auditable cost model. Strategy expansion, faster turnover, or live execution will not repair a negative after-cost edge or stale market data.
+
+
+## Post-deployment verification — 2026-12-01 19:55:07 UTC
+
+The owner's dual-market decision charter was merged in [PR #202](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/202). Multi-timeframe regime diagnostics were merged in [PR #203](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/203) and deployed to the existing Shadow Worker at **19:54:28 UTC**.
+
+### Deployment integrity
+
+- The existing 14-module Worker bundle was preserved; only `src/dual-market-opportunity-engine.js` and `src/dual-market-opportunity-runtime.js` were updated.
+- Both deployed modules were read back and matched the corresponding `main` source exactly.
+- The existing D1 binding and three protected Secret bindings remained attached. Secret values were not read or changed.
+- The Worker remains on its one-minute scheduled trigger. The deployed version receives 100% of Worker traffic.
+- This release adds diagnostics only. It does not change candidate eligibility, ranking, Paper sizing, order execution, or live-trading flags.
+
+### First post-deployment scheduled snapshot
+
+The first verified snapshot after deployment was recorded at **19:55:07 UTC**:
+
+| Measure | Observed value |
+|---|---:|
+| Markets evaluated by the dual-market engine | 8 |
+| Markets with a classified primary regime | 8 |
+| Ranked candidates | 0 |
+| Paper-eligible candidates | 0 |
+| 1m / 5m / 15m histories ready | 8 / 8 / 8 |
+| 1h / 4h / 1d histories ready | 0 / 0 / 0 |
+| Exchange orders created | 0 |
+| Funds moved | 0 |
+
+Regime distribution across the eight evaluated markets:
+
+- Trend: 1 trending up, 1 trending down, 2 range, 4 transition.
+- Volatility: 4 normal, 3 low, 1 unknown; none classified high.
+- Higher-timeframe alignment: 6 not applicable and 2 unavailable; no aligned or conflicting higher-timeframe confirmation was reported.
+
+These are descriptive diagnostics, not calibrated forecasts. The primary regime may fall back to a short timeframe while longer local histories are still warming up. The diagnostic release does not make a strategy eligible to trade.
+
+### Current decision
+
+**Remain in Shadow + Paper and WAIT.** The dual-market scan produced no candidate in this snapshot; the Paper ledger still has no executed Paper events. Live trading remains disabled, with zero exchange orders and zero funds movement.
+
+The dual-market opportunity engine's eight-market scan is still a bounded local trading universe, not proof that every Tabdeal Spot market is evaluated on each one-minute cycle. Continue improving trade-tape coverage and fee/slippage realism before expanding strategy eligibility or considering live execution.
