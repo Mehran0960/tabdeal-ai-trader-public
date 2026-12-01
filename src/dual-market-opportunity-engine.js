@@ -129,7 +129,19 @@ export function evaluateDualMarketOpportunity(input={},options={}){
   if(!positive(equity))return reject("quote_asset_equity_unavailable",{instrument,timeframeResults});
   if(dailyLoss>=policy.maxDailyLossFraction)return reject("daily_loss_circuit_breaker",{instrument,timeframeResults});
   if(drawdown>=policy.maxDrawdownFraction)return reject("drawdown_circuit_breaker",{instrument,timeframeResults});
-  const requested=Math.min(equity*(1-policy.reserveCashFraction)*policy.maxPerMarketExposureFraction,equity*policy.maxExposureFraction);
+  const openPositionCount=Number(portfolio.openPositionCount??0);
+  const grossExposure=Number(portfolio.grossExposure??0);
+  const marketExposure=Number(portfolio.marketExposure??0);
+  if(!Number.isSafeInteger(openPositionCount)||openPositionCount<0||
+    ![grossExposure,marketExposure].every(v=>Number.isFinite(v)&&v>=0))
+    return reject("portfolio_exposure_snapshot_invalid",{instrument,timeframeResults});
+  if(openPositionCount>=policy.maxConcurrentPositions)
+    return reject("max_concurrent_positions_reached",{instrument,timeframeResults});
+  const portfolioHeadroom=Math.max(0,equity*policy.maxExposureFraction-grossExposure);
+  const marketHeadroom=Math.max(0,equity*policy.maxPerMarketExposureFraction-marketExposure);
+  const requested=Math.min(equity*(1-policy.reserveCashFraction)*policy.maxPerMarketExposureFraction,
+    portfolioHeadroom,marketHeadroom);
+  if(!positive(requested))return reject("portfolio_exposure_limit_reached",{instrument,timeframeResults});
   const initialBook=assessBook(input.book,now,requested,policy);
   if(!initialBook.ok)return reject(initialBook.reason,{instrument,timeframeResults,book:initialBook});
   if(grossEdge-initialBook.frictionBps<policy.minNetEdgeBps)return reject("net_edge_below_minimum",{instrument,timeframeResults,book:initialBook,grossEdgeBps:grossEdge,netEdgeBps:grossEdge-initialBook.frictionBps});
