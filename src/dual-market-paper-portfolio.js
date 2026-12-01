@@ -267,7 +267,7 @@ function processPositionCandle(state,position,bar,nowMs,bridge,events){
   const stop=Number(position.stopPrice);
   if(dailyLimit||drawdownLimit||bar.low<=stop){
     const reason=dailyLimit?"daily_loss_circuit_breaker":drawdownLimit?"drawdown_circuit_breaker":"stop_loss";
-    const reference=bar.open<=stop?Math.min(bar.open,stop):stop;
+    const reference=dailyLimit||drawdownLimit?bar.close:(bar.open<=stop?Math.min(bar.open,stop):stop);
     closeSlice(state,position,{quantity:position.remainingQuantity,referencePrice:reference,
       reason,candle:bar,nowMs,bridge,events});
     finalizeIfFlat(state,position,nowMs,bridge);
