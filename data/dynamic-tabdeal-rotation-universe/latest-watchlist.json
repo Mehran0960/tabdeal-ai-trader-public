@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "watchlistType": "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH",
-  "status": "no_market_passed_book_and_activity_gates",
-  "generatedAt": "2026-12-01T05:59:43.292Z",
-  "validUntil": "2026-12-01T13:59:43.292Z",
+  "status": "ready",
+  "generatedAt": "2026-12-01T07:18:52.917Z",
+  "validUntil": "2026-12-01T15:18:52.917Z",
   "quoteAsset": "USDT",
   "source": {
     "venue": "Tabdeal",
@@ -36,7 +36,7 @@
   "coverage": {
     "universeMarketCount": 499,
     "orderBookSnapshotCount": 499,
-    "qualifiedBookCandidateCount": 69,
+    "qualifiedBookCandidateCount": 70,
     "selectedBookCandidateCount": 60,
     "capped": false,
     "rejected": {
@@ -48,23 +48,45 @@
       "duplicateBook": 0,
       "missingOrInvalidBook": 0,
       "staleBook": 0,
-      "wideSpread": 421,
-      "shallowBidOrAsk": 3
+      "wideSpread": 422,
+      "shallowBidOrAsk": 1
     },
     "activityCandidateCount": 60,
-    "activityQualifiedCount": 0,
-    "selectedSymbolCount": 0,
+    "activityQualifiedCount": 1,
+    "selectedSymbolCount": 1,
     "activityRejected": {
       "missingActivity": 0,
       "duplicateActivity": 0,
-      "activityFetchOrParseFailure": 1,
+      "activityFetchOrParseFailure": 0,
       "truncatedActivityWindow": 0,
-      "staleLatestTrade": 57,
-      "insufficientTradeCount": 2,
+      "staleLatestTrade": 58,
+      "insufficientTradeCount": 1,
       "insufficientQuoteVolume": 0
     }
   },
-  "symbols": [],
+  "symbols": [
+    {
+      "rank": 2,
+      "symbol": "PEPEUSDT",
+      "baseAsset": "PEPE",
+      "quoteAsset": "USDT",
+      "rankScore": 103429.2623007,
+      "twoSidedDepthUsdt": 189206.95791607,
+      "bidDepthTop5Quote": 189206.95791607,
+      "askDepthTop5Quote": 302843.57458032,
+      "spreadBps": 29.026789,
+      "bookCapturedAtMs": 1796109428677,
+      "bookAgeMs": 104240,
+      "marketRulesReady": true,
+      "binanceHistoryAvailable": true,
+      "latestTradeAgeMs": 93604,
+      "activityObservationAgeMs": 49819,
+      "tradeCountLast5m": 4,
+      "quoteVolumeLast5mUsdt": 584.05574292,
+      "activityWindowComplete": true,
+      "activityCapturedAtMs": 1796109483098
+    }
+  ],
   "safety": {
     "marketDataOnly": true,
     "privateAccountDataUsed": false,
