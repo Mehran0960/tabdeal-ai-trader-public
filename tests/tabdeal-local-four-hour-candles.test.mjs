@@ -282,8 +282,8 @@ test("historical backfill candles cannot satisfy the prospective slow-trend hist
   assert.equal(result.prospectiveConsecutiveBars,1);
   assert.equal(result.historicalBackfillBarsInReadWindow,1_199);
   assert.equal(result.slowTrendReady,false);
-  assert.equal(result.candles[0].historicalBackfill,false);
-  assert.equal(result.candles.at(-1).historicalBackfill,true);
+  assert.equal(result.candles[0].historicalBackfill,true);
+  assert.equal(result.candles.at(-1).historicalBackfill,false);
 });
 
 test("only triggers scheduled aggregation at a UTC 4h boundary and tolerates a short delay",()=>{
