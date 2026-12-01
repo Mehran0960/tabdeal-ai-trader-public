@@ -49,7 +49,7 @@ test("read-only diagnostic reports Spot and funding balances separately and thei
   assert.equal(result.status, "signed_account_balances_confirmed");
   assert.deepEqual(result.assets.USDT, {
     status: "verified", asset: "USDT", quoteUnit: "USDT",
-    free: "12.30000000", freeze: "0.70000000", locked: "0",
+    free: "12.3", freeze: "0.7", locked: "0",
     total: "13", rowCount: 1, nonZeroRowCount: 1
   });
   assert.deepEqual(result.assets.IRT, {
