@@ -100,3 +100,16 @@ The runtime is active enough to gather prospective evidence, but the Paper event
 - One-shot order monitor run [46531951633](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46531951633): completed successfully in read-only mode and reported the monitor as already complete. This is not evidence that the autonomous portfolio executor is active.
 
 **No new live order, cancellation, account transfer, or funds movement is part of this assessment.** The next engineering priority is Paper lifecycle and ledger parity (including IRT), not relaxing strategy thresholds or forcing a first trade.
+
+
+## Read-only readiness endpoint
+
+The `GET /market-data/readiness` endpoint returns a sanitized readiness snapshot from the deployed Shadow Worker. It keeps USDT and native-Toman IRT evidence separate, reports the latest recorded research qualification result, the 200-day local 4h history gate, and the known Paper/execution blockers. It performs D1 reads only and does not access private balances, create/cancel orders, move funds, or change any live-trading setting.
+
+The endpoint is intentionally fail-closed: its decision remains `WAIT`, and the report always returns `automaticLiveTradingEnabled=false` and `exchangeOrdersAllowed=false`. A clean report would only mean "ready for manual activation review", not permission to trade. Strategy evidence is timestamped and becomes stale after seven days; missing data or failed reads remain blockers.
+
+Example:
+
+```bash
+curl https://<deployed-worker-host>/market-data/readiness
+```
