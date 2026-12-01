@@ -233,6 +233,76 @@ export async function runTabdealLocalFourHourAggregation(env,{
     tradeCount:c.trade_count,quoteVolume:c.quote_volume};
 }
 
+
+/**
+ * Recover missed 4h archive windows from already-persisted Tabdeal trade-derived
+ * 1m candles. This is an historical research backfill, never a source of
+ * prospective validation evidence. Every candidate is revalidated by the same
+ * strict 240-minute builder used by the live boundary aggregator.
+ */
+export async function backfillTabdealLocalFourHourHistory(env,{
+  symbol,nowMs=Date.now(),lookbackDays=7,maxWindows=8
+}={}) {
+  const normalizedSymbol=String(symbol??"").trim().toUpperCase();
+  if(!/^[A-Z0-9]{4,26}$/.test(normalizedSymbol)||
+     !Number.isSafeInteger(nowMs)||nowMs<=0||
+     !Number.isSafeInteger(lookbackDays)||lookbackDays<1||lookbackDays>30||
+     !Number.isSafeInteger(maxWindows)||maxWindows<1||maxWindows>24) {
+    return {status:"blocked",reason:"four_hour_backfill_request_invalid",
+      symbol:normalizedSymbol,aggregatedCount:0};
+  }
+  const latest=latestClosedTabdealFourHourWindow(nowMs);
+  if(!latest) return {status:"blocked",reason:"four_hour_backfill_clock_invalid",
+    symbol:normalizedSymbol,aggregatedCount:0};
+
+  const earliestOpenMs=Math.max(0,
+    Math.floor((latest.windowOpenMs-lookbackDays*86_400_000)/FOUR_HOUR_MS)*FOUR_HOUR_MS);
+  const windowExpression="(m.minute_open_ms / 14400000) * 14400000";
+  const candidates=await env.DB.prepare(
+    "SELECT "+windowExpression+" AS window_open_ms,COUNT(*) AS minute_count,"+
+    "MIN(m.minute_open_ms) AS first_minute_ms,MAX(m.minute_open_ms) AS last_minute_ms,"+
+    "COUNT(DISTINCT m.continuity_epoch) AS continuity_epochs,"+
+    "SUM(CASE WHEN m.is_closed=1 AND m.coverage_status IN ('complete','no_trade') THEN 1 ELSE 0 END) AS valid_closed_minutes "+
+    "FROM tabdeal_spot_candles_1m AS m "+
+    "WHERE m.symbol=? AND m.minute_open_ms>=? AND m.minute_open_ms<? "+
+    "AND NOT EXISTS (SELECT 1 FROM tabdeal_spot_candles_4h AS c "+
+    "WHERE c.symbol=m.symbol AND c.candle_open_ms="+windowExpression+") "+
+    "GROUP BY "+windowExpression+" "+
+    "HAVING COUNT(*)=240 AND MIN(m.minute_open_ms)="+windowExpression+" "+
+    "AND MAX(m.minute_open_ms)="+windowExpression+"+14340000 "+
+    "AND COUNT(DISTINCT m.continuity_epoch)=1 "+
+    "AND SUM(CASE WHEN m.is_closed=1 AND m.coverage_status IN ('complete','no_trade') THEN 1 ELSE 0 END)=240 "+
+    "ORDER BY window_open_ms ASC LIMIT ?"
+  ).bind(normalizedSymbol,earliestOpenMs,latest.windowOpenMs,maxWindows).all();
+
+  const candidateRows=(candidates.results||[]).slice(0,maxWindows);
+  const outcomes=[];
+  for(const candidate of candidateRows) {
+    const windowOpenMs=Number(candidate.window_open_ms);
+    if(!Number.isSafeInteger(windowOpenMs)||windowOpenMs<=0||
+       windowOpenMs%FOUR_HOUR_MS!==0||windowOpenMs>=latest.windowOpenMs) {
+      outcomes.push({status:"blocked",reason:"four_hour_backfill_candidate_invalid"});
+      continue;
+    }
+    outcomes.push(await runTabdealLocalFourHourAggregation(env,{
+      symbol:normalizedSymbol,nowMs,windowOpenMs
+    }));
+  }
+  const aggregatedCount=outcomes.filter(row=>row.status==="aggregated").length;
+  const alreadyAggregatedCount=outcomes.filter(row=>row.status==="already_aggregated").length;
+  const incompleteCount=outcomes.filter(row=>row.status==="incomplete").length;
+  return {
+    status:candidateRows.length?"completed":"no_candidates",
+    symbol:normalizedSymbol,
+    provenance:"historical_tabdeal_trade_derived_1m_backfill",
+    prospectiveValidationEligible:false,
+    lookbackDays,maxWindows,
+    candidateCount:candidateRows.length,
+    aggregatedCount,alreadyAggregatedCount,incompleteCount,
+    skippedCount:outcomes.length-aggregatedCount-alreadyAggregatedCount-incompleteCount
+  };
+}
+
 export async function readTabdealLocalFourHourHistory(env,{symbol,nowMs=Date.now(),limit=20}={}){
   const normalizedSymbol=String(symbol??"").trim().toUpperCase();
   if(!/^[A-Z0-9]{4,26}$/.test(normalizedSymbol)||!Number.isSafeInteger(nowMs)||
@@ -248,30 +318,43 @@ export async function readTabdealLocalFourHourHistory(env,{symbol,nowMs=Date.now
     env.DB.prepare(
       "SELECT candle_open_ms,candle_close_ms,open_price,high_price,low_price,close_price,"+
       "base_volume,quote_volume,trade_count,minute_count,trading_minute_count,no_trade_minute_count,"+
-      "continuity_epoch,first_trade_time_ms,last_trade_time_ms,coverage_status "+
+      "continuity_epoch,first_trade_time_ms,last_trade_time_ms,coverage_status,created_at_ms "+
       "FROM tabdeal_spot_candles_4h WHERE symbol=? ORDER BY candle_open_ms DESC LIMIT ?"
     ).bind(normalizedSymbol,SLOW_TREND_BARS).all()
   ]);
   const historyRows=rows.results||[];
   let consecutiveBars=0;
+  let prospectiveConsecutiveBars=0;
+  let prospectiveRunOpen=true;
   const latestEpoch=historyRows.length?Number(historyRows[0].continuity_epoch):null;
   for(let i=0;i<historyRows.length;i++){
     if(Number(historyRows[i].continuity_epoch)!==latestEpoch)break;
     if(i>0&&Number(historyRows[i-1].candle_open_ms)-Number(historyRows[i].candle_open_ms)!==FOUR_HOUR_MS)break;
     consecutiveBars++;
+    const createdAtMs=Number(historyRows[i].created_at_ms);
+    const candleCloseMs=Number(historyRows[i].candle_close_ms);
+    const historicalBackfill=Number.isSafeInteger(createdAtMs)&&Number.isSafeInteger(candleCloseMs)&&
+      createdAtMs-candleCloseMs>15*60_000;
+    if(historicalBackfill)prospectiveRunOpen=false;
+    else if(prospectiveRunOpen)prospectiveConsecutiveBars++;
   }
   const candles=historyRows.slice(0,limit).reverse();
   const count=Number(summary?.candle_count||0);
   const latestCloseMs=summary?.latest_close_ms===null?null:Number(summary?.latest_close_ms);
   const latestAgeMs=latestCloseMs===null?null:nowMs-latestCloseMs;
   const fresh=latestAgeMs!==null&&latestAgeMs>=0&&latestAgeMs<=TABDEAL_LOCAL_FOUR_HOUR_POLICY.maximumHistoryStalenessMs;
-  const slowTrendReady=consecutiveBars>=SLOW_TREND_BARS&&fresh;
+  const slowTrendReady=prospectiveConsecutiveBars>=SLOW_TREND_BARS&&fresh;
   return {
     provider:"TABDEAL",market:"SPOT",symbol:normalizedSymbol,
     quoteUnit:normalizedSymbol.endsWith("IRT")?"TOMAN":normalizedSymbol.endsWith("USDT")?"USDT":"UNVERIFIED",
     status:slowTrendReady?"ready_for_200_day_local_history":
       count===0?"collecting_no_completed_4h_bars":"collecting_local_4h_history",
-    candleCount:count,consecutiveBars,requiredBarsFor200DayRegime:SLOW_TREND_BARS,
+    candleCount:count,consecutiveBars,prospectiveConsecutiveBars,
+    historicalBackfillBarsInReadWindow:historyRows.filter(row=>{
+      const createdAtMs=Number(row.created_at_ms),closeMs=Number(row.candle_close_ms);
+      return Number.isSafeInteger(createdAtMs)&&Number.isSafeInteger(closeMs)&&createdAtMs-closeMs>15*60_000;
+    }).length,
+    requiredBarsFor200DayRegime:SLOW_TREND_BARS,
     firstCandleAt:summary?.first_open_ms?new Date(Number(summary.first_open_ms)).toISOString():null,
     latestCandleAt:summary?.latest_open_ms?new Date(Number(summary.latest_open_ms)).toISOString():null,
     latestClosedAt:latestCloseMs===null?null:new Date(latestCloseMs).toISOString(),
@@ -282,7 +365,10 @@ export async function readTabdealLocalFourHourHistory(env,{symbol,nowMs=Date.now
       baseVolume:row.base_volume,quoteVolume:row.quote_volume,tradeCount:Number(row.trade_count),
       minuteCount:Number(row.minute_count),tradingMinuteCount:Number(row.trading_minute_count),
       noTradeMinuteCount:Number(row.no_trade_minute_count),continuityEpoch:Number(row.continuity_epoch),
-      firstTradeTimeMs:Number(row.first_trade_time_ms),lastTradeTimeMs:Number(row.last_trade_time_ms)
+      firstTradeTimeMs:Number(row.first_trade_time_ms),lastTradeTimeMs:Number(row.last_trade_time_ms),
+      createdAtMs:Number(row.created_at_ms),
+      historicalBackfill:Number.isSafeInteger(Number(row.created_at_ms))&&
+        Number(row.created_at_ms)-Number(row.candle_close_ms)>15*60_000
     })),
     execution:{researchOnly:true,paperPromotionAllowed:false,liveTradingEnabled:false,
       exchangeOrdersPlaced:0,fundsMoved:false}
