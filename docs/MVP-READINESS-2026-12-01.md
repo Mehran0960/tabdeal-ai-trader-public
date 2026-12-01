@@ -113,3 +113,21 @@ Example:
 ```bash
 curl https://<deployed-worker-host>/market-data/readiness
 ```
+
+
+## Live Worker release and first operational snapshot — 2026-12-01 00:55 UTC
+
+- Main commit: `fe2d8b2232a2d3c223040eba63248d74f2430d6f` (`feat: add fail-closed MVP readiness endpoint`).
+- Cloudflare Worker: `tabdeal-mvp-shadow`, version `45`, deployment `1971d8a1-ac3c-4bbe-b8d1-8b543d2c8640`, 100% traffic. Version ID: `3f15b18c-7f48-4958-9c9a-48731e6db5c8`.
+- The deployment retained the existing D1 `DB` binding and `TABDEAL_API_KEY`, `TABDEAL_API_SECRET`, `TABDEAL_DIAGNOSTIC_TOKEN` secret bindings. Secret values were not read or changed.
+- `GET /market-data/readiness` was checked against the live Worker and returned HTTP 200. It returned `overallStatus=blocked`, `decision=WAIT`, `automaticLiveTradingEnabled=false`, and `exchangeOrdersAllowed=false`.
+- At the readiness snapshot, the USDT Paper ledger was running, had no open position, and had 2 ledger events (one BUY and one SELL). The single completed BTCUSDT round trip realized `-0.2249850756 USDT`; cash was `99.7750149244 USDT` from a virtual initial balance of `100 USDT`. The ledger was not halted. This is a tiny sample, not a strategy-performance estimate.
+- IRT remains signal/markout-only: BTCIRT had 3 eligible forward observations / 3 completed 60-minute markouts, average net markout `-142.85 bps` at 40 bps per side and 0 wins; ETHIRT had 1 / 1, average `-32.58 bps` and 0 wins. These are signal markouts, not realized PnL or a position ledger.
+- `/health` returned HTTP 200. The latest stored shadow scan was `2026-12-01T00:45:13Z`, still within the configured 30-minute freshness window when checked; the trade-capture poll was at `00:54:03Z`, with no continuity gaps and 240 consecutive closed minutes.
+- The release changed code visibility only: no order was submitted or cancelled, no private account balance was read, and no funds were moved.
+
+### Remaining release blockers
+
+The live readiness endpoint currently reports six blockers: no qualified strategy; no persistent IRT/Toman position lifecycle; only one contiguous local 4h candle versus the 1,200-bar slow-trend requirement; order-book synchronization/recovery not yet execution-grade; durable order submission/partial-fill/cancel-replace/restart recovery not verified; and free quote balance not verified for allocation.
+
+Do not interpret the running Paper worker as permission to trade live. Its next job is to continue collecting forward evidence while keeping `WAIT` for strategy promotion.
