@@ -560,26 +560,9 @@ export function classifyDualMarketRegime(timeframes={}){
     };
   }
   const primary=regimesByTimeframe[primaryTimeframe];
-  const primaryMinutes=DUAL_MARKET_OPPORTUNITY_POLICY.timeframes
-    .find(row=>row.name===primaryTimeframe)?.minutes??Infinity;
-  const higher=DUAL_MARKET_OPPORTUNITY_POLICY.timeframes
-    .filter(row=>row.minutes>primaryMinutes)
-    .map(row=>regimesByTimeframe[row.name])
-    .filter(row=>row?.status==="ready");
-  const higherDirectional=higher.filter(row=>
-    row.trendState==="trending_up"||row.trendState==="trending_down");
-  let higherTimeframeAlignment="unavailable";
-  if(primary.trendState==="trending_up"||primary.trendState==="trending_down"){
-    const opposite=primary.trendState==="trending_up"?"trending_down":"trending_up";
-    if(higherDirectional.some(row=>row.trendState===opposite))
-      higherTimeframeAlignment="conflicting";
-    else if(higherDirectional.length>0)
-      higherTimeframeAlignment="aligned";
-    else if(higher.length>0)
-      higherTimeframeAlignment="no_directional_confirmation";
-  }else if(higher.length>0){
-    higherTimeframeAlignment="not_applicable";
-  }
+  const higherTimeframeAlignment=classifyHigherTimeframeAlignment(
+    regimesByTimeframe,primaryTimeframe
+  );
   return {
     status:"ready",
     primaryTimeframe,
@@ -597,29 +580,52 @@ export function classifyDualMarketRegime(timeframes={}){
   };
 }
 
-function assessStrategyRegimeFit(family,marketRegime){
-  if(marketRegime?.status!=="ready")return "unavailable";
-  const trend=marketRegime.trendState;
+function classifyHigherTimeframeAlignment(regimesByTimeframe,referenceTimeframe){
+  const reference=regimesByTimeframe?.[referenceTimeframe];
+  if(reference?.status!=="ready")return "unavailable";
+  if(reference.trendState!=="trending_up"&&reference.trendState!=="trending_down")
+    return "not_applicable";
+  const referenceMinutes=DUAL_MARKET_OPPORTUNITY_POLICY.timeframes
+    .find(row=>row.name===referenceTimeframe)?.minutes??Infinity;
+  const higher=DUAL_MARKET_OPPORTUNITY_POLICY.timeframes
+    .filter(row=>row.minutes>referenceMinutes)
+    .map(row=>regimesByTimeframe[row.name])
+    .filter(row=>row?.status==="ready");
+  const directional=higher.filter(row=>
+    row.trendState==="trending_up"||row.trendState==="trending_down");
+  const opposite=reference.trendState==="trending_up"?"trending_down":"trending_up";
+  if(directional.some(row=>row.trendState===opposite))return "conflicting";
+  if(directional.length>0)return "aligned";
+  return higher.length>0?"no_directional_confirmation":"unavailable";
+}
+
+function assessStrategyRegimeFit(family,marketRegime,signalTimeframe){
+  const timeframeRegime=marketRegime?.regimesByTimeframe?.[signalTimeframe];
+  if(marketRegime?.status!=="ready"||timeframeRegime?.status!=="ready")
+    return "unavailable";
+  const trend=timeframeRegime.trendState;
+  const volatility=timeframeRegime.volatilityState;
+  const alignment=classifyHigherTimeframeAlignment(
+    marketRegime.regimesByTimeframe,signalTimeframe
+  );
   if(family==="controlled_mean_reversion"){
     if(trend==="range")return "compatible";
     if(trend==="trending_down")return "conflict";
     return trend==="transition"?"conditional":"neutral";
   }
   if(family==="volume_confirmed_breakout"){
-    if(trend==="trending_up"&&marketRegime.higherTimeframeAlignment!=="conflicting")
-      return "compatible";
+    if(trend==="trending_up"&&alignment!=="conflicting")return "compatible";
     if(trend==="trending_down")return "conflict";
     return "conditional";
   }
   if(family==="volatility_expansion"){
-    if(trend==="trending_up"&&marketRegime.volatilityState==="high"&&
-       marketRegime.higherTimeframeAlignment!=="conflicting")return "compatible";
+    if(trend==="trending_up"&&volatility==="high"&&alignment!=="conflicting")
+      return "compatible";
     if(trend==="trending_down")return "conflict";
     return "conditional";
   }
   if(["scalp_momentum","short_term_momentum","multi_hour_trend","daily_trend"].includes(family)){
-    if(trend==="trending_up"&&marketRegime.higherTimeframeAlignment!=="conflicting")
-      return "compatible";
+    if(trend==="trending_up"&&alignment!=="conflicting")return "compatible";
     if(trend==="trending_down"||trend==="range")return "conflict";
     return "conditional";
   }
@@ -963,7 +969,8 @@ function buildCandidate({market,signal,quality,history,tradeState,fxBridge,nowMs
       adx14:marketRegime.adx14,
       higherTimeframeAlignment:marketRegime.higherTimeframeAlignment
     }:null,
-    strategyRegimeFit:assessStrategyRegimeFit(signal.family,marketRegime),
+    strategyRegimeTimeframe:signal.timeframe,
+    strategyRegimeFit:assessStrategyRegimeFit(signal.family,marketRegime,signal.timeframe),
     regimeDiagnosticsOnly:true,
     // Use the time this opportunity was actually observed for forward
     // markouts and paper entry identity. Keep the source candle close
