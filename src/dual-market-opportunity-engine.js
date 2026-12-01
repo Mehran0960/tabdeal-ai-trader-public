@@ -384,7 +384,10 @@ function walkSellBase(bids,baseQuantity) {
     slippageBps:(bids[0].price-proceeds/filled)/bids[0].price*10_000};
 }
 
-function normalizeFxBridge(book,receivedAtMs) {
+function normalizeFxBridge(book,receivedAtMs,nowMs=Date.now()) {
+  const ageMs=nowMs-Number(receivedAtMs);
+  if(!Number.isFinite(ageMs)||ageMs<0||ageMs>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs)
+    return {usable:false,reason:"usdt_irt_bridge_stale",receivedAtMs,ageMs};
   const normalized=normalizeBook(book,{receivedAtMs,quoteAsset:"IRT"});
   if(!normalized) return {usable:false,reason:"usdt_irt_bridge_book_invalid"};
   const mid=(normalized.bestBid+normalized.bestAsk)/2;
@@ -589,6 +592,8 @@ function buildCandidate({market,signal,quality,history,tradeState,fxBridge,nowMs
 
 function buildCrossQuoteBasis({marketsBySymbol,booksBySymbol,fxBridge,nowMs}) {
   if (!fxBridge?.usable) return [];
+  const fxAgeMs=nowMs-Number(fxBridge.receivedAtMs);
+  if(!Number.isFinite(fxAgeMs)||fxAgeMs<0||fxAgeMs>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs) return [];
   const byBase=new Map();
   for(const market of marketsBySymbol.values()) {
     if(!market.active||!market.spotAllowed) continue;
@@ -607,7 +612,9 @@ function buildCrossQuoteBasis({marketsBySymbol,booksBySymbol,fxBridge,nowMs}) {
        usdtBook.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumSpreadBps||
        irtBook.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumSpreadBps||
        usdtBook.bidDepthTop5<DUAL_MARKET_OPPORTUNITY_POLICY.minimumSideDepthUsdt.USDT||
-       usdtBook.askDepthTop5<DUAL_MARKET_OPPORTUNITY_POLICY.minimumSideDepthUsdt.USDT) continue;
+       usdtBook.askDepthTop5<DUAL_MARKET_OPPORTUNITY_POLICY.minimumSideDepthUsdt.USDT||
+       irtBook.bidDepthTop5<DUAL_MARKET_OPPORTUNITY_POLICY.minimumSideDepthUsdt.IRT*Number(fxBridge.midIrtPerUsdt)||
+       irtBook.askDepthTop5<DUAL_MARKET_OPPORTUNITY_POLICY.minimumSideDepthUsdt.IRT*Number(fxBridge.midIrtPerUsdt)) continue;
     const fxAsk=Number(fxBridge.bestAsk),fxBid=Number(fxBridge.bestBid);
     const sellIrtProceedsUsdt=irtBook.bestBid/fxAsk;
     const buyUsdtCost=usdtBook.bestAsk;
@@ -656,6 +663,7 @@ export function buildDualMarketOpportunityReport({
   markets=[],
   marketDataBySymbol={},
   usdtIrtBook=null,
+  usdtIrtBookReceivedAtMs=nowMs,
   nowMs=Date.now()
 }={}) {
   if(!Number.isSafeInteger(nowMs)||nowMs<=0||!Array.isArray(markets)||!isRecord(marketDataBySymbol))
@@ -674,7 +682,7 @@ export function buildDualMarketOpportunityReport({
     else unique.set(market.symbol,market);
   }
   for(const symbol of duplicates) unique.delete(symbol);
-  const fxBridge=normalizeFxBridge(usdtIrtBook,nowMs);
+  const fxBridge=normalizeFxBridge(usdtIrtBook,usdtIrtBookReceivedAtMs,nowMs);
   const evaluations=[],discoveryCandidates=[],booksBySymbol=new Map(),historyBySymbol=new Map();
   const timeframeCoverage={};
   for(const market of unique.values()) {
