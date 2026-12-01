@@ -169,8 +169,12 @@ export async function runTabdealDualMarketOpportunityScan(env,{
 
   const [exchangeInfo,bridgeResult]=await Promise.all([
     getJson(API_BASE+"/exchangeInfo",fetchImpl),
+    // A failed FX bridge blocks cross-quote conversion and shared-portfolio
+    // entries, but must not suppress independent USDT discovery or candle
+    // management for an existing position.
     getJson(API_BASE+"/depth?symbol=USDTIRT&limit=100",fetchImpl)
       .then(payload=>({payload,receivedAtMs:Date.now()}))
+      .catch(()=>({payload:null,receivedAtMs:0}))
   ]);
   const marketRows=rowsFromExchangeInfo(exchangeInfo);
   const markets=normalized.map(symbol=>marketLookup(marketRows,symbol)).filter(Boolean);
