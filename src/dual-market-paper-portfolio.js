@@ -4,6 +4,7 @@ import {
 } from "./dual-market-opportunity-engine.js";
 
 const MINUTE_MS=60_000;
+const isRecord=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
 const finite=value=>value!==null&&value!==undefined&&value!==""&&Number.isFinite(Number(value));
 const positive=value=>finite(value)&&Number(value)>0;
 const round=value=>Number(Number(value).toFixed(8));
