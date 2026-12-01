@@ -367,6 +367,25 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   };
 }
 
+function summarizeDualMarketForwardHorizon(row,horizon){
+  const count=Number(row["marked_"+horizon]||0);
+  const positiveCount=Number(row["wins_"+horizon]||0);
+  const averageGross=row["avg_"+horizon+"_gross_bps"];
+  const averageNet=row["avg_"+horizon+"_net_bps"];
+  const averageElapsed=row["avg_"+horizon+"_elapsed_ms"];
+  const averageNetPerHour=row["avg_"+horizon+"_net_bps_per_hour"];
+  return {
+    count,
+    averageGrossBps:averageGross===null||averageGross===undefined?null:Number(averageGross),
+    averageNetBps:averageNet===null||averageNet===undefined?null:Number(averageNet),
+    averageActualElapsedMs:averageElapsed===null||averageElapsed===undefined?null:Number(averageElapsed),
+    averageNetBpsPerElapsedHour:averageNetPerHour===null||averageNetPerHour===undefined
+      ?null:Number(averageNetPerHour),
+    netPositiveCount:positiveCount,
+    netPositiveRatePct:count?positiveCount/count*100:null
+  };
+}
+
 export async function readTabdealDualMarketOpportunitySummary(env){
   const [snapshot,groups,recent,paperPortfolio]=await Promise.all([
     env.DB.prepare(
@@ -374,16 +393,25 @@ export async function readTabdealDualMarketOpportunitySummary(env){
       "ORDER BY generated_at_ms DESC LIMIT 1"
     ).first(),
     env.DB.prepare(
-      "SELECT quote_asset,strategy_family,COUNT(*) AS signal_count,"+
+      "SELECT quote_asset,strategy_family,timeframe,COUNT(*) AS signal_count,"+
       "SUM(CASE WHEN paper_eligible=1 THEN 1 ELSE 0 END) AS paper_eligible_count,"+
       "AVG(observed_move_bps) AS avg_observed_move_bps,AVG(friction_bps) AS avg_friction_bps,"+
       "COUNT(markout_5m_net_bps) AS marked_5m,AVG(markout_5m_gross_bps) AS avg_5m_gross_bps,"+
-      "AVG(markout_5m_net_bps) AS avg_5m_net_bps,"+
+      "AVG(markout_5m_net_bps) AS avg_5m_net_bps,AVG(markout_5m_actual_elapsed_ms) AS avg_5m_elapsed_ms,"+
+      "AVG(CASE WHEN markout_5m_net_bps IS NOT NULL AND markout_5m_actual_elapsed_ms>0 "+
+      "THEN markout_5m_net_bps*3600000.0/markout_5m_actual_elapsed_ms END) AS avg_5m_net_bps_per_hour,"+
+      "SUM(CASE WHEN markout_5m_net_bps>0 THEN 1 ELSE 0 END) AS wins_5m,"+
       "COUNT(markout_15m_net_bps) AS marked_15m,AVG(markout_15m_gross_bps) AS avg_15m_gross_bps,"+
-      "AVG(markout_15m_net_bps) AS avg_15m_net_bps,"+
+      "AVG(markout_15m_net_bps) AS avg_15m_net_bps,AVG(markout_15m_actual_elapsed_ms) AS avg_15m_elapsed_ms,"+
+      "AVG(CASE WHEN markout_15m_net_bps IS NOT NULL AND markout_15m_actual_elapsed_ms>0 "+
+      "THEN markout_15m_net_bps*3600000.0/markout_15m_actual_elapsed_ms END) AS avg_15m_net_bps_per_hour,"+
+      "SUM(CASE WHEN markout_15m_net_bps>0 THEN 1 ELSE 0 END) AS wins_15m,"+
       "COUNT(markout_60m_net_bps) AS marked_60m,AVG(markout_60m_gross_bps) AS avg_60m_gross_bps,"+
-      "AVG(markout_60m_net_bps) AS avg_60m_net_bps "+
-      "FROM tabdeal_dual_market_opportunity_signals GROUP BY quote_asset,strategy_family"
+      "AVG(markout_60m_net_bps) AS avg_60m_net_bps,AVG(markout_60m_actual_elapsed_ms) AS avg_60m_elapsed_ms,"+
+      "AVG(CASE WHEN markout_60m_net_bps IS NOT NULL AND markout_60m_actual_elapsed_ms>0 "+
+      "THEN markout_60m_net_bps*3600000.0/markout_60m_actual_elapsed_ms END) AS avg_60m_net_bps_per_hour,"+
+      "SUM(CASE WHEN markout_60m_net_bps>0 THEN 1 ELSE 0 END) AS wins_60m "+
+      "FROM tabdeal_dual_market_opportunity_signals GROUP BY quote_asset,strategy_family,timeframe"
     ).all(),
     env.DB.prepare(
       "SELECT signal_id,symbol,quote_asset,quote_unit,strategy_family,timeframe,signal_at_ms,"+
@@ -420,26 +448,15 @@ export async function readTabdealDualMarketOpportunitySummary(env){
       quoteAsset:row.quote_asset,
       quoteUnit:row.quote_asset==="IRT"?"TOMAN":row.quote_asset,
       family:row.strategy_family,
+      timeframe:row.timeframe,
       signalCount:Number(row.signal_count),
       paperEligibleCount:Number(row.paper_eligible_count),
       averageObservedMoveBps:row.avg_observed_move_bps===null?null:Number(row.avg_observed_move_bps),
       averageFrictionBps:row.avg_friction_bps===null?null:Number(row.avg_friction_bps),
       markouts:{
-        fiveMinute:{
-          count:Number(row.marked_5m),
-          averageGrossBps:row.avg_5m_gross_bps===null?null:Number(row.avg_5m_gross_bps),
-          averageNetBps:row.avg_5m_net_bps===null?null:Number(row.avg_5m_net_bps)
-        },
-        fifteenMinute:{
-          count:Number(row.marked_15m),
-          averageGrossBps:row.avg_15m_gross_bps===null?null:Number(row.avg_15m_gross_bps),
-          averageNetBps:row.avg_15m_net_bps===null?null:Number(row.avg_15m_net_bps)
-        },
-        sixtyMinute:{
-          count:Number(row.marked_60m),
-          averageGrossBps:row.avg_60m_gross_bps===null?null:Number(row.avg_60m_gross_bps),
-          averageNetBps:row.avg_60m_net_bps===null?null:Number(row.avg_60m_net_bps)
-        }
+        fiveMinute:summarizeDualMarketForwardHorizon(row,"5m"),
+        fifteenMinute:summarizeDualMarketForwardHorizon(row,"15m"),
+        sixtyMinute:summarizeDualMarketForwardHorizon(row,"60m")
       }
     })),
     paperPortfolio,
@@ -468,6 +485,7 @@ export async function readTabdealDualMarketOpportunitySummary(env){
       rankScore:"heuristic research priority only",
       successProbability:"not calibrated; intentionally null",
       forwardMarkouts:"gross is the move from the recorded entry ask to the next eligible local trade-candle close; net subtracts modeled round-trip costs. Neither is an exchange fill or realized PnL",
+      forwardHorizonEfficiency:"averageNetBpsPerElapsedHour normalizes each matured net markout by its actual elapsed time before averaging; netPositiveRatePct is a markout sign rate, not a trade win rate. Signals may overlap and are not independent trials, so neither field is a calibrated expectancy or promotion gate.",
       liveTradingEnabled:false
     },
     execution:{paperOnly:true,liveTradingEnabled:false,automaticLiveTradingEnabled:false,
