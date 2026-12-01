@@ -255,7 +255,7 @@ test("blocks a synthetic bridge when BTC and ETH implied conversion rates materi
   const report=buildDualMarketOpportunityReport({markets,marketDataBySymbol,nowMs:NOW});
   assert.equal(report.fxBridge.usable,false);
   assert.equal(report.fxBridge.reason,"synthetic_usdt_irt_bridge_sources_disagree");
-  assert.ok(report.fxBridge.dispersionBps>100);
+  assert.ok(report.fxBridge.sourceDisagreementBps>100);
 });
 
 test("blocks synthetic FX valuation when a required matched source book is stale or shallow",()=>{
