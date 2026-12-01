@@ -217,6 +217,79 @@ function aggregateTimeframeBars(minuteBars,minutes) {
   return result.sort((a,b)=>a.openTimeMs-b.openTimeMs);
 }
 
+export function normalizeDualMarketHigherTimeframeBars(rows,{
+  intervalMinutes,nowMs=Date.now(),limit=120
+}={}) {
+  if(!Array.isArray(rows)||!Number.isSafeInteger(intervalMinutes)||
+     ![60,240,1440].includes(intervalMinutes)||!Number.isSafeInteger(nowMs)||nowMs<=0||
+     !Number.isSafeInteger(limit)||limit<1||limit>120){
+    return {status:"blocked",reason:"higher_timeframe_history_input_invalid",bars:[],consecutiveBars:0};
+  }
+  const intervalMs=intervalMinutes*MINUTE_MS;
+  const clean=[];
+  let invalidCount=0;
+  for(const row of rows){
+    const openTimeMs=Number(row?.candle_open_ms??row?.openTimeMs);
+    const closeTimeMs=Number(row?.candle_close_ms??row?.closeTimeMs);
+    const open=Number(row?.open_price??row?.open);
+    const high=Number(row?.high_price??row?.high);
+    const low=Number(row?.low_price??row?.low);
+    const close=Number(row?.close_price??row?.close);
+    const quoteVolume=Number(row?.quote_volume??row?.quoteVolume);
+    const baseVolume=Number(row?.base_volume??row?.baseVolume);
+    const tradeCount=Number(row?.trade_count??row?.tradeCount);
+    const minuteCount=Number(row?.minute_count??row?.minuteCount);
+    const tradingMinuteCount=Number(row?.trading_minute_count??row?.tradingMinuteCount);
+    const continuityEpoch=Number(row?.continuity_epoch??row?.continuityEpoch);
+    const coverageStatus=String(row?.coverage_status??row?.coverageStatus??"");
+    const isClosed= row?.is_closed===undefined&&row?.isClosed===undefined
+      ? closeTimeMs<=nowMs
+      : Number(row?.is_closed??row?.isClosed)===1||row?.isClosed===true;
+    if(!Number.isSafeInteger(openTimeMs)||openTimeMs<=0||openTimeMs%intervalMs!==0||
+       closeTimeMs!==openTimeMs+intervalMs||closeTimeMs>nowMs||!isClosed||
+       ![open,high,low,close].every(positive)||
+       high<Math.max(open,close,low)||low>Math.min(open,close,high)||
+       !finite(quoteVolume)||quoteVolume<=0||!finite(baseVolume)||baseVolume<=0||
+       !Number.isSafeInteger(tradeCount)||tradeCount<1||
+       minuteCount!==intervalMinutes||!Number.isSafeInteger(tradingMinuteCount)||
+       tradingMinuteCount<1||tradingMinuteCount>intervalMinutes||
+       !Number.isSafeInteger(continuityEpoch)||continuityEpoch<0||
+       coverageStatus!=="complete"){
+      invalidCount++;
+      continue;
+    }
+    clean.push({openTimeMs,closeTimeMs,open,high,low,close,quoteVolume,baseVolume,
+      tradeCount,tradeMinuteCount,noTradeMinuteCount:intervalMinutes-tradingMinuteCount,
+      continuityEpoch});
+  }
+  clean.sort((a,b)=>a.openTimeMs-b.openTimeMs);
+  for(let i=1;i<clean.length;i++){
+    if(clean[i].openTimeMs===clean[i-1].openTimeMs){
+      return {status:"blocked",reason:"higher_timeframe_duplicate_candle",bars:[],
+        consecutiveBars:0,invalidCount};
+    }
+  }
+  const trailing=[];
+  for(let i=clean.length-1;i>=0&&trailing.length<limit;i--){
+    const row=clean[i];
+    if(trailing.length){
+      const newer=trailing[0];
+      if(newer.openTimeMs-row.openTimeMs!==intervalMs||
+         newer.continuityEpoch!==row.continuityEpoch)break;
+    }
+    trailing.unshift(row);
+  }
+  const latest=trailing.at(-1)??null;
+  const latestAgeMs=latest?nowMs-latest.closeTimeMs:null;
+  const fresh=latestAgeMs!==null&&latestAgeMs>=0&&latestAgeMs<=intervalMs+15*60_000;
+  return {
+    status:trailing.length>=20&&fresh?"ready":"history_insufficient",
+    reason:trailing.length<20?"higher_timeframe_history_insufficient":
+      !fresh?"higher_timeframe_latest_candle_stale":"higher_timeframe_history_ready",
+    bars:trailing,consecutiveBars:trailing.length,invalidCount,latestAgeMs,fresh
+  };
+}
+
 function ema(values,period) {
   if (!Array.isArray(values)||values.length<period) return null;
   const alpha=2/(period+1);
@@ -313,19 +386,30 @@ function calculateStats(bars) {
   };
 }
 
-function timeframeReport(minuteBars) {
+function timeframeReport(minuteBars,higherTimeframeBarsByName={},nowMs=Date.now()) {
   const output={};
   for(const item of DUAL_MARKET_OPPORTUNITY_POLICY.timeframes) {
-    const bars=aggregateTimeframeBars(minuteBars,item.minutes);
-    const stats=calculateStats(bars);
-    const needed=item.minutes===1?10:item.minutes===5?4:item.minutes===15?3:
-      item.minutes===60?20:item.minutes===240?20:20;
+    const highTimeframe=item.minutes>=60;
+    const higher=highTimeframe
+      ?normalizeDualMarketHigherTimeframeBars(higherTimeframeBarsByName[item.name]||[],{
+        intervalMinutes:item.minutes,nowMs,limit:120
+      })
+      :null;
+    const bars=highTimeframe
+      ?(higher?.bars||[])
+      :aggregateTimeframeBars(minuteBars,item.minutes);
+    const needed=item.minutes===1?10:item.minutes===5?4:item.minutes===15?3:20;
+    const ready=highTimeframe
+      ?higher.status==="ready"
+      :bars.length>=needed;
     output[item.name]={
       intervalMinutes:item.minutes,
-      status:bars.length>=needed?"ready":"history_insufficient",
+      status:ready?"ready":"history_insufficient",
       barsAvailable:bars.length,
       barsRequired:needed,
-      stats
+      latestAgeMs:highTimeframe?higher.latestAgeMs:null,
+      historyReason:highTimeframe?higher.reason:null,
+      stats:calculateStats(bars)
     };
   }
   return output;
@@ -690,7 +774,7 @@ export function buildDualMarketOpportunityReport({
   for(const market of unique.values()) {
     const data=marketDataBySymbol[market.symbol]||{};
     const history=normalizeDualMarketMinuteHistory(data.minuteBars||[],{nowMs,limit:240});
-    const timeframes=timeframeReport(history.bars);
+    const timeframes=timeframeReport(history.bars,data.timeframeBarsByName||{},nowMs);
     history.timeframes=timeframes;
     historyBySymbol.set(market.symbol,history);
     for(const item of DUAL_MARKET_OPPORTUNITY_POLICY.timeframes) {
