@@ -24,9 +24,12 @@ function normalizeSymbols(values){
   return [...new Set(values.map(value=>String(value??"").trim().toUpperCase())
     .filter(symbol=>/^[A-Z0-9]{2,26}(?:USDT|IRT)$/.test(symbol)&&symbol!=="USDTIRT"))].slice(0,20);
 }
-async function getJson(url,fetchImpl,timeoutMs=8_000){
+export async function getJson(url,fetchImpl=fetch,timeoutMs=8_000){
+  // Workers does not accept redirect:"error" unless an opt-in compatibility
+  // flag is enabled. Manual mode keeps the request fail-closed without
+  // following a redirect to an unexpected host.
   const response=await fetchImpl(url,{
-    method:"GET",headers:{accept:"application/json"},redirect:"error",
+    method:"GET",headers:{accept:"application/json"},redirect:"manual",
     signal:AbortSignal.timeout(timeoutMs)
   });
   if(!response?.ok) fail("dual_market_public_get_http_"+(Number(response?.status)||0));
