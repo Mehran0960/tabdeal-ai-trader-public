@@ -2812,6 +2812,26 @@ export default {
           console.warn("TABDEAL_LOCAL_4H_CANDLE_SKIPPED "+JSON.stringify(result));
         }
       }
+      // Recover missed historical windows from verified local 1m trades. The
+      // backfill is explicitly research-only and cannot count toward prospective
+      // slow-trend readiness or untouched out-of-sample validation.
+      const backfillNowMs=Date.now();
+      const backfillResults=await Promise.all(aggregationSymbols.map(async symbol=>{
+        try{
+          return await backfillTabdealLocalFourHourHistory(env,{
+            symbol,nowMs:backfillNowMs,lookbackDays:7,maxWindows:8
+          });
+        }catch(error){
+          return {status:"error",symbol,reason:errorCode(error,"tabdeal_four_hour_backfill_failed")};
+        }
+      }));
+      for(const result of backfillResults){
+        if(Number(result.aggregatedCount||0)>0){
+          console.info("TABDEAL_LOCAL_4H_BACKFILL "+JSON.stringify(result));
+        }else if(result.status==="error"||result.status==="blocked"){
+          console.warn("TABDEAL_LOCAL_4H_BACKFILL_SKIPPED "+JSON.stringify(result));
+        }
+      }
     }
     // Persist native trade-derived 1h and 1d candles only at their UTC
     // boundaries. 4h candles use the existing independent 4h aggregator above.
