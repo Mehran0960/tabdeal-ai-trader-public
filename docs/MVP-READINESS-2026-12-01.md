@@ -128,14 +128,14 @@ curl https://<deployed-worker-host>/market-data/readiness
 
 ### Remaining release blockers
 
-The live readiness endpoint currently reports six blockers: no qualified strategy; no persistent IRT/Toman position lifecycle; only one contiguous local 4h candle versus the 1,200-bar slow-trend requirement; order-book synchronization/recovery not yet execution-grade; durable order submission/partial-fill/cancel-replace/restart recovery not verified; and free quote balance not verified for allocation.
+The live readiness endpoint currently reports five blockers: no qualified strategy; only one contiguous local 4h candle versus the 1,200-bar slow-trend requirement; order-book synchronization/recovery not yet execution-grade; durable order submission/partial-fill/cancel-replace/restart recovery not verified; and free quote balance not verified for allocation.
 
 Do not interpret the running Paper worker as permission to trade live. Its next job is to continue collecting forward evidence while keeping `WAIT` for strategy promotion.
 
 
-## IRT/Toman persistent Paper portfolio — branch implementation
+## IRT/Toman persistent Paper portfolio — deployed 2026-12-01
 
-The branch `codex/irt-toman-paper-ledger-2026-12-01` adds an isolated D1 portfolio ledger for native IRT spot pairs. The account unit is explicitly **Toman**; it does not reuse USDT-labelled state or PnL fields.
+PR #181 introduced the isolated D1 portfolio ledger for native IRT spot pairs and was merged to `main` as commit `35ed68f6bddd3db584c64ab9efd96a3a814465f1`. The account unit is explicitly **Toman**; it does not reuse USDT-labelled state or PnL fields.
 
 - Virtual initial balance: 1,000,000 Toman (simulation capital only).
 - One open position across BTCIRT/ETHIRT; a new position is rejected while another is open.
@@ -148,4 +148,14 @@ The branch `codex/irt-toman-paper-ledger-2026-12-01` adds an isolated D1 portfol
 
 This is a forward-Paper implementation, not evidence of profitability. The portfolio seed is not the user's exchange balance. The strategy qualification gate remains failed (0 of 18 hypotheses qualified). The 1,200-bar local 4h slow-trend history gate, order-book recovery semantics, durable **live** order lifecycle, and read-only free-balance verification remain separate release blockers.
 
-The migration `0015_tabdeal_irt_paper_portfolio.sql` must be applied before the Worker version containing this module is deployed. The Worker must remain Paper-only, with all exchange order and account-write flags false.
+Migration `0015_tabdeal_irt_paper_portfolio.sql` was applied to the production D1 database and verified. Worker version 46 (`aafc5fdb-f965-4aa3-9a9e-b48da55ff1f3`) is deployed at 100% traffic under deployment `43f0c2c5-7d4b-449e-aa64-d943750dbc47`. The active version was verified to retain the `DB` binding and all three existing secret bindings; secret values were not read or changed.
+
+### Live operational snapshot — 2026-12-01 01:08 UTC
+
+- `GET /market-data/irt-portfolio`: HTTP 200; portfolio status `running`; virtual capital, cash and equity each 1,000,000 Toman; no open position, no completed trades, and 0 realized/unrealized PnL. This is simulation capital, not the user's exchange balance.
+- `GET /market-data/readiness`: HTTP 200; IRT ledger gate `passed` and lifecycle schema verified; overall decision remains `WAIT` and overall status remains `blocked` because five independent release gates are still blocked.
+- Strategy qualification remains 0 of 18 hypotheses. Slow-trend history is 1 of 1,200 required contiguous local 4h bars. Order-book synchronization/recovery, durable live order lifecycle, and read-only free quote balance remain unverified.
+- IRT forward markouts remain negative at 40 bps per side: BTCIRT -142.85 bps (3 completed 60m observations) and ETHIRT -32.58 bps (1 observation). Latest BTC signal was not paper-entered because the 76.35 bps spread exceeded the 30 bps gate; latest ETH signal was `WAIT`.
+- USDT Paper still has one completed round trip with realized PnL -0.224985 USDT and no open position. No live exchange order was created, no private account data was read, and no funds were moved.
+
+The Worker remains Paper-only: automatic live trading, exchange orders, account writes and transfers are all disabled. Passing the IRT ledger gate verifies persistence and lifecycle plumbing, not strategy profitability.
