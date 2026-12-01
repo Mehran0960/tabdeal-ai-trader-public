@@ -38,6 +38,7 @@ import {
 } from "../../src/tabdeal-irt-paper-portfolio.js";
 
 import {
+  backfillTabdealLocalFourHourHistory,
   runTabdealLocalFourHourAggregation,
   readTabdealLocalFourHourHistory,
   shouldAggregateTabdealFourHourWindow
