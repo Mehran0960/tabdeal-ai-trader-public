@@ -192,3 +192,7 @@ The matching Worker module was uploaded to `tabdeal-mvp-shadow` at 2026-12-01 18
 - No strategy thresholds, paper-entry gates, risk limits, balances, API permissions, or exchange order behavior changed in PR #201 or this Worker upload. Automatic live trading and exchange orders remain disabled.
 
 Sharpe, Sortino, profit factor, and portfolio expectancy must not be inferred from these overlapping signal markouts. They require a sufficiently long, timestamped, non-overlapping portfolio equity / realized-trade return series with consistent costs. Until then, these fields remain unavailable for strategy promotion rather than being estimated from unsuitable observations.
+
+### Post-deployment scheduled scan — 2026-12-01 18:50 UTC
+
+The deployed Worker module was read back from Cloudflare and matched the merged GitHub source exactly. Its first subsequent dual-market scheduled scan completed at 18:50:04 UTC: 8 markets evaluated, 11 discovery candidates (9 USDT / 2 IRT), and 0 Paper-eligible candidates. All 8 markets had ready 1m / 5m / 15m histories; 1h / 4h / 1d data remained in warm-up. The snapshot reports `liveTradingEnabled=false`, `exchangeOrdersCreated=0`, and `fundsMoved=false`.
