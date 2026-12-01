@@ -39,3 +39,13 @@
 - The IRT D1 table is separate and already exists in the deployed tabdeal-mvp-shadow database. Do not apply a second copy of migration 0012_tabdeal_irt_local_paper_signals.sql.
 - Do not expand beyond two IRT canaries until prospective after-cost results, account asset verification, execution reconciliation, stop/target lifecycle and independent risk caps justify it.
 - Do not enable live orders from this canary. Live trading remains disabled until a strategy demonstrates positive net expectancy with controlled drawdown and the complete multi-asset executor passes its activation gates.
+
+
+## Read-only account recheck — 2026-12-01
+
+The scheduled account audit is being rerun after the latest strategy and execution review. It is restricted to signed GET requests for:
+- `/account`: account type, trade flag, Maker/Taker commission fields, and only the presence/positive-or-zero status of the native IRT free-balance row.
+- `/openOrders?symbol=PAXGUSDT`: open-order count only.
+- `/order` with a fixed synthetic client order ID: verify the documented not-found response, without creating or changing an order.
+
+No balance amount, order detail, or credential is persisted or logged. No POST, DELETE, transfer, withdrawal or deposit request is sent. A successful read audit is necessary evidence for account readiness, but does not prove that live order placement or strategy profitability is ready.
