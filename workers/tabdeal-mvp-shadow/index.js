@@ -2519,7 +2519,7 @@ function parseTabdealBalanceDecimal(value) {
   if ((typeof value !== "string" && typeof value !== "number") ||
       String(value).trim() === "") return null;
   const text = String(value).trim();
-  if (!/^(?:0|[1-9][0-9]*)(?:\\.[0-9]{1,24})?$/.test(text)) return null;
+  if (!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,24})?$/.test(text)) return null;
   const [whole, fraction = ""] = text.split(".");
   if (whole.length > 40) return null;
   return {text, whole, fraction};
