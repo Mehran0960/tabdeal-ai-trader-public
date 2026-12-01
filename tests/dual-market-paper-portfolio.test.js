@@ -39,12 +39,12 @@ function makeCandidate(overrides={}){
     ...overrides
   };
 }
-function openPaper(candidate=makeCandidate()){
+function openPaper(candidate=makeCandidate(),bookValue=book(),historyBars=bars()){
   return advanceDualMarketPaperPortfolio(
     createDualMarketPaperPortfolioState(NOW,300_000),
     {
-      historiesBySymbol:{[candidate.symbol]:{status:"ready",bars:bars()}},
-      booksBySymbol:{[candidate.symbol]:book},
+      historiesBySymbol:{[candidate.symbol]:{status:"ready",bars:historyBars}},
+      booksBySymbol:{[candidate.symbol]:bookValue},
       fxBridge:FX,candidate,nowMs:NOW
     }
   );
@@ -178,7 +178,10 @@ test("IRT candidate sizes only against the Toman wallet and fresh FX bridge",()=
     marketRules:{minQty:"0.000001",maxQty:"1000000",stepSize:"0.000001",minNotional:"1000"},
     atr14Bps:80
   });
-  const result=openPaper(candidate);
+  const result=openPaper(candidate,book({
+    bids:Array.from({length:10},(_,i)=>[(30_000_000-i*1000).toFixed(2),"100"]),
+    asks:Array.from({length:10},(_,i)=>[(30_010_000+i*1000).toFixed(2),"100"])
+  }),bars({start:30_000_000}));
   assert.equal(result.status,"entry_opened");
   assert.equal(result.state.position.quoteUnit,"TOMAN");
   assert.ok(result.state.cashByQuoteAsset.IRT<30_000_000);
@@ -195,9 +198,12 @@ test("kill switch, daily loss and drawdown prevent new entries",()=>{
   };
   const kill=advanceDualMarketPaperPortfolio(state,{...common,killSwitch:true});
   assert.equal(kill.status,"blocked");
-  const daily=advanceDualMarketPaperPortfolio({...state,dailyLossPct:2},common);
+  const dailyState={...state,cashByQuoteAsset:{USDT:95,IRT:30_000_000},
+    dayStartEquityUsdtEquivalent:200};
+  const daily=advanceDualMarketPaperPortfolio(dailyState,common);
   assert.equal(daily.status,"entry_rejected");
-  const drawdown=advanceDualMarketPaperPortfolio({...state,maxDrawdownPct:20},common);
+  const drawdownState={...state,peakEquityUsdtEquivalent:250};
+  const drawdown=advanceDualMarketPaperPortfolio(drawdownState,common);
   assert.equal(drawdown.status,"entry_rejected");
 });
 
