@@ -282,9 +282,10 @@ export function normalizeDualMarketHigherTimeframeBars(rows,{
   const latest=trailing.at(-1)??null;
   const latestAgeMs=latest?nowMs-latest.closeTimeMs:null;
   const fresh=latestAgeMs!==null&&latestAgeMs>=0&&latestAgeMs<=intervalMs+15*60_000;
+  const requiredBars=intervalMinutes===1440?20:50;
   return {
-    status:trailing.length>=20&&fresh?"ready":"history_insufficient",
-    reason:trailing.length<20?"higher_timeframe_history_insufficient":
+    status:trailing.length>=requiredBars&&fresh?"ready":"history_insufficient",
+    reason:trailing.length<requiredBars?"higher_timeframe_history_insufficient":
       !fresh?"higher_timeframe_latest_candle_stale":"higher_timeframe_history_ready",
     bars:trailing,consecutiveBars:trailing.length,invalidCount,latestAgeMs,fresh
   };
@@ -398,7 +399,8 @@ function timeframeReport(minuteBars,higherTimeframeBarsByName={},nowMs=Date.now(
     const bars=highTimeframe
       ?(higher?.bars||[])
       :aggregateTimeframeBars(minuteBars,item.minutes);
-    const needed=item.minutes===1?10:item.minutes===5?4:item.minutes===15?3:20;
+    const needed=item.minutes===1?10:item.minutes===5?4:item.minutes===15?3:
+      item.minutes===1440?20:50;
     const ready=highTimeframe
       ?higher.status==="ready"
       :bars.length>=needed;
@@ -579,10 +581,11 @@ function detectStrategySignals(timeframes) {
     pushSignal(signals,"multi_hour_trend","1h",hour.return1Bps,
       "1h_and_4h_trend_alignment");
   }
-  if (finite(daily.ema20)&&finite(daily.ema50)&&daily.ema20>daily.ema50&&
+  if (finite(daily.ema20)&&finite(daily.rsi14)&&finite(daily.close)&&
+      daily.close>daily.ema20&&daily.rsi14>=50&&
       finite(daily.return1Bps)&&daily.return1Bps>0) {
     pushSignal(signals,"daily_trend","1d",daily.return1Bps,
-      "daily_ema20_above_ema50_with_positive_daily_return");
+      "daily_close_above_ema20_with_positive_return_and_rsi_confirmation");
   }
   return signals;
 }
