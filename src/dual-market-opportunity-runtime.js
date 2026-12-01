@@ -162,6 +162,7 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   symbols=[],nowMs=Date.now(),fetchImpl=fetch
 }={}){
   const suppliedSymbols=normalizeSymbols(symbols);
+  const killSwitchActive=String(env?.TABDEAL_DUAL_MARKET_KILL_SWITCH??"").trim().toLowerCase()==="true";
   if(!Number.isSafeInteger(nowMs)||nowMs<=0||!suppliedSymbols.length)
     return {status:"blocked",reason:"dual_market_scan_clock_or_symbol_list_invalid",
       execution:{paperOnly:true,liveTradingEnabled:false,exchangeOrdersCreated:0,fundsMoved:false}};
@@ -215,6 +216,8 @@ export async function runTabdealDualMarketOpportunityScan(env,{
     usdtIrtBookReceivedAtMs:bridgeResult.receivedAtMs,nowMs:scanAtMs
   });
   report.scanCadenceMinutes=5;
+  report.killSwitchActive=killSwitchActive;
+  report.execution.killSwitchActive=killSwitchActive;
   report.scannedSymbols=normalized;
   report.unavailableSymbols=normalized.filter(symbol=>!marketDataBySymbol[symbol]);
   report.forwardPaper={
@@ -301,7 +304,7 @@ export async function runTabdealDualMarketOpportunityScan(env,{
       const paperState=JSON.parse(locked.state_json);
       paperUpdate=advanceDualMarketPaperPortfolio(paperState,{
         historiesBySymbol,booksBySymbol,fxBridge:report.fxBridge,
-        candidate,nowMs:capturedAtMs,killSwitch:false
+        candidate,nowMs:capturedAtMs,killSwitch:killSwitchActive
       });
       const statements=[
         env.DB.prepare(
@@ -326,7 +329,9 @@ export async function runTabdealDualMarketOpportunityScan(env,{
         "UPDATE tabdeal_dual_market_paper_state SET lease_token=NULL,lease_until_ms=0 "+
         "WHERE portfolio_id=? AND lease_token=?"
       ).bind("tabdeal-dual-market-paper-v1",lockToken));
-      await env.DB.batch(statements);
+      const commitResults=await env.DB.batch(statements);
+      if(!Array.isArray(commitResults)||Number(commitResults[0]?.meta?.changes||0)!==1)
+        fail("dual_market_paper_lease_lost_before_commit");
       paperCommitted=true;
     }finally{
       if(!paperCommitted){
