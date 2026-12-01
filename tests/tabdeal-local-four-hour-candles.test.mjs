@@ -209,6 +209,81 @@ test("does not write an incomplete or already archived 4h window",async()=>{
   assert.equal(writeCount,0);
 });
 
+
+test("backfills only complete archived windows from already-stored local trade minutes",async()=>{
+  const rows=makeMinuteRows();
+  const writes=[];
+  const DB={
+    prepare(sql){
+      const statement={sql,args:[],bind(...args){this.args=args;return this;}};
+      statement.first=async()=>{
+        if(sql.includes("FROM tabdeal_spot_candles_4h"))return null;
+        throw new Error("unexpected_first_query");
+      };
+      statement.all=async()=>{
+        if(sql.includes("FROM tabdeal_spot_candles_1m AS m")){
+          assert.match(sql,/NOT EXISTS/);
+          assert.match(sql,/COUNT\(DISTINCT m\.continuity_epoch\)=1/);
+          return {results:[{window_open_ms:START}]};
+        }
+        if(sql.includes("FROM tabdeal_spot_candles_1m WHERE symbol=?")){
+          assert.equal(statement.args[1],START);
+          return {results:rows};
+        }
+        throw new Error("unexpected_all_query");
+      };
+      statement.run=async()=>{
+        writes.push(statement.args);
+        return {meta:{changes:1}};
+      };
+      return statement;
+    }
+  };
+  const result=await backfillTabdealLocalFourHourHistory({DB},{
+    symbol:"BTCUSDT",nowMs:START+3*INTERVAL,lookbackDays:7,maxWindows:1
+  });
+  assert.equal(result.status,"completed");
+  assert.equal(result.provenance,"historical_tabdeal_trade_derived_1m_backfill");
+  assert.equal(result.prospectiveValidationEligible,false);
+  assert.equal(result.candidateCount,1);
+  assert.equal(result.aggregatedCount,1);
+  assert.equal(writes.length,1);
+});
+
+test("rejects malformed or oversized historical backfill requests",async()=>{
+  const result=await backfillTabdealLocalFourHourHistory({DB:{}},{
+    symbol:"BTCUSDT",nowMs:START,lookbackDays:31,maxWindows:1
+  });
+  assert.equal(result.status,"blocked");
+  assert.equal(result.reason,"four_hour_backfill_request_invalid");
+});
+
+test("historical backfill candles cannot satisfy the prospective slow-trend history gate",async()=>{
+  const rows=descendingFourHourRows(1_200);
+  for(let i=1;i<rows.length;i++)rows[i].created_at_ms=rows[i].candle_close_ms+4*HOUR;
+  const DB={
+    prepare(sql){
+      const statement={sql,args:[],bind(...args){this.args=args;return this;}};
+      statement.first=async()=>({
+        candle_count:1_200,first_open_ms:START,
+        latest_open_ms:START+1_199*INTERVAL,latest_close_ms:START+1_200*INTERVAL
+      });
+      statement.all=async()=>({results:rows});
+      return statement;
+    }
+  };
+  const result=await readTabdealLocalFourHourHistory({DB},{
+    symbol:"BTCUSDT",nowMs:START+1_200*INTERVAL+60_000,limit:20
+  });
+  assert.equal(result.candleCount,1_200);
+  assert.equal(result.consecutiveBars,1_200);
+  assert.equal(result.prospectiveConsecutiveBars,1);
+  assert.equal(result.historicalBackfillBarsInReadWindow,1_199);
+  assert.equal(result.slowTrendReady,false);
+  assert.equal(result.candles[0].historicalBackfill,false);
+  assert.equal(result.candles.at(-1).historicalBackfill,true);
+});
+
 test("only triggers scheduled aggregation at a UTC 4h boundary and tolerates a short delay",()=>{
   const boundary=Date.UTC(2026,0,1,4,0,0);
   assert.equal(shouldAggregateTabdealFourHourWindow({scheduledTime:boundary},boundary+20_000),true);
