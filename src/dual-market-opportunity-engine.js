@@ -18,7 +18,10 @@ export const DUAL_MARKET_OPPORTUNITY_POLICY = Object.freeze({
   maxEventLagMs: 10_000,
   maximumSpreadBps: 30,
   maximumBridgeSpreadBps: 100,
-  syntheticBridgeBaseAsset: "BTC",
+  maximumBridgeSourceSpreadBps: 75,
+  maximumBridgeSourceDisagreementBps: 100,
+  syntheticBridgeBaseAssets: Object.freeze(["BTC","ETH"]),
+  minimumBridgeSources: 2,
   minimumBridgeDepthUsdt: 25,
   minimumSideDepthUsdt: Object.freeze({USDT:1_000,IRT:25}),
   referenceNotional: Object.freeze({USDT:1.5,IRT:75_000}),
@@ -488,55 +491,80 @@ function normalizeFxBridge(book,receivedAtMs,nowMs=Date.now(),markets=[],marketD
       bidDepthTop5Irt:normalized.bidDepthTop5,askDepthTop5Irt:normalized.askDepthTop5,
       source:"direct_usdt_irt_book",sourceBase:null,sourceSymbols:["USDTIRT"]};
   }
-  const base=DUAL_MARKET_OPPORTUNITY_POLICY.syntheticBridgeBaseAsset;
+  const bases=DUAL_MARKET_OPPORTUNITY_POLICY.syntheticBridgeBaseAssets;
   const bySymbol=new Map(markets.map(row=>[row.symbol,row]));
-  const usdtMarket=bySymbol.get(base+"USDT"),irtMarket=bySymbol.get(base+"IRT");
-  if(!usdtMarket||!irtMarket||!usdtMarket.active||!irtMarket.active||
-     !usdtMarket.spotAllowed||!irtMarket.spotAllowed)
-    return {usable:false,reason:"synthetic_usdt_irt_bridge_pairs_missing",source:"synthetic_matched_spot_pairs",sourceBase:base};
-  const usdtData=marketDataBySymbol[usdtMarket.symbol]||{};
-  const irtData=marketDataBySymbol[irtMarket.symbol]||{};
-  const usdtReceivedAtMs=Number(usdtData.bookReceivedAtMs);
-  const irtReceivedAtMs=Number(irtData.bookReceivedAtMs);
-  const usdtBook=normalizeBook(usdtData.orderBook,{receivedAtMs:usdtReceivedAtMs,quoteAsset:"USDT"});
-  const irtBook=normalizeBook(irtData.orderBook,{receivedAtMs:irtReceivedAtMs,quoteAsset:"IRT"});
-  if(!usdtBook||!irtBook)return {usable:false,reason:"synthetic_usdt_irt_bridge_source_book_invalid",source:"synthetic_matched_spot_pairs",sourceBase:base};
-  const observedAtMs=Math.min(usdtReceivedAtMs,irtReceivedAtMs);
-  const ageMs=nowMs-observedAtMs;
-  if(!Number.isFinite(ageMs)||ageMs<0||ageMs>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs)
-    return {usable:false,reason:"synthetic_usdt_irt_bridge_source_book_stale",receivedAtMs:observedAtMs,ageMs,source:"synthetic_matched_spot_pairs",sourceBase:base};
-  if(usdtBook.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumSpreadBps||
-     irtBook.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumSpreadBps)
-    return {usable:false,reason:"synthetic_usdt_irt_bridge_source_spread_too_wide",
+  const sources=[],sourceErrors=[];
+  for(const base of bases){
+    const usdtMarket=bySymbol.get(base+"USDT"),irtMarket=bySymbol.get(base+"IRT");
+    if(!usdtMarket||!irtMarket||!usdtMarket.active||!irtMarket.active||
+       !usdtMarket.spotAllowed||!irtMarket.spotAllowed){
+      sourceErrors.push({base,reason:"matched_spot_pairs_missing"});continue;
+    }
+    const usdtData=marketDataBySymbol[usdtMarket.symbol]||{};
+    const irtData=marketDataBySymbol[irtMarket.symbol]||{};
+    const usdtReceivedAtMs=Number(usdtData.bookReceivedAtMs);
+    const irtReceivedAtMs=Number(irtData.bookReceivedAtMs);
+    const usdtBook=normalizeBook(usdtData.orderBook,{receivedAtMs:usdtReceivedAtMs,quoteAsset:"USDT"});
+    const irtBook=normalizeBook(irtData.orderBook,{receivedAtMs:irtReceivedAtMs,quoteAsset:"IRT"});
+    if(!usdtBook||!irtBook){sourceErrors.push({base,reason:"source_book_invalid"});continue;}
+    const observedAtMs=Math.min(usdtReceivedAtMs,irtReceivedAtMs);
+    const ageMs=nowMs-observedAtMs;
+    if(!Number.isFinite(ageMs)||ageMs<0||ageMs>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs){
+      sourceErrors.push({base,reason:"source_book_stale",ageMs});continue;
+    }
+    if(usdtBook.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumBridgeSourceSpreadBps||
+       irtBook.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumBridgeSourceSpreadBps){
+      sourceErrors.push({base,reason:"source_spread_too_wide",
+        usdtSpreadBps:usdtBook.spreadBps,irtSpreadBps:irtBook.spreadBps});continue;
+    }
+    const provisionalMid=irtBook.mid/usdtBook.mid;
+    const minimumIrtDepth=DUAL_MARKET_OPPORTUNITY_POLICY.minimumBridgeDepthUsdt*provisionalMid;
+    if(usdtBook.bidDepthTop5<DUAL_MARKET_OPPORTUNITY_POLICY.minimumBridgeDepthUsdt||
+       usdtBook.askDepthTop5<DUAL_MARKET_OPPORTUNITY_POLICY.minimumBridgeDepthUsdt||
+       irtBook.bidDepthTop5<minimumIrtDepth||irtBook.askDepthTop5<minimumIrtDepth){
+      sourceErrors.push({base,reason:"source_depth_too_thin"});continue;
+    }
+    const bestBid=irtBook.bestBid/usdtBook.bestAsk;
+    const bestAsk=irtBook.bestAsk/usdtBook.bestBid;
+    if(!positive(bestBid)||!positive(bestAsk)||bestAsk<=bestBid){
+      sourceErrors.push({base,reason:"synthetic_rate_crossed"});continue;
+    }
+    sources.push({base,bestBid,bestAsk,mid:(bestBid+bestAsk)/2,receivedAtMs:observedAtMs,
       usdtSpreadBps:usdtBook.spreadBps,irtSpreadBps:irtBook.spreadBps,
-      receivedAtMs:observedAtMs,source:"synthetic_matched_spot_pairs",sourceBase:base};
-  const minimumDepth=DUAL_MARKET_OPPORTUNITY_POLICY.minimumBridgeDepthUsdt;
-  const provisionalMid=irtBook.mid/usdtBook.mid;
-  const minimumIrtDepth=minimumDepth*provisionalMid;
-  if(usdtBook.bidDepthTop5<minimumDepth||usdtBook.askDepthTop5<minimumDepth||
-     irtBook.bidDepthTop5<minimumIrtDepth||irtBook.askDepthTop5<minimumIrtDepth)
-    return {usable:false,reason:"synthetic_usdt_irt_bridge_depth_too_thin",
-      minimumDepthUsdt:minimumDepth,usdtBidDepth:usdtBook.bidDepthTop5,
-      usdtAskDepth:usdtBook.askDepthTop5,irtBidDepth:irtBook.bidDepthTop5,
-      irtAskDepth:irtBook.askDepthTop5,receivedAtMs:observedAtMs,
-      source:"synthetic_matched_spot_pairs",sourceBase:base};
-  // Synthetic conversion bounds: buy the base in USDT and sell it in IRT for
-  // the conservative bid; reverse those sides for the conservative ask.
-  const bestBid=irtBook.bestBid/usdtBook.bestAsk;
-  const bestAsk=irtBook.bestAsk/usdtBook.bestBid;
-  if(!positive(bestBid)||!positive(bestAsk)||bestAsk<=bestBid)
-    return {usable:false,reason:"synthetic_usdt_irt_bridge_crossed",receivedAtMs:observedAtMs,source:"synthetic_matched_spot_pairs",sourceBase:base};
+      bidDepthTop5Irt:irtBook.bidDepthTop5,askDepthTop5Irt:irtBook.askDepthTop5,
+      symbols:[usdtMarket.symbol,irtMarket.symbol]});
+  }
+  if(sources.length<DUAL_MARKET_OPPORTUNITY_POLICY.minimumBridgeSources){
+    return {usable:false,reason:"synthetic_usdt_irt_bridge_sources_insufficient",
+      source:"synthetic_matched_spot_pairs",sourceBases:sources.map(x=>x.base),
+      sourceErrors,requiredSources:DUAL_MARKET_OPPORTUNITY_POLICY.minimumBridgeSources};
+  }
+  const median=values=>{const sorted=[...values].sort((a,b)=>a-b),mid=Math.floor(sorted.length/2);
+    return sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2;};
+  const sourceMids=sources.map(x=>x.mid);
+  const dispersionBps=(Math.max(...sourceMids)-Math.min(...sourceMids))/median(sourceMids)*10_000;
+  if(dispersionBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumBridgeSourceDisagreementBps){
+    return {usable:false,reason:"synthetic_usdt_irt_bridge_sources_disagree",
+      source:"synthetic_matched_spot_pairs",sourceBases:sources.map(x=>x.base),
+      sourceMids,dispersionBps,sourceErrors};
+  }
+  const bestBid=median(sources.map(x=>x.bestBid));
+  const bestAsk=median(sources.map(x=>x.bestAsk));
   const mid=(bestBid+bestAsk)/2;
   const spreadBps=(bestAsk-bestBid)/mid*10_000;
+  const observedAtMs=Math.min(...sources.map(x=>x.receivedAtMs));
   if(spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumBridgeSpreadBps)
-    return {usable:false,reason:"synthetic_usdt_irt_bridge_spread_too_wide",
-      bestBid,bestAsk,midIrtPerUsdt:mid,spreadBps,receivedAtMs:observedAtMs,
-      source:"synthetic_matched_spot_pairs",sourceBase:base};
+    return {usable:false,reason:"synthetic_usdt_irt_bridge_spread_too_wide",bestBid,bestAsk,
+      midIrtPerUsdt:mid,spreadBps,receivedAtMs:observedAtMs,
+      source:"synthetic_matched_spot_pairs",sourceBases:sources.map(x=>x.base),sourceErrors};
   return {usable:true,bestBid,bestAsk,midIrtPerUsdt:mid,spreadBps,
-    receivedAtMs:observedAtMs,source:"synthetic_matched_spot_pairs",sourceBase:base,
-    sourceSymbols:[usdtMarket.symbol,irtMarket.symbol],
-    sourceBookSpreadsBps:{USDT:usdtBook.spreadBps,IRT:irtBook.spreadBps},
-    bidDepthTop5Irt:irtBook.bidDepthTop5,askDepthTop5Irt:irtBook.askDepthTop5};
+    receivedAtMs:observedAtMs,source:"synthetic_matched_spot_pairs",
+    sourceBase:null,sourceBases:sources.map(x=>x.base),
+    sourceSymbols:sources.flatMap(x=>x.symbols),
+    sourceBookSpreadsBps:Object.fromEntries(sources.map(x=>[x.base,{USDT:x.usdtSpreadBps,IRT:x.irtSpreadBps}])),
+    sourceDisagreementBps:dispersionBps,
+    bidDepthTop5Irt:Math.min(...sources.map(x=>x.bidDepthTop5Irt)),
+    askDepthTop5Irt:Math.min(...sources.map(x=>x.askDepthTop5Irt)),sourceErrors};
 }
 function bookQuality({book,quoteAsset,fxBridge,nowMs,referenceNotional}) {
   if(!book) return {ready:false,blockers:["order_book_missing"]};
@@ -744,7 +772,7 @@ function buildCrossQuoteBasis({marketsBySymbol,booksBySymbol,fxBridge,nowMs}) {
   }
   const candidates=[];
   for(const [base,pairs] of byBase) {
-    if(base===fxBridge.sourceBase||!pairs.USDT||!pairs.IRT) continue;
+    if((fxBridge.sourceBases||[fxBridge.sourceBase]).includes(base)||!pairs.USDT||!pairs.IRT) continue;
     const usdtBook=booksBySymbol.get(pairs.USDT.symbol);
     const irtBook=booksBySymbol.get(pairs.IRT.symbol);
     if(!usdtBook||!irtBook) continue;
@@ -910,6 +938,7 @@ export function buildDualMarketOpportunityReport({
       spreadBps:fxBridge.spreadBps??null,
       source:fxBridge.source??null,
       sourceBase:fxBridge.sourceBase??null,
+      sourceBases:fxBridge.sourceBases??[],
       sourceSymbols:fxBridge.sourceSymbols??[],
       reason:fxBridge.reason??"usdt_irt_bridge_ready"
     },
