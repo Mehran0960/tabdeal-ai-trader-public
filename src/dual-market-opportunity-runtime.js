@@ -185,15 +185,9 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   }
   const normalized=normalizeSymbols([...suppliedSymbols,priorPaperState?.position?.symbol]);
 
-  const [exchangeInfo,bridgeResult]=await Promise.all([
-    getJson(API_BASE+"/exchangeInfo",fetchImpl),
-    // A failed FX bridge blocks cross-quote conversion and shared-portfolio
-    // entries, but must not suppress independent USDT discovery or candle
-    // management for an existing position.
-    getJson(API_BASE+"/depth?symbol=USDTIRT&limit=100",fetchImpl)
-      .then(payload=>({payload,receivedAtMs:Date.now()}))
-      .catch(()=>({payload:null,receivedAtMs:0}))
-  ]);
+  // Tabdeal does not list a USDTIRT Spot market. The engine derives a conservative
+  // synthetic valuation bridge from matched BTCUSDT and BTCIRT Spot books.
+  const exchangeInfo=await getJson(API_BASE+"/exchangeInfo",fetchImpl);
   const marketRows=rowsFromExchangeInfo(exchangeInfo);
   const markets=normalized.map(symbol=>marketLookup(marketRows,symbol)).filter(Boolean);
   const batches=[];
@@ -212,8 +206,8 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   }
   const scanAtMs=Date.now();
   const report=buildDualMarketOpportunityReport({
-    markets,marketDataBySymbol,usdtIrtBook:bridgeResult.payload,
-    usdtIrtBookReceivedAtMs:bridgeResult.receivedAtMs,nowMs:scanAtMs
+    markets,marketDataBySymbol,usdtIrtBook:null,
+    usdtIrtBookReceivedAtMs:null,nowMs:scanAtMs
   });
   report.scanCadenceMinutes=5;
   report.killSwitchActive=killSwitchActive;
@@ -227,7 +221,7 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   };
 
   const capturedAtMs=Date.now();
-  // Seed the virtual USDT + Toman equity only from the fresh public USDTIRT
+  // Seed virtual USDT + Toman equity only from the fresh synthetic matched-pair
   // bridge included in this scan. Until then discovery continues but Paper
   // allocation remains blocked rather than inventing a conversion price.
   if(!priorPaperState && report.fxBridge?.usable===true &&
