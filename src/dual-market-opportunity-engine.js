@@ -17,7 +17,9 @@ export const DUAL_MARKET_OPPORTUNITY_POLICY = Object.freeze({
   maxSignalAgeMs: 120_000,
   maxEventLagMs: 10_000,
   maximumSpreadBps: 30,
-  maximumBridgeSpreadBps: 5,
+  maximumBridgeSpreadBps: 100,
+  syntheticBridgeBaseAsset: "BTC",
+  minimumBridgeDepthUsdt: 25,
   minimumSideDepthUsdt: Object.freeze({USDT:1_000,IRT:25}),
   referenceNotional: Object.freeze({USDT:1.5,IRT:75_000}),
   feeBpsPerSide: 40,
@@ -470,23 +472,72 @@ function walkSellBase(bids,baseQuantity) {
     slippageBps:(bids[0].price-proceeds/filled)/bids[0].price*10_000};
 }
 
-function normalizeFxBridge(book,receivedAtMs,nowMs=Date.now()) {
-  const ageMs=nowMs-Number(receivedAtMs);
-  if(!Number.isFinite(ageMs)||ageMs<0||ageMs>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs)
-    return {usable:false,reason:"usdt_irt_bridge_stale",receivedAtMs,ageMs};
-  const normalized=normalizeBook(book,{receivedAtMs,quoteAsset:"IRT"});
-  if(!normalized) return {usable:false,reason:"usdt_irt_bridge_book_invalid"};
-  const mid=(normalized.bestBid+normalized.bestAsk)/2;
-  if(normalized.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumBridgeSpreadBps) {
-    return {usable:false,reason:"usdt_irt_bridge_spread_too_wide",
-      bestBid:normalized.bestBid,bestAsk:normalized.bestAsk,midIrtPerUsdt:mid,
-      spreadBps:normalized.spreadBps,receivedAtMs};
+function normalizeFxBridge(book,receivedAtMs,nowMs=Date.now(),markets=[],marketDataBySymbol={}) {
+  if(book){
+    const ageMs=nowMs-Number(receivedAtMs);
+    if(!Number.isFinite(ageMs)||ageMs<0||ageMs>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs)
+      return {usable:false,reason:"usdt_irt_bridge_stale",receivedAtMs,ageMs};
+    const normalized=normalizeBook(book,{receivedAtMs,quoteAsset:"IRT"});
+    if(!normalized)return {usable:false,reason:"usdt_irt_bridge_book_invalid"};
+    const mid=(normalized.bestBid+normalized.bestAsk)/2;
+    if(normalized.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumBridgeSpreadBps)
+      return {usable:false,reason:"usdt_irt_bridge_spread_too_wide",bestBid:normalized.bestBid,
+        bestAsk:normalized.bestAsk,midIrtPerUsdt:mid,spreadBps:normalized.spreadBps,receivedAtMs};
+    return {usable:true,bestBid:normalized.bestBid,bestAsk:normalized.bestAsk,
+      midIrtPerUsdt:mid,spreadBps:normalized.spreadBps,receivedAtMs,
+      bidDepthTop5Irt:normalized.bidDepthTop5,askDepthTop5Irt:normalized.askDepthTop5,
+      source:"direct_usdt_irt_book",sourceBase:null,sourceSymbols:["USDTIRT"]};
   }
-  return {usable:true,bestBid:normalized.bestBid,bestAsk:normalized.bestAsk,
-    midIrtPerUsdt:mid,spreadBps:normalized.spreadBps,receivedAtMs,
-    bidDepthTop5Irt:normalized.bidDepthTop5,askDepthTop5Irt:normalized.askDepthTop5};
+  const base=DUAL_MARKET_OPPORTUNITY_POLICY.syntheticBridgeBaseAsset;
+  const bySymbol=new Map(markets.map(row=>[row.symbol,row]));
+  const usdtMarket=bySymbol.get(base+"USDT"),irtMarket=bySymbol.get(base+"IRT");
+  if(!usdtMarket||!irtMarket||!usdtMarket.active||!irtMarket.active||
+     !usdtMarket.spotAllowed||!irtMarket.spotAllowed)
+    return {usable:false,reason:"synthetic_usdt_irt_bridge_pairs_missing",source:"synthetic_matched_spot_pairs",sourceBase:base};
+  const usdtData=marketDataBySymbol[usdtMarket.symbol]||{};
+  const irtData=marketDataBySymbol[irtMarket.symbol]||{};
+  const usdtReceivedAtMs=Number(usdtData.bookReceivedAtMs);
+  const irtReceivedAtMs=Number(irtData.bookReceivedAtMs);
+  const usdtBook=normalizeBook(usdtData.orderBook,{receivedAtMs:usdtReceivedAtMs,quoteAsset:"USDT"});
+  const irtBook=normalizeBook(irtData.orderBook,{receivedAtMs:irtReceivedAtMs,quoteAsset:"IRT"});
+  if(!usdtBook||!irtBook)return {usable:false,reason:"synthetic_usdt_irt_bridge_source_book_invalid",source:"synthetic_matched_spot_pairs",sourceBase:base};
+  const observedAtMs=Math.min(usdtReceivedAtMs,irtReceivedAtMs);
+  const ageMs=nowMs-observedAtMs;
+  if(!Number.isFinite(ageMs)||ageMs<0||ageMs>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs)
+    return {usable:false,reason:"synthetic_usdt_irt_bridge_source_book_stale",receivedAtMs:observedAtMs,ageMs,source:"synthetic_matched_spot_pairs",sourceBase:base};
+  if(usdtBook.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumSpreadBps||
+     irtBook.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumSpreadBps)
+    return {usable:false,reason:"synthetic_usdt_irt_bridge_source_spread_too_wide",
+      usdtSpreadBps:usdtBook.spreadBps,irtSpreadBps:irtBook.spreadBps,
+      receivedAtMs:observedAtMs,source:"synthetic_matched_spot_pairs",sourceBase:base};
+  const minimumDepth=DUAL_MARKET_OPPORTUNITY_POLICY.minimumBridgeDepthUsdt;
+  const provisionalMid=irtBook.mid/usdtBook.mid;
+  const minimumIrtDepth=minimumDepth*provisionalMid;
+  if(usdtBook.bidDepthTop5<minimumDepth||usdtBook.askDepthTop5<minimumDepth||
+     irtBook.bidDepthTop5<minimumIrtDepth||irtBook.askDepthTop5<minimumIrtDepth)
+    return {usable:false,reason:"synthetic_usdt_irt_bridge_depth_too_thin",
+      minimumDepthUsdt:minimumDepth,usdtBidDepth:usdtBook.bidDepthTop5,
+      usdtAskDepth:usdtBook.askDepthTop5,irtBidDepth:irtBook.bidDepthTop5,
+      irtAskDepth:irtBook.askDepthTop5,receivedAtMs:observedAtMs,
+      source:"synthetic_matched_spot_pairs",sourceBase:base};
+  // Synthetic conversion bounds: buy the base in USDT and sell it in IRT for
+  // the conservative bid; reverse those sides for the conservative ask.
+  const bestBid=irtBook.bestBid/usdtBook.bestAsk;
+  const bestAsk=irtBook.bestAsk/usdtBook.bestBid;
+  if(!positive(bestBid)||!positive(bestAsk)||bestAsk<=bestBid)
+    return {usable:false,reason:"synthetic_usdt_irt_bridge_crossed",receivedAtMs:observedAtMs,source:"synthetic_matched_spot_pairs",sourceBase:base};
+  const mid=(bestBid+bestAsk)/2;
+  const spreadBps=(bestAsk-bestBid)/mid*10_000;
+  if(spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumBridgeSpreadBps)
+    return {usable:false,reason:"synthetic_usdt_irt_bridge_spread_too_wide",
+      bestBid,bestAsk,midIrtPerUsdt:mid,spreadBps,receivedAtMs:observedAtMs,
+      source:"synthetic_matched_spot_pairs",sourceBase:base};
+  return {usable:true,bestBid,bestAsk,midIrtPerUsdt:mid,spreadBps,
+    receivedAtMs:observedAtMs,source:"synthetic_matched_spot_pairs",sourceBase:base,
+    sourceSymbols:[usdtMarket.symbol,irtMarket.symbol],
+    sourceBookSpreadsBps:{USDT:usdtBook.spreadBps,IRT:irtBook.spreadBps},
+    bidDepthTop5Irt:irtBook.bidDepthTop5,askDepthTop5Irt:irtBook.askDepthTop5};
 }
-
 function bookQuality({book,quoteAsset,fxBridge,nowMs,referenceNotional}) {
   if(!book) return {ready:false,blockers:["order_book_missing"]};
   const ageMs=nowMs-Number(book.receivedAtMs);
@@ -693,7 +744,7 @@ function buildCrossQuoteBasis({marketsBySymbol,booksBySymbol,fxBridge,nowMs}) {
   }
   const candidates=[];
   for(const [base,pairs] of byBase) {
-    if(!pairs.USDT||!pairs.IRT) continue;
+    if(base===fxBridge.sourceBase||!pairs.USDT||!pairs.IRT) continue;
     const usdtBook=booksBySymbol.get(pairs.USDT.symbol);
     const irtBook=booksBySymbol.get(pairs.IRT.symbol);
     if(!usdtBook||!irtBook) continue;
@@ -775,7 +826,7 @@ export function buildDualMarketOpportunityReport({
     else unique.set(market.symbol,market);
   }
   for(const symbol of duplicates) unique.delete(symbol);
-  const fxBridge=normalizeFxBridge(usdtIrtBook,bridgeReceivedAtMs,nowMs);
+  const fxBridge=normalizeFxBridge(usdtIrtBook,bridgeReceivedAtMs,nowMs,[...unique.values()],marketDataBySymbol);
   const evaluations=[],discoveryCandidates=[],booksBySymbol=new Map(),historyBySymbol=new Map();
   const timeframeCoverage={};
   for(const market of unique.values()) {
@@ -857,6 +908,9 @@ export function buildDualMarketOpportunityReport({
       bestAsk:fxBridge.bestAsk??null,
       midIrtPerUsdt:fxBridge.midIrtPerUsdt??null,
       spreadBps:fxBridge.spreadBps??null,
+      source:fxBridge.source??null,
+      sourceBase:fxBridge.sourceBase??null,
+      sourceSymbols:fxBridge.sourceSymbols??[],
       reason:fxBridge.reason??"usdt_irt_bridge_ready"
     },
     timeframeCoverage,
