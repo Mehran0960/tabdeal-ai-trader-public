@@ -128,6 +128,12 @@ test("stop loss closes the position, books quote-denominated fees and updates re
   assert.equal(stopped.events.length,1);
   assert.equal(stopped.events[0].side,"SELL");
   assert.equal(stopped.events[0].reason,"stop_loss");
+  assert.equal(stopped.events[0].metadata.exitSpreadReserveBps,POLICY.exitSpreadReserveBps);
+  assert.equal(stopped.events[0].metadata.exitTotalExecutionReserveBps,
+    POLICY.exitSpreadReserveBps+POLICY.slippageReserveBpsPerSide);
+  const expectedExitPrice=Number(position.stopPrice)*
+    (1-(POLICY.exitSpreadReserveBps+POLICY.slippageReserveBpsPerSide)/10_000);
+  assert.ok(Math.abs(stopped.events[0].averagePrice-expectedExitPrice)<1e-6);
   assert.ok(stopped.events[0].realizedPnlQuote<0);
   assert.ok(stopped.state.cashByQuoteAsset.USDT<100);
   assert.ok(stopped.state.realizedPnlUsdtEquivalent<0);
@@ -200,6 +206,33 @@ test("IRT candidate sizes only against the Toman wallet and fresh FX bridge",()=
   assert.equal(result.events[0].quoteUnit,"TOMAN");
 });
 
+test("an open IRT position remains valued and can exit using the last verified FX when the bridge is stale",()=>{
+  const candidate=makeCandidate({
+    symbol:"BTCIRT",baseAsset:"BTC",quoteAsset:"IRT",quoteUnit:"TOMAN",
+    bookQuality:{bestBid:30_000_000,bestAsk:30_010_000,spreadBps:3.3},
+    marketRules:{minQty:"0.000001",maxQty:"1000000",stepSize:"0.000001",minNotional:"1000"},
+    atr14Bps:80
+  });
+  const opened=openPaper(candidate,book({
+    bids:Array.from({length:10},(_,i)=>[(30_000_000-i*1000).toFixed(2),"100"]),
+    asks:Array.from({length:10},(_,i)=>[(30_010_000+i*1000).toFixed(2),"100"])
+  }),bars({start:30_000_000}));
+  const position=opened.state.position;
+  const stopped=advanceDualMarketPaperPortfolio(opened.state,{
+    historiesBySymbol:{BTCIRT:{status:"ready",bars:[
+      bar(NOW,{open:30_000_000,high:30_010_000,
+        low:Number(position.stopPrice)-100,close:Number(position.stopPrice)-50})
+    ]}},
+    booksBySymbol:{BTCIRT:book()},
+    fxBridge:{usable:false,reason:"bridge_stale"},
+    candidate:null,nowMs:NOW+60_000
+  });
+  assert.equal(stopped.state.position,null);
+  assert.equal(stopped.state.completedTrades,1);
+  assert.ok(Number.isFinite(stopped.state.realizedPnlUsdtEquivalent));
+  assert.ok(stopped.state.realizedPnlUsdtEquivalent<0);
+});
+
 test("kill switch, daily loss and drawdown prevent new entries",()=>{
   const state=createDualMarketPaperPortfolioState(NOW,300_000);
   const common={
@@ -221,5 +254,6 @@ test("kill switch, daily loss and drawdown prevent new entries",()=>{
 test("paper policy remains conservative and simulation-only",()=>{
   assert.equal(POLICY.feeBpsPerSide,40);
   assert.equal(POLICY.maxEntrySlippageBps,20);
+  assert.equal(POLICY.exitSpreadReserveBps,30);
   assert.equal(POLICY.lossStreakCooldownMs,6*60*60_000);
 });
