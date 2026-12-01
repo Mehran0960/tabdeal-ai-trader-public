@@ -506,12 +506,15 @@ function classifyTimeframeRegime(timeframe){
       barsAvailable:Number(timeframe?.barsAvailable)||0
     };
   }
-  const close=Number(stats.close),ema20=Number(stats.ema20),ema50=Number(stats.ema50);
+  const hasClose=finite(stats.close),hasEma20=finite(stats.ema20),hasEma50=finite(stats.ema50);
+  const close=hasClose?Number(stats.close):null;
+  const ema20=hasEma20?Number(stats.ema20):null;
+  const ema50=hasEma50?Number(stats.ema50):null;
   let direction="neutral";
-  if([close,ema20,ema50].every(Number.isFinite)){
+  if(hasClose&&hasEma20&&hasEma50){
     if(close>ema20&&ema20>ema50)direction="up";
     else if(close<ema20&&ema20<ema50)direction="down";
-  }else if(Number.isFinite(close)&&Number.isFinite(ema20)&&finite(stats.return6Bps)){
+  }else if(hasClose&&hasEma20&&finite(stats.return6Bps)){
     if(close>ema20&&Number(stats.return6Bps)>0)direction="up";
     else if(close<ema20&&Number(stats.return6Bps)<0)direction="down";
   }
