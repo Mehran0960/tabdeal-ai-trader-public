@@ -23,6 +23,11 @@ import {
 import {buildTabdealMvpReadinessReport} from "../../src/tabdeal-mvp-readiness.js";
 
 import {
+  runTabdealIrtPaperPortfolio,
+  readTabdealIrtPaperPortfolioSummary
+} from "../../src/tabdeal-irt-paper-portfolio.js";
+
+import {
   runTabdealLocalFourHourAggregation,
   readTabdealLocalFourHourHistory,
   shouldAggregateTabdealFourHourWindow
@@ -1763,6 +1768,32 @@ export async function runTabdealLocalIrtPaperCapture(env,{
     referenceNotionalIrt,entryQuantity,entrySpreadBps,paperEligible?nowMs:null,
     JSON.stringify(analysis.indicators||{}),JSON.stringify(quality),bookJson,nowMs,nowMs
   ).run();
+  let portfolioUpdate = null;
+  if (paperEligible === 1) {
+    try {
+      portfolioUpdate = await runTabdealIrtPaperPortfolio(env, {
+        symbol,
+        nowMs,
+        candidate: {
+          symbol,
+          strategyVersion: TABDEAL_IRT_LOCAL_PAPER_STRATEGY,
+          entryAtMs: nowMs,
+          candleOpenMs: lastCandle.minuteOpenMs,
+          continuityEpoch: lastCandle.continuityEpoch,
+          entryPrice,
+          quantity: entryQuantity,
+          atr14: Number(analysis.indicators?.atr14),
+          spreadBps: entrySpreadBps
+        }
+      });
+      if (portfolioUpdate.status === "entry_rejected") {
+        decisionReason += "|portfolio_reject:" + String(portfolioUpdate.reason || "unknown");
+      }
+    } catch (error) {
+      portfolioUpdate = {status:"unavailable",reason:errorCode(error,"irt_paper_portfolio_update_failed")};
+      decisionReason += "|portfolio_update_failed";
+    }
+  }
   return {
     symbol,quoteAsset:"IRT",quoteUnit:"TOMAN",
     status:analysis.status,signal:analysis.status==="ready"?balancedSignal.signal:"WAIT",
@@ -1772,7 +1803,8 @@ export async function runTabdealLocalIrtPaperCapture(env,{
       virtualNotionalIrt:paperEligible?referenceNotionalIrt:null,
       virtualQuantity:paperEligible?entryQuantity:null,
       feeScenariosBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS,
-      markoutHorizonsMinutes:[5,15,60],summaryDeferredToReadEndpoint:true
+      markoutHorizonsMinutes:[5,15,60],summaryDeferredToReadEndpoint:true,
+      portfolioUpdate
     },
     liveTradingEnabled:false,exchangeOrdersCreated:0,fundsMoved:false
   };
@@ -2195,10 +2227,11 @@ async function readTabdealMvpReadiness(env, nowMs = Date.now()) {
   const safeRead = async operation => {
     try { return await operation(); } catch { return null; }
   };
-  const [usdt, btcIrt, ethIrt, localHistory] = await Promise.all([
+  const [usdt, btcIrt, ethIrt, irtPortfolio, localHistory] = await Promise.all([
     safeRead(() => readTabdealPaperBotSummary(env)),
     safeRead(() => readTabdealIrtLocalPaperSummary(env, "BTCIRT")),
     safeRead(() => readTabdealIrtLocalPaperSummary(env, "ETHIRT")),
+    safeRead(() => readTabdealIrtPaperPortfolioSummary(env)),
     safeRead(() => readTabdealLocalFourHourHistory(env, {symbol: "BTCUSDT", nowMs, limit: 1}))
   ]);
   const strategyEvidenceAtMs = Date.parse("2026-12-01T00:18:54.000Z");
@@ -2227,12 +2260,19 @@ async function readTabdealMvpReadiness(env, nowMs = Date.now()) {
         haltReason: usdt?.state?.haltReason ?? null
       },
       irtLedger: {
-        status: "signal_markout_only",
-        lifecycleVerified: false,
+        status: irtPortfolio?.status ?? "unavailable",
+        lifecycleVerified: irtPortfolio?.lifecycleVerified === true &&
+          !irtPortfolio?.executionBlockedReason && !irtPortfolio?.halted,
         symbols: [
           summarizeIrt("BTCIRT", btcIrt),
           summarizeIrt("ETHIRT", ethIrt)
-        ]
+        ],
+        tradeEvents: Array.isArray(irtPortfolio?.recentEvents) ? irtPortfolio.recentEvents.length : 0,
+        hasOpenPosition: Boolean(irtPortfolio?.position),
+        realizedPnlToman: Number.isFinite(Number(irtPortfolio?.realizedPnlToman))
+          ? Number(irtPortfolio.realizedPnlToman) : null,
+        executionBlockedReason: irtPortfolio?.executionBlockedReason ?? null,
+        haltReason: irtPortfolio?.haltReason ?? null
       }
     },
     localHistory: localHistory ?? {},
@@ -2497,6 +2537,18 @@ export default {
       catch{return json({provider:"TABDEAL",market:"SPOT",symbol,quoteAsset:"IRT",quoteUnit:"TOMAN",
         status:"unavailable",execution:{paperOnly:true,liveTradingEnabled:false,exchangeOrdersCreated:0}},503);}
     }
+    if (url.pathname === "/market-data/irt-portfolio") {
+      try {
+        return json(await readTabdealIrtPaperPortfolioSummary(env));
+      } catch {
+        return json({
+          provider:"TABDEAL",market:"SPOT",status:"unavailable",
+          quoteAsset:"IRT",quoteUnit:"TOMAN",
+          execution:{paperOnly:true,liveTradingEnabled:false,accountApiUsed:false,
+            exchangeOrdersCreated:0,fundsMoved:false}
+        },503);
+      }
+    }
     if (url.pathname === "/market-data/health") {
       const symbol = String(url.searchParams.get("symbol") || TRADE_STREAM_SYMBOL).trim().toUpperCase();
       const watch = await readTabdealOperationalWatchlist(env, {refresh: false});
@@ -2680,6 +2732,18 @@ export default {
         if(!["captured","no_new_trades","stale_latest_trade"].includes(poll.status)){
           console.warn("TABDEAL_IRT_LOCAL_PAPER_POLL_SKIPPED",JSON.stringify({symbol,pollStatus:poll.status}));
           continue;
+        }
+        // Manage any open Toman position on every minute tick, independently
+        // of the five-minute signal cadence. This path only reads local candles
+        // and writes the isolated D1 Paper ledger.
+        const positionUpdate=await runTabdealIrtPaperPortfolio(env,{symbol,nowMs:Date.now()});
+        if(positionUpdate.status==="position_updated"||positionUpdate.status==="blocked"||
+           positionUpdate.status==="halted"||Number(positionUpdate.eventsRecorded||0)>0){
+          console.info("TABDEAL_IRT_PAPER_PORTFOLIO",JSON.stringify({
+            symbol,status:positionUpdate.status,reason:positionUpdate.reason||null,
+            eventsRecorded:Number(positionUpdate.eventsRecorded||0),
+            liveTradingEnabled:false,exchangeOrdersCreated:0,fundsMoved:false
+          }));
         }
         if(shouldRunTabdealPaperBot(event)){
           const result=await runTabdealLocalIrtPaperCapture(env,{symbol,allowedSymbols:TABDEAL_IRT_PAPER_WATCHLIST});
