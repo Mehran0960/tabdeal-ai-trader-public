@@ -35,6 +35,13 @@ export const DUAL_MARKET_OPPORTUNITY_POLICY = Object.freeze({
   maxMarketEvaluations: 20,
   maxDiscoveryCandidates: 40,
   strategyResearchOnly: true,
+  regimeClassification: Object.freeze({
+    adxPeriod: 14,
+    adxRangeMax: 18,
+    adxTrendMin: 25,
+    atrExpansionHigh: 1.5,
+    atrCompressionLow: 0.75
+  }),
   risk: Object.freeze({
     maxPlannedLossPerEntryPctEquity: 0.25,
     maxGrossExposurePctEquity: 20,
@@ -338,6 +345,65 @@ function calculateAtrBps(bars,period=14) {
   return positive(last)?mean/last*10_000:null;
 }
 
+export function calculateAdx14(bars,period=14) {
+  if(!Array.isArray(bars)||!Number.isSafeInteger(period)||period<2||bars.length<period*2)
+    return null;
+  const trueRanges=[],positiveMoves=[],negativeMoves=[];
+  for(let i=1;i<bars.length;i++){
+    const current=bars[i],previous=bars[i-1];
+    const currentHigh=Number(current?.high),currentLow=Number(current?.low);
+    const previousHigh=Number(previous?.high),previousLow=Number(previous?.low);
+    const previousClose=Number(previous?.close);
+    if(![currentHigh,currentLow,previousHigh,previousLow,previousClose].every(Number.isFinite))
+      return null;
+    const upMove=currentHigh-previousHigh;
+    const downMove=previousLow-currentLow;
+    trueRanges.push(Math.max(currentHigh-currentLow,
+      Math.abs(currentHigh-previousClose),Math.abs(currentLow-previousClose)));
+    positiveMoves.push(upMove>downMove&&upMove>0?upMove:0);
+    negativeMoves.push(downMove>upMove&&downMove>0?downMove:0);
+  }
+  if(trueRanges.length<period*2-1)return null;
+  let smoothedTr=trueRanges.slice(0,period).reduce((sum,value)=>sum+value,0);
+  let smoothedPositive=positiveMoves.slice(0,period).reduce((sum,value)=>sum+value,0);
+  let smoothedNegative=negativeMoves.slice(0,period).reduce((sum,value)=>sum+value,0);
+  const dxValues=[];
+  for(let i=period-1;i<trueRanges.length;i++){
+    if(i>=period){
+      smoothedTr=smoothedTr-smoothedTr/period+trueRanges[i];
+      smoothedPositive=smoothedPositive-smoothedPositive/period+positiveMoves[i];
+      smoothedNegative=smoothedNegative-smoothedNegative/period+negativeMoves[i];
+    }
+    const plusDi=smoothedTr>0?100*smoothedPositive/smoothedTr:0;
+    const minusDi=smoothedTr>0?100*smoothedNegative/smoothedTr:0;
+    const denominator=plusDi+minusDi;
+    dxValues.push(denominator>0?Math.abs(plusDi-minusDi)/denominator*100:0);
+  }
+  if(dxValues.length<period)return null;
+  let adx=dxValues.slice(0,period).reduce((sum,value)=>sum+value,0)/period;
+  for(let i=period;i<dxValues.length;i++)
+    adx=((adx*(period-1))+dxValues[i])/period;
+  return round(adx);
+}
+
+export function calculateBollinger20(values,period=20){
+  if(!Array.isArray(values)||!Number.isSafeInteger(period)||period<2||values.length<period)
+    return null;
+  const sample=values.slice(-period);
+  if(!sample.every(Number.isFinite))return null;
+  const mean=sample.reduce((sum,value)=>sum+value,0)/period;
+  if(!positive(mean))return null;
+  const variance=sample.reduce((sum,value)=>sum+(value-mean)**2,0)/period;
+  const deviation=Math.sqrt(variance);
+  const lower=mean-2*deviation;
+  const upper=mean+2*deviation;
+  const last=sample.at(-1);
+  return {
+    widthBps:round((upper-lower)/mean*10_000),
+    position:deviation>0?round((last-lower)/(upper-lower)):0.5
+  };
+}
+
 function calculateZScore(values,lookback=20) {
   if(!Array.isArray(values)||values.length<lookback) return null;
   const sample=values.slice(-lookback);
@@ -354,6 +420,8 @@ function calculateStats(bars) {
   const ret=(period)=>count>period&&positive(closes[count-1-period])
     ?(closes[count-1]/closes[count-1-period]-1)*10_000:null;
   const atr14Bps=calculateAtrBps(bars,14);
+  const adx14=calculateAdx14(bars,DUAL_MARKET_OPPORTUNITY_POLICY.regimeClassification.adxPeriod);
+  const bollinger=calculateBollinger20(closes,20);
   const priorAtr=[];
   if(count>=35) {
     for(let end=count-1;end>=count-20;end--) {
@@ -383,6 +451,9 @@ function calculateStats(bars) {
     rsi14:calculateRsi(closes,14),
     atr14Bps,
     atrExpansionRatio:positive(baselineAtr)&&positive(atr14Bps)?atr14Bps/baselineAtr:null,
+    adx14,
+    bollingerWidth20Bps:bollinger?.widthBps??null,
+    bollingerPosition20:bollinger?.position??null,
     zScore20:calculateZScore(closes,20),
     volumeRatio:positive(medianVolume)&&last?last.quoteVolume/medianVolume:null,
     breakout20:previousHigh!==null&&last?last.close>previousHigh:false,
@@ -420,6 +491,157 @@ function timeframeReport(minuteBars,higherTimeframeBarsByName={},nowMs=Date.now(
     };
   }
   return output;
+}
+
+function classifyTimeframeRegime(timeframe){
+  const stats=isRecord(timeframe?.stats)?timeframe.stats:{};
+  const adx=finite(stats.adx14)?Number(stats.adx14):null;
+  if(timeframe?.status!=="ready"||adx===null){
+    return {
+      status:"insufficient_history",
+      trendState:"insufficient_history",
+      direction:"unknown",
+      volatilityState:"unknown",
+      adx14:adx,
+      barsAvailable:Number(timeframe?.barsAvailable)||0
+    };
+  }
+  const close=Number(stats.close),ema20=Number(stats.ema20),ema50=Number(stats.ema50);
+  let direction="neutral";
+  if([close,ema20,ema50].every(Number.isFinite)){
+    if(close>ema20&&ema20>ema50)direction="up";
+    else if(close<ema20&&ema20<ema50)direction="down";
+  }else if(Number.isFinite(close)&&Number.isFinite(ema20)&&finite(stats.return6Bps)){
+    if(close>ema20&&Number(stats.return6Bps)>0)direction="up";
+    else if(close<ema20&&Number(stats.return6Bps)<0)direction="down";
+  }
+  const policy=DUAL_MARKET_OPPORTUNITY_POLICY.regimeClassification;
+  const trendState=adx<policy.adxRangeMax?"range":
+    adx>=policy.adxTrendMin&&direction==="up"?"trending_up":
+    adx>=policy.adxTrendMin&&direction==="down"?"trending_down":"transition";
+  const expansion=finite(stats.atrExpansionRatio)?Number(stats.atrExpansionRatio):null;
+  const volatilityState=expansion===null?"unknown":
+    expansion>=policy.atrExpansionHigh?"high":
+    expansion<=policy.atrCompressionLow?"low":"normal";
+  return {
+    status:"ready",
+    trendState,
+    direction,
+    trendStrength:adx>=policy.adxTrendMin?"strong":adx<policy.adxRangeMax?"weak":"moderate",
+    volatilityState,
+    adx14:round(adx),
+    atr14Bps:finite(stats.atr14Bps)?Number(stats.atr14Bps):null,
+    atrExpansionRatio:expansion,
+    bollingerWidth20Bps:finite(stats.bollingerWidth20Bps)?Number(stats.bollingerWidth20Bps):null,
+    bollingerPosition20:finite(stats.bollingerPosition20)?Number(stats.bollingerPosition20):null,
+    barsAvailable:Number(timeframe?.barsAvailable)||Number(stats.barCount)||0
+  };
+}
+
+export function classifyDualMarketRegime(timeframes={}){
+  const names=DUAL_MARKET_OPPORTUNITY_POLICY.timeframes.map(row=>row.name);
+  const regimesByTimeframe={};
+  for(const name of names)regimesByTimeframe[name]=classifyTimeframeRegime(timeframes[name]);
+  const priority=["15m","5m","1m","1h","4h","1d"];
+  const primaryTimeframe=priority.find(name=>regimesByTimeframe[name]?.status==="ready")??null;
+  if(!primaryTimeframe){
+    return {
+      status:"insufficient_history",
+      primaryTimeframe:null,
+      trendState:"insufficient_history",
+      direction:"unknown",
+      volatilityState:"unknown",
+      adx14:null,
+      higherTimeframeAlignment:"unavailable",
+      regimesByTimeframe
+    };
+  }
+  const primary=regimesByTimeframe[primaryTimeframe];
+  const higher= ["1h","4h","1d"].map(name=>regimesByTimeframe[name])
+    .filter(row=>row?.status==="ready");
+  const higherDirectional=higher.filter(row=>
+    row.trendState==="trending_up"||row.trendState==="trending_down");
+  let higherTimeframeAlignment="unavailable";
+  if(primary.trendState==="trending_up"||primary.trendState==="trending_down"){
+    const opposite=primary.trendState==="trending_up"?"trending_down":"trending_up";
+    if(higherDirectional.some(row=>row.trendState===opposite))
+      higherTimeframeAlignment="conflicting";
+    else if(higherDirectional.length>0)
+      higherTimeframeAlignment="aligned";
+    else if(higher.length>0)
+      higherTimeframeAlignment="no_directional_confirmation";
+  }else if(higher.length>0){
+    higherTimeframeAlignment="not_applicable";
+  }
+  return {
+    status:"ready",
+    primaryTimeframe,
+    trendState:primary.trendState,
+    direction:primary.direction,
+    trendStrength:primary.trendStrength,
+    volatilityState:primary.volatilityState,
+    adx14:primary.adx14,
+    atr14Bps:primary.atr14Bps,
+    atrExpansionRatio:primary.atrExpansionRatio,
+    bollingerWidth20Bps:primary.bollingerWidth20Bps,
+    bollingerPosition20:primary.bollingerPosition20,
+    higherTimeframeAlignment,
+    regimesByTimeframe
+  };
+}
+
+function assessStrategyRegimeFit(family,marketRegime){
+  if(marketRegime?.status!=="ready")return "unavailable";
+  const trend=marketRegime.trendState;
+  if(family==="controlled_mean_reversion"){
+    if(trend==="range")return "compatible";
+    if(trend==="trending_down")return "conflict";
+    return trend==="transition"?"conditional":"neutral";
+  }
+  if(family==="volume_confirmed_breakout"){
+    if(trend==="trending_up"&&marketRegime.higherTimeframeAlignment!=="conflicting")
+      return "compatible";
+    if(trend==="trending_down")return "conflict";
+    return "conditional";
+  }
+  if(family==="volatility_expansion"){
+    if(trend==="trending_up"&&marketRegime.volatilityState==="high"&&
+       marketRegime.higherTimeframeAlignment!=="conflicting")return "compatible";
+    if(trend==="trending_down")return "conflict";
+    return "conditional";
+  }
+  if(["scalp_momentum","short_term_momentum","multi_hour_trend","daily_trend"].includes(family)){
+    if(trend==="trending_up"&&marketRegime.higherTimeframeAlignment!=="conflicting")
+      return "compatible";
+    if(trend==="trending_down"||trend==="range")return "conflict";
+    return "conditional";
+  }
+  return "unclassified";
+}
+
+function summarizeMarketRegimes(evaluations){
+  const summary={
+    evaluatedMarkets:evaluations.length,
+    classifiedMarkets:0,
+    byTrendState:{trending_up:0,trending_down:0,range:0,transition:0,insufficient_history:0},
+    byVolatilityState:{high:0,normal:0,low:0,unknown:0},
+    byHigherTimeframeAlignment:{aligned:0,conflicting:0,no_directional_confirmation:0,
+      not_applicable:0,unavailable:0}
+  };
+  for(const row of evaluations){
+    const regime=row.marketRegime||{};
+    if(regime.status==="ready")summary.classifiedMarkets++;
+    const trend=summary.byTrendState[regime.trendState]!==undefined
+      ?regime.trendState:"insufficient_history";
+    summary.byTrendState[trend]++;
+    const volatility=summary.byVolatilityState[regime.volatilityState]!==undefined
+      ?regime.volatilityState:"unknown";
+    summary.byVolatilityState[volatility]++;
+    const alignment=summary.byHigherTimeframeAlignment[regime.higherTimeframeAlignment]!==undefined
+      ?regime.higherTimeframeAlignment:"unavailable";
+    summary.byHigherTimeframeAlignment[alignment]++;
+  }
+  return summary;
 }
 
 function normalizeBook(payload,{receivedAtMs,quoteAsset}) {
@@ -688,7 +910,7 @@ function calculateRankScore(signal,quality,timeframes) {
   return round(clamp(moveScore+alignmentScore+bookScore+costScore+volumeScore,0,100));
 }
 
-function buildCandidate({market,signal,quality,history,tradeState,fxBridge,nowMs,timeframes}) {
+function buildCandidate({market,signal,quality,history,tradeState,fxBridge,nowMs,timeframes,marketRegime}) {
   const recentBars=history.bars.slice(-15);
   const recentTradeCount=recentBars.reduce((sum,row)=>sum+row.tradeCount,0);
   const tradeAgeMs=tradeState?.last_trade_time_ms===undefined
@@ -725,6 +947,17 @@ function buildCandidate({market,signal,quality,history,tradeState,fxBridge,nowMs
     family:signal.family,
     timeframe:signal.timeframe,
     signalReason:signal.reason,
+    marketRegime:marketRegime?{
+      status:marketRegime.status,
+      primaryTimeframe:marketRegime.primaryTimeframe,
+      trendState:marketRegime.trendState,
+      direction:marketRegime.direction,
+      volatilityState:marketRegime.volatilityState,
+      adx14:marketRegime.adx14,
+      higherTimeframeAlignment:marketRegime.higherTimeframeAlignment
+    }:null,
+    strategyRegimeFit:assessStrategyRegimeFit(signal.family,marketRegime),
+    regimeDiagnosticsOnly:true,
     // Use the time this opportunity was actually observed for forward
     // markouts and paper entry identity. Keep the source candle close
     // separately so no pre-observation movement leaks into future returns.
@@ -878,6 +1111,7 @@ export function buildDualMarketOpportunityReport({
     const reference=DUAL_MARKET_OPPORTUNITY_POLICY.referenceNotional[market.quoteAsset];
     const quality=bookQuality({book,quoteAsset:market.quoteAsset,fxBridge,nowMs,referenceNotional:reference});
     const signals=detectStrategySignals(timeframes);
+    const marketRegime=classifyDualMarketRegime(timeframes);
     const blockers=[
       ...market.blockers,
       ...(history.status!=="ready"?[history.reason]:[]),
@@ -893,11 +1127,13 @@ export function buildDualMarketOpportunityReport({
       noTradeRatio60m:history.noTradeRatio,
       bookQuality:quality,
       timeframes,
+      marketRegime,
       signalFamilies:signals.map(row=>row.family),
       blockers:[...new Set(blockers)]
     });
     for(const signal of signals) {
-      const candidate=buildCandidate({market,signal,quality,history,tradeState:data.tradeState,fxBridge,nowMs,timeframes});
+      const candidate=buildCandidate({market,signal,quality,history,tradeState:data.tradeState,
+        fxBridge,nowMs,timeframes,marketRegime});
       discoveryCandidates.push(candidate);
     }
   }
@@ -910,6 +1146,11 @@ export function buildDualMarketOpportunityReport({
     String(a.family).localeCompare(String(b.family))
   );
   const top=ranked.slice(0,DUAL_MARKET_OPPORTUNITY_POLICY.maxDiscoveryCandidates);
+  const regimeSummary=summarizeMarketRegimes(evaluations);
+  const marketRegimes=evaluations.map(row=>({
+    symbol:row.symbol,quoteAsset:row.quoteAsset,quoteUnit:row.quoteUnit,
+    ...row.marketRegime
+  }));
   const groupSummary={USDT:{markets:0,candidates:0,paperEligible:0},IRT:{markets:0,candidates:0,paperEligible:0}};
   for(const market of unique.values()) groupSummary[market.quoteAsset].markets++;
   for(const candidate of discoveryCandidates) {
@@ -948,6 +1189,8 @@ export function buildDualMarketOpportunityReport({
       reason:fxBridge.reason??"usdt_irt_bridge_ready"
     },
     timeframeCoverage,
+    regimeSummary,
+    marketRegimes,
     signalFamilyCounts:discoveryCandidates.reduce((counts,row)=>{
       counts[row.family]=(counts[row.family]||0)+1;return counts;
     },{}),
@@ -961,7 +1204,8 @@ export function buildDualMarketOpportunityReport({
       "paper_markouts_are_forward_price_observations_not_exchange_fills",
       "spot_depth_snapshot_delta_recovery_semantics_are_not_verified_for_live_execution",
       "cross_quote_basis_is_watch_only_without_inventory_and_atomic_three_leg_reconciliation",
-      "1h_4h_and_1d_families_wait_for_sufficient_native_local_trade_history"
+      "1h_4h_and_1d_families_wait_for_sufficient_native_local_trade_history",
+      "market_regime_classification_is_diagnostic_and_does_not_control_entries"
     ],
     execution:{
       paperOnly:true,liveTradingEnabled:false,automaticLiveTradingEnabled:false,
