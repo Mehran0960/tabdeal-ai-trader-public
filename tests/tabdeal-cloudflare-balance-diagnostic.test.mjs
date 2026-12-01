@@ -63,9 +63,10 @@ test("read-only diagnostic reports Spot and funding balances separately and thei
   assert.equal(result.combined.IRT.total, "2538000");
   assert.deepEqual(Object.keys(result.assets).sort(), ["IRT", "USDT"]);
   assert.deepEqual(Object.keys(result.fundingAssets).sort(), ["IRT", "USDT"]);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   assert.equal(calls.filter(c => new URL(c.url).pathname.endsWith("/account")).length, 1);
   assert.equal(calls.filter(c => new URL(c.url).pathname.endsWith("/asset/get-funding-asset")).length, 2);
+  assert.equal(calls.filter(c => new URL(c.url).pathname.endsWith("/exchangeInfo")).length, 1);
   for (const call of calls) {
     assert.equal(call.options.method, "GET");
     assert.equal(call.options.headers["X-MBX-APIKEY"], env.TABDEAL_API_KEY);
