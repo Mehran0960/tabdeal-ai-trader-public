@@ -2560,7 +2560,27 @@ function readTabdealQuoteBalance(balances, asset, quoteUnit) {
     return {status: "not_returned", asset, quoteUnit, free: null, locked: null, total: null};
   }
   if (matches.length !== 1) {
-    return {status: "ambiguous_rows", asset, quoteUnit, free: null, locked: null, total: null};
+    const metadataKeys = new Set(["accounttype","wallettype","wallet","type","account","balancetype","network","walletname","subaccount","source"]);
+    return {
+      status: "ambiguous_rows", asset, quoteUnit, free: null, locked: null, total: null,
+      matchCount: matches.length,
+      rows: matches.map(row => {
+        const metadata = {};
+        for (const [key, value] of Object.entries(row)) {
+          if (!metadataKeys.has(String(key).toLowerCase())) continue;
+          if (typeof value === "string" && value.length <= 80) metadata[key] = value;
+          else if (typeof value === "number" || typeof value === "boolean") metadata[key] = value;
+        }
+        const freeValue = parseTabdealBalanceDecimal(row.free);
+        const lockedValue = parseTabdealBalanceDecimal(row.locked);
+        return {
+          metadata,
+          free: freeValue?.text ?? null,
+          locked: lockedValue?.text ?? null,
+          fieldNames: Object.keys(row).sort()
+        };
+      })
+    };
   }
   const row = matches[0];
   const free = parseTabdealBalanceDecimal(row.free);
