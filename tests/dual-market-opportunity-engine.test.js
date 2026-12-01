@@ -106,7 +106,7 @@ test("accepts only contiguous locally aggregated higher-timeframe bars and waits
       const openTimeMs=latestOpen-(count-i-1)*intervalMs;
       return {
         candle_open_ms:openTimeMs,candle_close_ms:openTimeMs+intervalMs,
-        open_price:"100",high_price:"101",low_price:"99",close_price:String(100+i*0.1),
+        open_price:"100",high_price:String(Math.max(101,100+i*0.1+1)),low_price:"99",close_price:String(100+i*0.1),
         base_volume:"10",quote_volume:"1000",trade_count:100,
         minute_count:intervalMinutes,trading_minute_count:intervalMinutes,
         continuity_epoch:0,coverage_status:"complete"
