@@ -70,8 +70,9 @@ export function createDualMarketPaperPortfolioState(nowMs=Date.now(),fxRateIrtPe
 
 function fxRate(quoteAsset,bridge){
   if(quoteAsset==="USDT") return 1;
-  return bridge?.usable===true&&positive(bridge.midIrtPerUsdt)
-    ?Number(bridge.midIrtPerUsdt):null;
+  const conservativeRate=bridge?.bestAsk??bridge?.midIrtPerUsdt;
+  return bridge?.usable===true&&positive(conservativeRate)
+    ?Number(conservativeRate):null;
 }
 
 function walkBuyBase(asks,baseQuantity){
@@ -362,8 +363,9 @@ export function advanceDualMarketPaperPortfolio(inputState,{
   if(!Number.isSafeInteger(nowMs)||nowMs<=0)throw new Error("dual_market_paper_clock_invalid");
   const bridge=fxBridge;
   const state=normalizeState(inputState,nowMs,bridge);
-  if(bridge?.usable===true&&positive(bridge.midIrtPerUsdt))
-    state.lastFxRateIrtPerUsdt=Number(bridge.midIrtPerUsdt);
+  const currentIrtRate=fxRate("IRT",bridge);
+  if(currentIrtRate!==null)
+    state.lastFxRateIrtPerUsdt=currentIrtRate;
   const events=[];
   let position=state.position;
   if(position){
@@ -420,7 +422,7 @@ export function advanceDualMarketPaperPortfolio(inputState,{
   }
   // The combined USDT + Toman wallet cannot allocate new risk against an
   // outdated cross-quote conversion, even for a USDT-denominated candidate.
-  if(bridge?.usable!==true||!positive(bridge.midIrtPerUsdt)){
+  if(bridge?.usable!==true||!positive(fxRate("IRT",bridge))){
     state.lastDecision={status:"entry_rejected",
       reason:"fresh_usdt_irt_bridge_required_for_shared_equity",atMs:nowMs};
     state.updatedAtMs=nowMs;
