@@ -258,3 +258,28 @@ test("paper policy remains conservative and simulation-only",()=>{
   assert.equal(POLICY.exitSpreadReserveBps,30);
   assert.equal(POLICY.lossStreakCooldownMs,6*60*60_000);
 });
+
+test("when TP1 is hit but the same candle breaches its raised stop, paper exits conservatively before TP2",()=>{
+  const opened=openPaper();
+  const position=opened.state.position;
+  const entry=Number(position.entryPrice);
+  const initialStop=Number(position.stopPrice);
+  const raisedStop=entry*(1+(2*POLICY.feeBpsPerSide+
+    2*POLICY.slippageReserveBpsPerSide+POLICY.exitSpreadReserveBps)/10_000);
+  const target2=entry+Number(position.initialRiskPerUnit)*2;
+  const low=(initialStop+raisedStop)/2;
+  assert.ok(low>initialStop&&low<raisedStop);
+  const result=advanceDualMarketPaperPortfolio(opened.state,{
+    historiesBySymbol:{BTCUSDT:{status:"ready",bars:[bar(NOW,{
+      open:raisedStop+0.1,high:target2+0.1,low,close:target2
+    })]}},
+    booksBySymbol:{BTCUSDT:book()},fxBridge:FX,candidate:null,nowMs:NOW+60_000
+  });
+  assert.equal(result.state.position,null);
+  assert.equal(result.state.completedTrades,1);
+  assert.equal(result.events.length,2);
+  assert.equal(result.events[0].reason,"TP1");
+  assert.equal(result.events[1].reason,"post_target_stop_same_candle");
+  assert.equal(result.state.lastClosedTrade.exitReason,"post_target_stop_same_candle");
+  assert.equal(result.events.some(event=>event.reason==="TP2"),false);
+});
