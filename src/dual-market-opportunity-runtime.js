@@ -189,7 +189,7 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   const normalized=normalizeSymbols([...suppliedSymbols,priorPaperState?.position?.symbol]);
 
   // Tabdeal does not list a USDTIRT Spot market. The engine derives a conservative
-  // synthetic valuation bridge from matched BTCUSDT and BTCIRT Spot books.
+  // synthetic valuation bridge from matched BTC/ETH Spot pairs.
   const exchangeInfo=await getJson(API_BASE+"/exchangeInfo",fetchImpl);
   const marketRows=rowsFromExchangeInfo(exchangeInfo);
   const markets=normalized.map(symbol=>marketLookup(marketRows,symbol)).filter(Boolean);

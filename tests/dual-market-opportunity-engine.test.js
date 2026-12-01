@@ -212,42 +212,79 @@ test("keeps USDT and IRT markets in separate quote groups with explicit cross-qu
 });
 
 
-test("derives a fresh Toman-per-USDT valuation bridge from matched BTC Spot books without USDTIRT",()=>{
-  const markets=[market("BTCUSDT","BTC","USDT"),market("BTCIRT","BTC","IRT")];
+test("derives a fresh Toman-per-USDT valuation bridge from matched BTC and ETH Spot books without USDTIRT",()=>{
+  const markets=[
+    market("BTCUSDT","BTC","USDT"),market("BTCIRT","BTC","IRT"),
+    market("ETHUSDT","ETH","USDT"),market("ETHIRT","ETH","IRT")
+  ];
   const marketDataBySymbol={
     BTCUSDT:{minuteBars:minuteBars({changeBps:20}),tradeState:{last_trade_time_ms:NOW-1000},
       orderBook:book({bid:99.95,ask:100.05,quantity:1000}),bookReceivedAtMs:NOW-100},
     BTCIRT:{minuteBars:minuteBars({start:30_000_000,changeBps:20}),tradeState:{last_trade_time_ms:NOW-1000},
-      orderBook:book({bid:30_000_000,ask:30_020_000,quantity:1000}),bookReceivedAtMs:NOW-150}
+      orderBook:book({bid:30_000_000,ask:30_150_000,quantity:1000}),bookReceivedAtMs:NOW-150},
+    ETHUSDT:{minuteBars:minuteBars({start:2000,changeBps:20}),tradeState:{last_trade_time_ms:NOW-1000},
+      orderBook:book({bid:1999.5,ask:2000.5,quantity:1000}),bookReceivedAtMs:NOW-120},
+    ETHIRT:{minuteBars:minuteBars({start:600_000_000,changeBps:20}),tradeState:{last_trade_time_ms:NOW-1000},
+      orderBook:book({bid:600_000_000,ask:603_000_000,quantity:1000}),bookReceivedAtMs:NOW-170}
   };
   const report=buildDualMarketOpportunityReport({markets,marketDataBySymbol,nowMs:NOW});
   assert.equal(report.fxBridge.usable,true);
   assert.equal(report.fxBridge.source,"synthetic_matched_spot_pairs");
-  assert.equal(report.fxBridge.sourceBase,"BTC");
-  assert.deepEqual(report.fxBridge.sourceSymbols,["BTCUSDT","BTCIRT"]);
+  assert.deepEqual(report.fxBridge.sourceBases,["BTC","ETH"]);
+  assert.deepEqual(report.fxBridge.sourceSymbols,["BTCUSDT","BTCIRT","ETHUSDT","ETHIRT"]);
   assert.ok(report.fxBridge.bestBid<report.fxBridge.bestAsk);
   assert.ok(report.fxBridge.midIrtPerUsdt>299_000);
   assert.ok(report.fxBridge.midIrtPerUsdt<301_000);
+  assert.ok(report.fxBridge.sourceDisagreementBps<100);
+  assert.ok(report.fxBridge.spreadBps>50);
+  assert.equal(report.marketEvaluations.find(row=>row.symbol==="BTCIRT").bookQuality.ready,false);
 });
 
-test("blocks synthetic FX valuation when either matched source book is stale or shallow",()=>{
-  const markets=[market("BTCUSDT","BTC","USDT"),market("BTCIRT","BTC","IRT")];
+
+test("blocks a synthetic bridge when BTC and ETH implied conversion rates materially disagree",()=>{
+  const markets=[
+    market("BTCUSDT","BTC","USDT"),market("BTCIRT","BTC","IRT"),
+    market("ETHUSDT","ETH","USDT"),market("ETHIRT","ETH","IRT")
+  ];
+  const marketDataBySymbol={
+    BTCUSDT:{orderBook:book({bid:99.95,ask:100.05,quantity:1000}),bookReceivedAtMs:NOW-100},
+    BTCIRT:{orderBook:book({bid:30_000_000,ask:30_150_000,quantity:1000}),bookReceivedAtMs:NOW-150},
+    ETHUSDT:{orderBook:book({bid:1999.5,ask:2000.5,quantity:1000}),bookReceivedAtMs:NOW-120},
+    ETHIRT:{orderBook:book({bid:610_000_000,ask:613_000_000,quantity:1000}),bookReceivedAtMs:NOW-170}
+  };
+  const report=buildDualMarketOpportunityReport({markets,marketDataBySymbol,nowMs:NOW});
+  assert.equal(report.fxBridge.usable,false);
+  assert.equal(report.fxBridge.reason,"synthetic_usdt_irt_bridge_sources_disagree");
+  assert.ok(report.fxBridge.sourceDisagreementBps>100);
+});
+
+test("blocks synthetic FX valuation when a required matched source book is stale or shallow",()=>{
+  const markets=[
+    market("BTCUSDT","BTC","USDT"),market("BTCIRT","BTC","IRT"),
+    market("ETHUSDT","ETH","USDT"),market("ETHIRT","ETH","IRT")
+  ];
   const base={
     BTCUSDT:{minuteBars:minuteBars(),tradeState:{last_trade_time_ms:NOW-1000},
       orderBook:book({bid:99.95,ask:100.05,quantity:1000}),bookReceivedAtMs:NOW-100},
     BTCIRT:{minuteBars:minuteBars({start:30_000_000}),tradeState:{last_trade_time_ms:NOW-1000},
-      orderBook:book({bid:30_000_000,ask:30_020_000,quantity:1000}),bookReceivedAtMs:NOW-100}
+      orderBook:book({bid:30_000_000,ask:30_020_000,quantity:1000}),bookReceivedAtMs:NOW-100},
+    ETHUSDT:{minuteBars:minuteBars({start:2000}),tradeState:{last_trade_time_ms:NOW-1000},
+      orderBook:book({bid:1999.5,ask:2000.5,quantity:1000}),bookReceivedAtMs:NOW-120},
+    ETHIRT:{minuteBars:minuteBars({start:600_000_000}),tradeState:{last_trade_time_ms:NOW-1000},
+      orderBook:book({bid:600_000_000,ask:600_200_000,quantity:1000}),bookReceivedAtMs:NOW-170}
   };
   const stale=buildDualMarketOpportunityReport({markets,marketDataBySymbol:{
     ...base,BTCIRT:{...base.BTCIRT,bookReceivedAtMs:NOW-20_000}
   },nowMs:NOW});
   assert.equal(stale.fxBridge.usable,false);
-  assert.equal(stale.fxBridge.reason,"synthetic_usdt_irt_bridge_source_book_stale");
+  assert.equal(stale.fxBridge.reason,"synthetic_usdt_irt_bridge_sources_insufficient");
+  assert.ok(stale.fxBridge.sourceErrors.some(x=>x.base==="BTC"&&x.reason==="source_book_stale"));
   const shallow=buildDualMarketOpportunityReport({markets,marketDataBySymbol:{
     ...base,BTCIRT:{...base.BTCIRT,orderBook:book({bid:30_000_000,ask:30_020_000,quantity:0.001})}
   },nowMs:NOW});
   assert.equal(shallow.fxBridge.usable,false);
-  assert.equal(shallow.fxBridge.reason,"synthetic_usdt_irt_bridge_depth_too_thin");
+  assert.equal(shallow.fxBridge.reason,"synthetic_usdt_irt_bridge_sources_insufficient");
+  assert.ok(shallow.fxBridge.sourceErrors.some(x=>x.base==="BTC"&&x.reason==="source_depth_too_thin"));
 });
 
 test("detects cross-quote basis as watch-only, never as an atomic executable arbitrage",()=>{
