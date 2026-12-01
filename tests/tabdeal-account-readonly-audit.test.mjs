@@ -217,11 +217,16 @@ test("exposes only per-row positive/zero statuses when Tabdeal returns duplicate
   assert.equal(report.accountRead.irtBalanceEntryCount,2);
   assert.deepEqual(report.accountRead.irtFreeBalanceEntryStatuses,["positive","zero"]);
   assert.equal(report.accountRead.irtHasPositiveFreeBalanceEntry,true);
+  assert.deepEqual(report.accountRead.irtBalanceEntryFieldNames,["asset","free","locked"]);
+  assert.deepEqual(report.accountRead.irtBalanceEntryShapes,["asset,free,locked"]);
+  assert.deepEqual(report.accountRead.irtBalanceEntryDiscriminatorFieldNames,[]);
   assert.equal(report.accountRead.usdtBalanceAssetCodeStatus,"ambiguous");
   assert.equal(report.accountRead.usdtFreeBalanceStatus,"ambiguous");
   assert.equal(report.accountRead.usdtBalanceEntryCount,2);
   assert.deepEqual(report.accountRead.usdtFreeBalanceEntryStatuses,["positive","zero"]);
   assert.equal(report.accountRead.usdtHasPositiveFreeBalanceEntry,true);
+  assert.deepEqual(report.accountRead.usdtBalanceEntryFieldNames,["asset","free","locked"]);
+  assert.deepEqual(report.accountRead.usdtBalanceEntryDiscriminatorFieldNames,[]);
   assert.equal(safeAuditSummary(report).irtBalanceVerified,false);
   assert.equal(safeAuditSummary(report).irtHasPositiveFreeBalanceEntry,true);
   assert.equal(safeAuditSummary(report).usdtBalanceVerified,false);
@@ -229,6 +234,7 @@ test("exposes only per-row positive/zero statuses when Tabdeal returns duplicate
   const safe=JSON.stringify(safeAuditSummary(report));
   assert.equal(safe.includes(privateAmount),false);
   assert.equal(safe.includes("765432.10"),false);
+  assert.equal(safe.includes("987654321.99"),false);
   assert.equal(report.balanceAmountDisclosed,false);
   assert.equal(report.balanceAmountPersisted,false);
   assert.equal(report.balanceAmountLogged,false);
