@@ -35,9 +35,9 @@ function minuteBars({count=240,start=100,changeBps=80,volume=1000,epoch=0,noTrad
     rows.push({
       minute_open_ms:minuteStart+(240-count+i)*60_000,
       open_price:open.toFixed(8),
-      high_price:(Math.max(open,close)*1.001).toFixed(8),
-      low_price:(Math.min(open,close)*0.999).toFixed(8),
-      close_price:close.toFixed(8),
+      high_price:(quiet?open:Math.max(open,close)*1.001).toFixed(8),
+      low_price:(quiet?open:Math.min(open,close)*0.999).toFixed(8),
+      close_price:(quiet?open:close).toFixed(8),
       base_volume:quiet?"0":"10",
       quote_volume:quiet?"0":String(volume),
       trade_count:quiet?0:10,
@@ -195,7 +195,7 @@ test("paper risk sizing enforces reserve, position risk, exposure and quote-unit
   const candidate=report.topCandidates.find(row=>row.family==="scalp_momentum");
   assert.ok(candidate);
   const plan=buildDualMarketPaperRiskPlan({
-    candidate,
+    candidate:{...candidate,atr14Bps:50},
     portfolio:{
       freeQuoteByAsset:{USDT:1000,IRT:10_000_000},
       equityUsdtEquivalent:1000,grossExposureUsdtEquivalent:0,
