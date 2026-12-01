@@ -43,7 +43,7 @@ export const DUAL_MARKET_OPPORTUNITY_POLICY = Object.freeze({
 });
 
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const finite = value => Number.isFinite(Number(value));
+const finite = value => value!==null&&value!==undefined&&value!==\"\"&&Number.isFinite(Number(value));
 const positive = value => finite(value) && Number(value) > 0;
 const clamp = (value,min,max) => Math.max(min,Math.min(max,Number(value)));
 const round = value => Number(Number(value).toFixed(8));
@@ -870,6 +870,8 @@ export function buildDualMarketPaperRiskPlan({
   const maxQty=positive(candidate.marketRules?.maxQty)?Number(candidate.marketRules.maxQty):Infinity;
   const stepSize=String(candidate.marketRules?.stepSize||"");
   const minNotional=Number(candidate.marketRules?.minNotional);
+  if(!positive(minQty)||!positive(stepSize)||!positive(minNotional))
+    return blocked("market_lot_or_notional_rules_missing");
   let quantity;
   try {
     quantity=floorToStep(String(Math.min(riskQuantity,exposureQuantity,affordableQuantity,maxQty)),stepSize);
