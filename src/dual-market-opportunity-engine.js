@@ -164,7 +164,8 @@ export function normalizeDualMarketMinuteHistory(rows,{nowMs=Date.now(),limit=24
   const latestAgeMs=latest?nowMs-(latest.minuteOpenMs+MINUTE_MS):null;
   const fresh=latestAgeMs!==null&&latestAgeMs>=0&&latestAgeMs<=DUAL_MARKET_OPPORTUNITY_POLICY.maxSignalAgeMs;
   const noTradeCount=trailing.filter(row=>row.coverageStatus==="no_trade").length;
-  const noTradeRatio=trailing.length?noTradeCount/trailing.length:1;
+  const recent60=trailing.slice(-60);
+  const noTradeRatio=recent60.length?recent60.filter(row=>row.coverageStatus==="no_trade").length/recent60.length:1;
   return {
     status:trailing.length>=DUAL_MARKET_OPPORTUNITY_POLICY.minimumContiguousMinuteBars&&fresh
       ?"ready":"warming_up",
@@ -522,7 +523,7 @@ function buildCandidate({market,signal,quality,history,tradeState,fxBridge,nowMs
   const tradeAgeMs=tradeState?.last_trade_time_ms===undefined
     ?null:nowMs-Number(tradeState.last_trade_time_ms);
   const signalAgeMs=history.latestAgeMs;
-  const blockers=[...quality.blockers];
+  const blockers=[...quality.blockers,...market.blockers];
   if(history.status!=="ready") blockers.push("minute_history_not_ready");
   if(history.noTradeRatio>DUAL_MARKET_OPPORTUNITY_POLICY.maximumNoTradeRatio60m)
     blockers.push("trade_tape_too_sparse");
@@ -566,6 +567,9 @@ function buildCandidate({market,signal,quality,history,tradeState,fxBridge,nowMs
     askDepthTop5Quote:quality.askDepthTop5Quote,
     recentTradeCount15m:recentTradeCount,
     noTradeRatio60m:history.noTradeRatio,
+    atr14Bps:timeframes[signal.timeframe]?.stats?.atr14Bps ?? timeframes["5m"]?.stats?.atr14Bps ?? null,
+    marketRules:market.rules,
+    bookQuality:{...quality,bestBid:quality.bestBid,bestAsk:quality.bestAsk},
     rankScore:score,
     successProbability:null,
     probabilityCalibration:"uncalibrated_no_success_probability_claim",
@@ -599,7 +603,11 @@ function buildCrossQuoteBasis({marketsBySymbol,booksBySymbol,fxBridge,nowMs}) {
     if(!usdtBook||!irtBook) continue;
     const ageUsdt=nowMs-usdtBook.receivedAtMs,ageIrt=nowMs-irtBook.receivedAtMs;
     if(ageUsdt<0||ageIrt<0||ageUsdt>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs||
-       ageIrt>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs) continue;
+       ageIrt>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs||
+       usdtBook.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumSpreadBps||
+       irtBook.spreadBps>DUAL_MARKET_OPPORTUNITY_POLICY.maximumSpreadBps||
+       usdtBook.bidDepthTop5<DUAL_MARKET_OPPORTUNITY_POLICY.minimumSideDepthUsdt.USDT||
+       usdtBook.askDepthTop5<DUAL_MARKET_OPPORTUNITY_POLICY.minimumSideDepthUsdt.USDT) continue;
     const fxAsk=Number(fxBridge.bestAsk),fxBid=Number(fxBridge.bestBid);
     const sellIrtProceedsUsdt=irtBook.bestBid/fxAsk;
     const buyUsdtCost=usdtBook.bestAsk;
