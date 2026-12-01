@@ -77,6 +77,19 @@ test("initializes separate virtual USDT and Toman wallets; no exchange balance i
   assert.equal(state.position,null);
 });
 
+
+test("values Toman cash using the conservative ask-side FX rate, not the midpoint",()=>{
+  const state=createDualMarketPaperPortfolioState(NOW,300_000);
+  const result=advanceDualMarketPaperPortfolio(state,{
+    fxBridge:{usable:true,bestBid:299_000,bestAsk:330_000,midIrtPerUsdt:300_000},
+    candidate:null,nowMs:NOW+60_000
+  });
+  const expected=100+30_000_000/330_000;
+  assert.equal(result.state.lastFxRateIrtPerUsdt,330_000);
+  assert.ok(Math.abs(result.state.equityUsdtEquivalent-expected)<1e-8);
+  assert.ok(result.state.equityUsdtEquivalent<200);
+});
+
 test("opens one risk-sized virtual position via ask-side depth walk and records a simulated BUY",()=>{
   const result=openPaper();
   assert.equal(result.status,"entry_opened");
