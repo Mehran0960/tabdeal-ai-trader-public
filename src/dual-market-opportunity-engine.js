@@ -578,7 +578,9 @@ function bookQuality({book,quoteAsset,fxBridge,nowMs,referenceNotional}) {
   if(quoteAsset==="IRT") {
     if(!fxBridge?.usable) blockers.push("usdt_irt_bridge_unavailable");
     else {
-      fxMid=Number(fxBridge.midIrtPerUsdt);
+      // Conservative valuation: use the ask-side IRT-per-USDT bound to
+      // avoid overstating Toman depth when measuring a USDT-equivalent floor.
+      fxMid=Number(fxBridge.bestAsk??fxBridge.midIrtPerUsdt);
       const bridgeAge=nowMs-Number(fxBridge.receivedAtMs);
       if(bridgeAge<0||bridgeAge>DUAL_MARKET_OPPORTUNITY_POLICY.maxBookAgeMs)
         blockers.push("usdt_irt_bridge_stale");
@@ -942,6 +944,7 @@ export function buildDualMarketOpportunityReport({
       sourceSymbols:fxBridge.sourceSymbols??[],
       sourceDisagreementBps:fxBridge.sourceDisagreementBps??fxBridge.dispersionBps??null,
       sourceErrors:fxBridge.sourceErrors??[],
+      valuationRateIrtPerUsdt:fxBridge.bestAsk??fxBridge.midIrtPerUsdt??null,
       reason:fxBridge.reason??"usdt_irt_bridge_ready"
     },
     timeframeCoverage,
@@ -1005,7 +1008,9 @@ export function buildDualMarketPaperRiskPlan({
     return blocked("paper_portfolio_snapshot_invalid");
   const quote=String(candidate.quoteAsset||"").toUpperCase();
   if(!["USDT","IRT"].includes(quote)) return blocked("quote_asset_not_supported");
-  const fx=quote==="USDT"?1:Number(fxBridge?.midIrtPerUsdt);
+  // Use the higher IRT-per-USDT bound for sizing and equity risk conversion.
+  // This is intentionally more conservative than valuing local cash at mid.
+  const fx=quote==="USDT"?1:Number(fxBridge?.bestAsk??fxBridge?.midIrtPerUsdt);
   if(quote==="IRT"&&(!fxBridge?.usable||!positive(fx)))
     return blocked("fresh_usdt_irt_bridge_required_for_toman_sizing");
   const wallet=Number(portfolio.freeQuoteByAsset[quote]);

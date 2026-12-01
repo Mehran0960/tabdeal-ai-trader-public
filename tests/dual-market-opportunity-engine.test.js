@@ -329,6 +329,31 @@ test("paper risk sizing enforces reserve, position risk, exposure and quote-unit
   assert.equal(plan.fundsMoved,false);
 });
 
+
+test("sizes IRT paper risk using conservative bridge ask instead of the midpoint",()=>{
+  const candidate={
+    symbol:"BTCIRT",baseAsset:"BTC",quoteAsset:"IRT",quoteUnit:"TOMAN",
+    family:"short_term_momentum",timeframe:"5m",signalAtMs:NOW,
+    observedMoveBps:200,rankScore:80,paperEligible:true,atr14Bps:100,
+    marketRules:{minQty:"0.001",maxQty:"1000000",stepSize:"0.001",minNotional:"1"},
+    bookQuality:{bestBid:29_900_000,bestAsk:30_000_000,spreadBps:33}
+  };
+  const portfolio={
+    freeQuoteByAsset:{USDT:100,IRT:30_000_000},
+    equityUsdtEquivalent:100+30_000_000/330_000,grossExposureUsdtEquivalent:0,
+    dailyLossPct:0,drawdownPct:0,openPositions:[],pendingOrders:[],
+    balanceObservedAtMs:NOW
+  };
+  const plan=buildDualMarketPaperRiskPlan({
+    candidate,portfolio,
+    fxBridge:{usable:true,bestBid:299_000,bestAsk:330_000,midIrtPerUsdt:300_000},
+    nowMs:NOW
+  });
+  assert.equal(plan.status,"paper_sizing_plan_ready");
+  assert.equal(plan.plan.riskBudgetQuote,157_500);
+  assert.ok(plan.plan.plannedLossPctEquityUsdt<=POLICY.risk.maxPlannedLossPerEntryPctEquity+1e-8);
+});
+
 test("paper risk sizing fails closed on kill switch, daily loss, unresolved orders and high drawdown",()=>{
   const candidate=reportFor({changeBps:100}).topCandidates.find(row=>row.family==="scalp_momentum");
   const base={
