@@ -44,7 +44,7 @@ The observation engine currently looks for:
 - Volatility expansion with positive direction.
 - Multi-hour trend alignment.
 - Daily trend above EMA20 with RSI and positive-return confirmation.
-- Cross-quote basis opportunities between the same base asset in USDT and IRT markets, observed against the synthetic BTCUSDT/BTCIRT valuation bridge.
+- Cross-quote basis opportunities between the same base asset in USDT and IRT markets, observed against the synthetic BTC/ETH matched-pair valuation bridge.
 
 The cross-quote basis is **watch-only**. A profitable-looking basis is not executable arbitrage until both quote wallets, conversion path, fee asset, inventory and the three-leg partial-fill/recovery lifecycle are reconciled. It never opens a Paper position.
 
@@ -59,13 +59,13 @@ Current conservative Paper assumptions:
 - 5 bps entry and exit slippage reserves per side.
 - 5 bps latency reserve.
 - Maximum spread 30 bps for the underlying market.
-- Maximum synthetic FX valuation-bridge spread 100 bps; the bridge is not an executable conversion market.
+- Maximum synthetic FX valuation-bridge spread 100 bps; each source market may have up to 75 bps spread, and BTC/ETH implied rates must agree within 100 bps. The bridge is not an executable conversion market.
 - Maximum order-book age 8 seconds.
 - Minimum two-sided top-five depth: 1,000 USDT equivalent for USDT markets and 25 USDT equivalent for IRT markets.
 - Entry walk is checked against the ask side of the current public REST depth response. A Paper fill is a simulation, not an exchange fill.
 - Historical exit triggers are derived from local trade candles; because no time-aligned executable exit book exists for the historical trigger, the Paper engine reserves up to the 30 bps market spread limit plus 5 bps exit slippage. A newer REST book is never applied retroactively to an older candle.
 - A failed order-book request does not discard local candles or stop managing an open Paper position. It blocks new entries for the affected market.
-- A failed/stale synthetic BTCUSDT/BTCIRT bridge does not stop independent market discovery; it blocks new shared-portfolio entries until both source books recover. An already-open IRT Paper position may still be marked and managed using its last verified conversion rate, explicitly as a stale valuation fallback.
+- A failed/stale synthetic BTC/ETH bridge does not stop independent market discovery; it blocks new shared-portfolio entries until all required source books recover. An already-open IRT Paper position may still be marked and managed using its last verified conversion rate, explicitly as a stale valuation fallback.
 
 The actual account fee tier may differ. The Paper model is conservative by assumption and must be compared with the real fee schedule before promotion.
 
@@ -75,9 +75,9 @@ Simulation-only starting wallets:
 - 100 USDT.
 - 30,000,000 Toman (IRT).
 
-These figures are virtual test capital, not the user's exchange balances. The first valid synthetic BTCUSDT/BTCIRT reference establishes their initial USDT-equivalent equity.
+These figures are virtual test capital, not the user's exchange balances. The first valid synthetic BTC/ETH matched-pair reference establishes their initial USDT-equivalent equity.
 
-Tabdeal currently has no USDTIRT Spot symbol. The engine therefore derives a synthetic Toman-per-USDT valuation reference from fresh BTCUSDT and BTCIRT Spot books: the conservative bid is BTCIRT best bid divided by BTCUSDT best ask; the conservative ask is BTCIRT best ask divided by BTCUSDT best bid. Both books must pass freshness, spread and two-sided depth checks. This is a valuation reference only, not a conversion route or executable FX trade. If either source book is stale, new shared-portfolio entries stop; an existing position continues to be managed using the last verified rate for portfolio valuation.
+Tabdeal currently has no USDTIRT Spot symbol. The engine therefore derives two independent synthetic Toman-per-USDT references from fresh BTCUSDT/BTCIRT and ETHUSDT/ETHIRT Spot books. For each base, the conservative bid is IRT best bid divided by USDT best ask; the conservative ask is IRT best ask divided by USDT best bid. Both matched pairs must pass freshness, source-spread and two-sided depth checks, and their implied mid-rates must agree within 100 bps. The median bid and ask form the valuation reference. This is not a conversion route or executable FX trade. If either required source pair fails, new shared-portfolio entries stop; an existing position continues to be managed using the last verified rate for portfolio valuation.
 
 The shared portfolio enforces:
 - One open position globally across USDT and IRT.
