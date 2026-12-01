@@ -2744,16 +2744,20 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
     for (const asset of ["USDT", "IRT"]) {
       const spot = assets[asset], funding = fundingAssets[asset];
       if (spot.status === "verified" && funding.status === "verified") {
+        const identicalReadings = spot.free === funding.free &&
+          spot.freeze === funding.freeze && spot.total === funding.total &&
+          spot.locked === "0";
         combined[asset] = {
-          status: "verified",
+          status: identicalReadings ? "verified_same_balance" : "sources_differ_do_not_sum",
           quoteUnit: asset === "IRT" ? "TOMAN" : "USDT",
           spotFree: spot.free, spotFrozen: spot.freeze, spotLockedField: spot.locked,
           fundingFree: funding.free, fundingFrozen: funding.freeze,
-          total: addTabdealBalanceDecimals(spot.total, funding.total)
+          sourcesIdentical: identicalReadings,
+          total: identicalReadings ? spot.total : null
         };
       } else {
         combined[asset] = {status: "incomplete", quoteUnit: asset === "IRT" ? "TOMAN" : "USDT",
-          spotStatus: spot.status, fundingStatus: funding.status};
+          spotStatus: spot.status, fundingStatus: funding.status, total: null};
       }
     }
     const complete = Object.values(combined).every(item => item.status === "verified");
