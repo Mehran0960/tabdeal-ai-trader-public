@@ -93,3 +93,34 @@ test("non-successful account reads disclose no balance values", async () => {
   assert.equal("assets" in result, false);
   assert.equal(result.fundsMoved, false);
 });
+
+
+test("scheduled one-shot balance request stores only the two quote assets and consumes its request", async () => {
+  const state = new Map([["balance-diagnostic-request", "0123456789abcdef0123456789abcdef"]]);
+  const writes = [];
+  const kv = {
+    async get(key) { return state.get(key) ?? null; },
+    async put(key, value, options) { state.set(key, value); writes.push({key, options}); },
+    async delete(key) { state.delete(key); }
+  };
+  const fetchImpl = async () => new Response(JSON.stringify({balances:[
+    {asset:"USDT",free:"7.25",locked:"0.75"},
+    {asset:"IRT",free:"1250000",locked:"50000"},
+    {asset:"BTC",free:"0.02",locked:"0"}
+  ]}), {status:200,headers:{"content-type":"application/json"}});
+  const result = await processTabdealBalanceDiagnosticOneShot({
+    ...env, BALANCE_ONESHOT_KV:kv
+  }, fetchImpl, nowMs);
+  assert.deepEqual(result, {status:"completed",resultStatus:"signed_account_balances_confirmed"});
+  const stored = JSON.parse(state.get("balance-diagnostic-result"));
+  assert.deepEqual(Object.keys(stored.assets).sort(), ["IRT","USDT"]);
+  assert.equal(stored.assets.USDT.total, "8");
+  assert.equal(stored.assets.IRT.total, "1300000");
+  assert.equal(state.has("balance-diagnostic-request"), false);
+  assert.equal(stored.fundsMoved, false);
+  assert.equal(stored.ordersSubmitted, false);
+  assert.equal(writes.every(row=>row.options.expirationTtl===600), true);
+  assert.equal((await processTabdealBalanceDiagnosticOneShot({
+    ...env, BALANCE_ONESHOT_KV:kv
+  }, fetchImpl, nowMs)).status, "no_pending_request");
+});
