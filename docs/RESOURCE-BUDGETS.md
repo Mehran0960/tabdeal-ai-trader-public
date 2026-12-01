@@ -187,3 +187,24 @@ At 2026-11-29 10:28 UTC:
 - Deployed Cloudflare Worker v33 from tested main commit `a013b932d9e9ceb4cbbc1e76f85769e317641f85` to fix the runtime watchlist validator's candidate-rank ceiling (selected candidates may be ranked anywhere within the 60-book shortlist). Deployment/version ID: `2c92776e-be28-47f2-8d2c-713f08a3604a`. Verified after upload that the D1 binding, all three secret bindings, 100% primary observability, persisted invocation logs, disabled traces, and the `* * * * *` Cron schedule were preserved. The first post-v33 scheduled watchlist refresh was still pending at the time of this audit; do not mark the dynamic-watchlist repair runtime-verified until its next invocation succeeds.
 - Forward-Paper state at the audit: 100 USDT virtual starting equity, no open position, two virtual fill events (one completed round trip), realized P&L `-0.2249850756 USDT`, and peak-to-trough drawdown approximately 0.225%. The sample is far too small to infer strategy performance. Local 60-minute net markout averages were negative for the few completed observations (BTC -57.60 bps, ETH -50.81 bps, XRP -66.29 bps at the 10-bps/side modeled fee scenario). This is an explicit reason to keep live trading disabled and continue strategy research/forward Paper validation.
 - No exchange order, cancellation, transfer, or real-funds movement was made. Do not equate the successful Worker deployment or healthy capture with profitability.
+
+
+## Live D1 quota audit and safe cadence adjustment — 2026-12-02
+
+Cloudflare D1 Insights for `tabdeal-mvp-shadow` reported **5,581,885 rows read** and **66,192 rows written** over the 24-hour window ending 2026-12-01 21:36:31 UTC. The read figure exceeded the Free allowance of 5,000,000 rows/day; writes were 66.2% of their 100,000/day allowance. This is measured usage, not an extrapolation.
+
+The dominant read was the historical 4h recovery query: 299 executions accounted for **2,574,894 rows read** (about 46% of all observed reads). It grouped the seven-day 1m candle history to find missing 4h archive windows, even though only up to two windows per symbol could be written. Repeating that broad historical query every 15 minutes was disproportionate to its archival purpose.
+
+### Change applied to the runtime policy
+
+- Keep the one-minute Worker Cron and real trade-tape / 1m candle capture cadence unchanged.
+- Keep the exact 4h-boundary archive aggregation unchanged.
+- Keep 15-minute Shadow scans, five-minute Paper evaluations, active-position management, and risk gates unchanged.
+- Run the broad seven-day historical 4h repair once daily at 00:15 UTC (with a bounded 15-minute delivery tolerance). It remains historical-only and cannot create prospective validation evidence or trading signals.
+- If the daily repair misses its time window, it waits until the next day; the prospective one-minute capture and live 4h aggregation continue independently.
+
+Based on the measured window, replacing roughly 96 historical scans/day with one should remove most of the dominant 2.57-million-row read family. A simple same-workload estimate puts daily reads near **3.1 million** (about 62% of the Free allowance), before future usage changes or unusual diagnostics. This is an estimate, not a guarantee. Keep a 70% early-warning threshold and recheck Cloudflare D1 Insights after the next full UTC day.
+
+### Operational fallback
+
+Do not disable or slow one-minute capture to save D1. Do not retry quota failures in a tight loop, bypass D1-backed leases or data-quality checks, or allow live orders when required state cannot be read. If usage approaches 70%, suppress historical repair and broad diagnostics first; preserve the real-time capture and fail closed for any action that cannot be safely reconciled. No paid upgrade is enabled by this policy.
