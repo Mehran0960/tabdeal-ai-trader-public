@@ -42,7 +42,11 @@ function marketLookup(rows,symbol){
   return matches.length===1?matches[0]:null;
 }
 async function readSymbolInputs(env,symbol,market,nowMs,fetchImpl){
-  const [candles,state,bookResult]=await Promise.all([
+  const higherSelect=
+    "SELECT candle_open_ms,candle_close_ms,open_price,high_price,low_price,close_price,"+
+    "base_volume,quote_volume,trade_count,minute_count,trading_minute_count,"+
+    "continuity_epoch,coverage_status FROM ";
+  const [candles,state,bookResult,hourly,fourHourly,daily]=await Promise.all([
     env.DB.prepare(
       "SELECT minute_open_ms,open_price,high_price,low_price,close_price,base_volume,quote_volume,"+
       "trade_count,continuity_epoch,coverage_status,is_closed "+
@@ -54,10 +58,25 @@ async function readSymbolInputs(env,symbol,market,nowMs,fetchImpl){
       "FROM tabdeal_spot_trade_state WHERE symbol=?"
     ).bind(symbol).first(),
     getJson(API_BASE+"/depth?symbol="+encodeURIComponent(symbol)+"&limit=100",fetchImpl)
-      .then(payload=>({payload,receivedAtMs:Date.now()}))
+      .then(payload=>({payload,receivedAtMs:Date.now()})),
+    env.DB.prepare(higherSelect+"tabdeal_spot_candles_1h WHERE symbol=? ORDER BY candle_open_ms DESC LIMIT 120")
+      .bind(symbol).all(),
+    env.DB.prepare(
+      "SELECT candle_open_ms,candle_close_ms,open_price,high_price,low_price,close_price,"+
+      "base_volume,quote_volume,trade_count,minute_count,trading_minute_count,"+
+      "continuity_epoch,coverage_status FROM tabdeal_spot_candles_4h "+
+      "WHERE symbol=? ORDER BY candle_open_ms DESC LIMIT 120"
+    ).bind(symbol).all(),
+    env.DB.prepare(higherSelect+"tabdeal_spot_candles_1d WHERE symbol=? ORDER BY candle_open_ms DESC LIMIT 120")
+      .bind(symbol).all()
   ]);
   return {
     minuteBars:[...(candles.results||[])].reverse(),
+    timeframeBarsByName:{
+      "1h":[...(hourly.results||[])].reverse(),
+      "4h":[...(fourHourly.results||[])].reverse(),
+      "1d":[...(daily.results||[])].reverse()
+    },
     tradeState:state,
     orderBook:bookResult.payload,
     bookReceivedAtMs:bookResult.receivedAtMs
