@@ -340,7 +340,7 @@ test("sizes IRT paper risk using conservative bridge ask instead of the midpoint
   };
   const portfolio={
     freeQuoteByAsset:{USDT:100,IRT:30_000_000},
-    equityUsdtEquivalent:200,grossExposureUsdtEquivalent:0,
+    equityUsdtEquivalent:100+30_000_000/330_000,grossExposureUsdtEquivalent:0,
     dailyLossPct:0,drawdownPct:0,openPositions:[],pendingOrders:[],
     balanceObservedAtMs:NOW
   };
@@ -350,7 +350,7 @@ test("sizes IRT paper risk using conservative bridge ask instead of the midpoint
     nowMs:NOW
   });
   assert.equal(plan.status,"paper_sizing_plan_ready");
-  assert.equal(plan.plan.riskBudgetQuote,165_000);
+  assert.equal(plan.plan.riskBudgetQuote,157_500);
   assert.ok(plan.plan.plannedLossPctEquityUsdt<=POLICY.risk.maxPlannedLossPerEntryPctEquity+1e-8);
 });
 
