@@ -20,6 +20,8 @@ import {
   TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY
 } from "../../src/tabdeal-dynamic-watchlist.js";
 
+import {buildTabdealMvpReadinessReport} from "../../src/tabdeal-mvp-readiness.js";
+
 import {
   runTabdealLocalFourHourAggregation,
   readTabdealLocalFourHourHistory,
@@ -2189,6 +2191,60 @@ export async function runTabdealPaperBot(env, {
   }
 }
 
+async function readTabdealMvpReadiness(env, nowMs = Date.now()) {
+  const safeRead = async operation => {
+    try { return await operation(); } catch { return null; }
+  };
+  const [usdt, btcIrt, ethIrt, localHistory] = await Promise.all([
+    safeRead(() => readTabdealPaperBotSummary(env)),
+    safeRead(() => readTabdealIrtLocalPaperSummary(env, "BTCIRT")),
+    safeRead(() => readTabdealIrtLocalPaperSummary(env, "ETHIRT")),
+    safeRead(() => readTabdealLocalFourHourHistory(env, {symbol: "BTCUSDT", nowMs, limit: 1}))
+  ]);
+  const strategyEvidenceAtMs = Date.parse("2026-12-01T00:18:54.000Z");
+  const summarizeIrt = (symbol, report) => ({
+    symbol,
+    evaluations: Number(report?.performance?.evaluation_count || 0),
+    buyCandidates: Number(report?.performance?.buy_candidate_count || 0),
+    forwardPaperObservations: Number(report?.performance?.paper_entry_count || 0),
+    completed60mMarkouts: Number(report?.performance?.completed_60m_count || 0)
+  });
+  return buildTabdealMvpReadinessReport({
+    generatedAtMs: nowMs,
+    strategyQualification: {
+      status: "failed",
+      qualifiedFamilies: 0,
+      testedHypotheses: 18,
+      observedAtMs: strategyEvidenceAtMs,
+      source: "docs/MVP-READINESS-2026-12-01.md"
+    },
+    paper: {
+      usdtLedger: {
+        status: usdt?.status ?? "unavailable",
+        updatedAt: usdt?.updatedAt ?? null,
+        tradeEvents: Number(usdt?.state?.tradeCount || 0),
+        hasOpenPosition: Boolean(usdt?.state?.position),
+        haltReason: usdt?.state?.haltReason ?? null
+      },
+      irtLedger: {
+        status: "signal_markout_only",
+        lifecycleVerified: false,
+        symbols: [
+          summarizeIrt("BTCIRT", btcIrt),
+          summarizeIrt("ETHIRT", ethIrt)
+        ]
+      }
+    },
+    localHistory: localHistory ?? {},
+    requiresSlowTrendHistory: true,
+    execution: {
+      orderBookSemanticsVerified: false,
+      durableOrderLifecycleVerified: false,
+      accountFreeBalanceVerified: false
+    }
+  });
+}
+
 async function readTabdealPaperBotSummary(env) {
   const portfolioId = TABDEAL_PAPER_BOT_POLICY.portfolioId;
   const [stored, eventRows] = await Promise.all([
@@ -2477,6 +2533,27 @@ export default {
         return json({provider:"TABDEAL",market:"SPOT",symbol,status:"unavailable",
           slowTrendReady:false,execution:{researchOnly:true,liveTradingEnabled:false,
             exchangeOrdersPlaced:0,fundsMoved:false}},503);
+      }
+    }
+    if (url.pathname === "/market-data/readiness") {
+      try {
+        return json(await readTabdealMvpReadiness(env));
+      } catch {
+        return json({
+          schemaVersion: 1,
+          generatedAt: new Date().toISOString(),
+          overallStatus: "unavailable",
+          mode: "shadow_paper_only",
+          decision: "WAIT",
+          blockers: [{gate: "readinessReport", reason: "readiness_evidence_unavailable"}],
+          execution: {
+            automaticLiveTradingEnabled: false,
+            exchangeOrdersAllowed: false,
+            accountApiWritesAllowed: false,
+            transfersAllowed: false,
+            requiresSeparateReviewedRelease: true
+          }
+        }, 503);
       }
     }
     if (url.pathname === "/market-data/paper-bot") {
