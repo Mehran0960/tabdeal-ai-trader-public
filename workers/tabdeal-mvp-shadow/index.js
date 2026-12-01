@@ -2812,11 +2812,15 @@ export default {
           console.warn("TABDEAL_LOCAL_4H_CANDLE_SKIPPED "+JSON.stringify(result));
         }
       }
-      // Recover missed historical windows from verified local 1m trades. The
-      // backfill is explicitly research-only and cannot count toward prospective
-      // slow-trend readiness or untouched out-of-sample validation.
+
+    }
+    // Recover archived local 4h windows on the existing quarter-hour research
+    // cadence, rather than waiting for the next 4h candle boundary. The bounded
+    // sweep writes only historical archive rows and never creates trading signals.
+    if(shouldRunTabdealQuarterHourScan(event)){
+      const backfillSymbols=[...new Set([...activeSymbols,...TABDEAL_IRT_PAPER_WATCHLIST])];
       const backfillNowMs=Date.now();
-      const backfillResults=await Promise.all(aggregationSymbols.map(async symbol=>{
+      const backfillResults=await Promise.all(backfillSymbols.map(async symbol=>{
         try{
           return await backfillTabdealLocalFourHourHistory(env,{
             symbol,nowMs:backfillNowMs,lookbackDays:7,maxWindows:8
@@ -2834,6 +2838,7 @@ export default {
       }
     }
     // Persist native trade-derived 1h and 1d candles only at their UTC
+
     // boundaries. 4h candles use the existing independent 4h aggregator above.
     const higherTimeframeSymbols=[...new Set([...activeSymbols,...TABDEAL_IRT_PAPER_WATCHLIST])];
     for(const intervalMinutes of [60,1_440]){
