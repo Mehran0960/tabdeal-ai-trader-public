@@ -15,8 +15,8 @@ test("forward markout elapsed time starts at the actual observation timestamp",(
   assert.equal(result.status,"ready");
   assert.equal(result.targetCloseMs,target);
   assert.equal(result.actualElapsedMs,6*60_000);
-  assert.equal(result.grossBps,100);
-  assert.equal(result.netBps,10);
+  assert.ok(Math.abs(result.grossBps-100)<1e-8);
+  assert.ok(Math.abs(result.netBps-10)<1e-8);
 });
 
 test("forward markout waits for a real trade candle and rejects invalid inputs",()=>{
