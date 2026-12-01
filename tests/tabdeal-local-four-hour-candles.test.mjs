@@ -66,7 +66,8 @@ function descendingFourHourRows(count=1_200){
       base_volume:"1.00000000",quote_volume:"100.00000000",
       trade_count:20,minute_count:240,trading_minute_count:230,no_trade_minute_count:10,
       continuity_epoch:7,first_trade_time_ms:candleOpenMs+100,last_trade_time_ms:candleOpenMs+INTERVAL-100,
-      coverage_status:"complete"
+      coverage_status:"complete",
+      created_at_ms:candleOpenMs+INTERVAL+1_000
     };
   });
 }
