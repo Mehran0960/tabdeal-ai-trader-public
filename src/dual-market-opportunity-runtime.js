@@ -1,7 +1,13 @@
 import {
   buildDualMarketOpportunityReport,
+  normalizeDualMarketMinuteHistory,
   DUAL_MARKET_OPPORTUNITY_POLICY
 } from "./dual-market-opportunity-engine.js";
+import {
+  advanceDualMarketPaperPortfolio,
+  initializeDualMarketPaperPortfolio,
+  readDualMarketPaperPortfolioSummary
+} from "./dual-market-paper-portfolio.js";
 
 const API_BASE="https://api1.tabdeal.org/r/api/v1";
 const RETENTION_MS=30*24*60*60_000;
@@ -116,10 +122,16 @@ async function updateForwardMarkouts(env,symbol,minuteBars,nowMs){
 export async function runTabdealDualMarketOpportunityScan(env,{
   symbols=[],nowMs=Date.now(),fetchImpl=fetch
 }={}){
-  const normalized=normalizeSymbols(symbols);
-  if(!Number.isSafeInteger(nowMs)||nowMs<=0||!normalized.length)
+  const suppliedSymbols=normalizeSymbols(symbols);
+  if(!Number.isSafeInteger(nowMs)||nowMs<=0||!suppliedSymbols.length)
     return {status:"blocked",reason:"dual_market_scan_clock_or_symbol_list_invalid",
       execution:{paperOnly:true,liveTradingEnabled:false,exchangeOrdersCreated:0,fundsMoved:false}};
+
+  // Restore the shared Paper portfolio before building the scan universe so an
+  // open symbol cannot disappear from the managed set after a watchlist change.
+  const priorPaperState=await initializeDualMarketPaperPortfolio(env,nowMs,300_000);
+  const normalized=normalizeSymbols([...suppliedSymbols,priorPaperState.position?.symbol]);
+
   const [exchangeInfo,bridgeResult]=await Promise.all([
     getJson(API_BASE+"/exchangeInfo",fetchImpl),
     getJson(API_BASE+"/depth?symbol=USDTIRT&limit=100",fetchImpl)
@@ -150,10 +162,11 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   report.scannedSymbols=normalized;
   report.unavailableSymbols=normalized.filter(symbol=>!marketDataBySymbol[symbol]);
   report.forwardPaper={
-    mode:"signal_and_after_cost_forward_markouts",
-    notionalPortfolioExecution:false,
-    note:"This subsystem records signal-time reference entries and future price markouts; it does not claim exchange fills or realized portfolio PnL."
+    mode:"depth_walk_virtual_portfolio_with_forward_trade_candle_management",
+    notionalPortfolioExecution:true,
+    note:"Virtual depth-walk entries and OHLC-triggered exits are estimates, not exchange orders or exchange fills."
   };
+
   const capturedAtMs=Date.now();
   const snapshotId="dual-market-v1:"+Math.floor(capturedAtMs/300_000);
   const snapshotInsert=await env.DB.prepare(
@@ -170,9 +183,6 @@ export async function runTabdealDualMarketOpportunityScan(env,{
     const book=data?.orderBook;
     const bestAsk=Number(book?.asks?.[0]?.[0]);
     if(!Number.isFinite(bestAsk)||bestAsk<=0) continue;
-    // Markout starts from the observed best ask; friction already includes
-    // entry/exit slippage and latency reserves, so do not double count them.
-    const entryPrice=bestAsk;
     const signalId=[candidate.symbol,candidate.family,candidate.timeframe,candidate.signalAtMs].join(":");
     signalStatements.push(env.DB.prepare(
       "INSERT OR IGNORE INTO tabdeal_dual_market_opportunity_signals "+
@@ -180,7 +190,7 @@ export async function runTabdealDualMarketOpportunityScan(env,{
       "entry_price,observed_move_bps,friction_bps,rank_score,paper_eligible,blockers_json,created_at_ms,updated_at_ms) "+
       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
     ).bind(signalId,candidate.symbol,candidate.baseAsset,candidate.quoteAsset,candidate.quoteUnit,
-      candidate.family,candidate.timeframe,candidate.signalAtMs,entryPrice,candidate.observedMoveBps,
+      candidate.family,candidate.timeframe,candidate.signalAtMs,bestAsk,candidate.observedMoveBps,
       candidate.estimatedRoundTripFrictionBps,candidate.rankScore,candidate.paperEligible?1:0,
       JSON.stringify(candidate.blockers),capturedAtMs,capturedAtMs));
   }
@@ -191,6 +201,75 @@ export async function runTabdealDualMarketOpportunityScan(env,{
     if(!data) continue;
     markoutsUpdated+=await updateForwardMarkouts(env,symbol,data.minuteBars,capturedAtMs);
   }
+
+  const historiesBySymbol={};
+  const booksBySymbol={};
+  for(const symbol of normalized){
+    const data=marketDataBySymbol[symbol];
+    if(!data) continue;
+    historiesBySymbol[symbol]=normalizeDualMarketMinuteHistory(data.minuteBars,{
+      nowMs:capturedAtMs,limit:DUAL_MARKET_OPPORTUNITY_POLICY.maximumMinuteBars
+    });
+    booksBySymbol[symbol]=data.orderBook;
+  }
+
+  const candidate=priorPaperState.position?null:
+    report.topCandidates.find(row=>row.paperEligible===true&&
+      historiesBySymbol[row.symbol]?.status==="ready")??null;
+  const lockToken=crypto.randomUUID();
+  await env.DB.prepare(
+    "UPDATE tabdeal_dual_market_paper_state SET lease_token=?,lease_until_ms=?,updated_at_ms=? "+
+    "WHERE portfolio_id=? AND lease_until_ms<=?"
+  ).bind(lockToken,capturedAtMs+45_000,capturedAtMs,"tabdeal-dual-market-paper-v1",capturedAtMs).run();
+  const locked=await env.DB.prepare(
+    "SELECT state_json FROM tabdeal_dual_market_paper_state WHERE portfolio_id=? AND lease_token=?"
+  ).bind("tabdeal-dual-market-paper-v1",lockToken).first();
+
+  let paperUpdate={status:"skipped_lock_held",reason:"dual_market_paper_lease_held",
+    events:[],state:null};
+  let paperCommitted=false;
+  if(locked?.state_json){
+    try{
+      const paperState=JSON.parse(locked.state_json);
+      paperUpdate=advanceDualMarketPaperPortfolio(paperState,{
+        historiesBySymbol,booksBySymbol,fxBridge:report.fxBridge,
+        candidate,nowMs:capturedAtMs,killSwitch:false
+      });
+      const statements=[
+        env.DB.prepare(
+          "UPDATE tabdeal_dual_market_paper_state SET state_json=?,updated_at_ms=? "+
+          "WHERE portfolio_id=? AND lease_token=?"
+        ).bind(JSON.stringify(paperUpdate.state),capturedAtMs,
+          "tabdeal-dual-market-paper-v1",lockToken)
+      ];
+      for(const event of paperUpdate.events){
+        statements.push(env.DB.prepare(
+          "INSERT OR IGNORE INTO tabdeal_dual_market_paper_events "+
+          "(event_id,portfolio_id,symbol,quote_asset,side,event_at_ms,candle_open_ms,quantity,"+
+          "average_price,quote_notional,fee_paid,realized_pnl_quote,reason,metadata_json) "+
+          "SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS "+
+          "(SELECT 1 FROM tabdeal_dual_market_paper_state WHERE portfolio_id=? AND lease_token=?)"
+        ).bind(event.eventId,"tabdeal-dual-market-paper-v1",event.symbol,event.quoteAsset,
+          event.side,event.eventAtMs,event.candleOpenMs,event.quantity,event.averagePrice,
+          event.quoteNotional,event.feePaid,event.realizedPnlQuote,event.reason,
+          JSON.stringify(event.metadata),"tabdeal-dual-market-paper-v1",lockToken));
+      }
+      statements.push(env.DB.prepare(
+        "UPDATE tabdeal_dual_market_paper_state SET lease_token=NULL,lease_until_ms=0 "+
+        "WHERE portfolio_id=? AND lease_token=?"
+      ).bind("tabdeal-dual-market-paper-v1",lockToken));
+      await env.DB.batch(statements);
+      paperCommitted=true;
+    }finally{
+      if(!paperCommitted){
+        await env.DB.prepare(
+          "UPDATE tabdeal_dual_market_paper_state SET lease_token=NULL,lease_until_ms=0,updated_at_ms=? "+
+          "WHERE portfolio_id=? AND lease_token=?"
+        ).bind(Date.now(),"tabdeal-dual-market-paper-v1",lockToken).run().catch(()=>{});
+      }
+    }
+  }
+
   if(new Date(capturedAtMs).getUTCHours()===0&&new Date(capturedAtMs).getUTCMinutes()<5){
     await env.DB.batch([
       env.DB.prepare("DELETE FROM tabdeal_dual_market_opportunity_snapshots WHERE generated_at_ms<?")
@@ -207,6 +286,11 @@ export async function runTabdealDualMarketOpportunityScan(env,{
     paperEligibleCount:report.paperEligibleCount,
     signalRowsInserted:signalStatements.length,
     forwardMarkoutsUpdated:markoutsUpdated,
+    paperPortfolioUpdate:{
+      status:paperUpdate.status,reason:paperUpdate.reason??null,
+      eventsRecorded:paperUpdate.events?.length??0,
+      candidateSymbol:candidate?.symbol??null
+    },
     report,
     snapshotRowsChanged:Number(snapshotInsert.meta?.changes||0),
     execution:report.execution
