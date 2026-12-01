@@ -365,7 +365,10 @@ export async function readTabdealLocalFourHourHistory(env,{symbol,nowMs=Date.now
       baseVolume:row.base_volume,quoteVolume:row.quote_volume,tradeCount:Number(row.trade_count),
       minuteCount:Number(row.minute_count),tradingMinuteCount:Number(row.trading_minute_count),
       noTradeMinuteCount:Number(row.no_trade_minute_count),continuityEpoch:Number(row.continuity_epoch),
-      firstTradeTimeMs:Number(row.first_trade_time_ms),lastTradeTimeMs:Number(row.last_trade_time_ms)
+      firstTradeTimeMs:Number(row.first_trade_time_ms),lastTradeTimeMs:Number(row.last_trade_time_ms),
+      createdAtMs:Number(row.created_at_ms),
+      historicalBackfill:Number.isSafeInteger(Number(row.created_at_ms))&&
+        Number(row.created_at_ms)-Number(row.candle_close_ms)>15*60_000
     })),
     execution:{researchOnly:true,paperPromotionAllowed:false,liveTradingEnabled:false,
       exchangeOrdersPlaced:0,fundsMoved:false}
