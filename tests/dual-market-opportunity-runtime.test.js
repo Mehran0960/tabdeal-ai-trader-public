@@ -68,11 +68,14 @@ test("opportunity summary separates gross forward markouts from costs and net re
       privateAccountApiUsed:false,exchangeOrdersCreated:0,fundsMoved:false}
   };
   const groupRow={
-    quote_asset:"USDT",strategy_family:"scalp_momentum",signal_count:10,
+    quote_asset:"USDT",strategy_family:"scalp_momentum",timeframe:"1m",signal_count:10,
     paper_eligible_count:2,avg_observed_move_bps:60,avg_friction_bps:88,
-    marked_5m:8,avg_5m_gross_bps:55,avg_5m_net_bps:-33,
-    marked_15m:7,avg_15m_gross_bps:105,avg_15m_net_bps:17,
-    marked_60m:5,avg_60m_gross_bps:140,avg_60m_net_bps:52
+    marked_5m:8,avg_5m_gross_bps:55,avg_5m_net_bps:-33,avg_5m_elapsed_ms:360000,
+    avg_5m_net_bps_per_hour:-330,wins_5m:2,
+    marked_15m:7,avg_15m_gross_bps:105,avg_15m_net_bps:17,avg_15m_elapsed_ms:900000,
+    avg_15m_net_bps_per_hour:68,wins_15m:4,
+    marked_60m:5,avg_60m_gross_bps:140,avg_60m_net_bps:52,avg_60m_elapsed_ms:3600000,
+    avg_60m_net_bps_per_hour:52,wins_60m:3
   };
   const recentRow={
     signal_id:"BTCUSDT:scalp_momentum:1m:1",symbol:"BTCUSDT",
@@ -108,15 +111,23 @@ test("opportunity summary separates gross forward markouts from costs and net re
   const family=summary.performanceByFamily[0];
   assert.equal(family.averageObservedMoveBps,60);
   assert.equal(family.averageFrictionBps,88);
+  assert.equal(family.timeframe,"1m");
   assert.deepEqual(family.markouts.fiveMinute,{
-    count:8,averageGrossBps:55,averageNetBps:-33
+    count:8,averageGrossBps:55,averageNetBps:-33,
+    averageActualElapsedMs:360000,averageNetBpsPerElapsedHour:-330,
+    netPositiveCount:2,netPositiveRatePct:25
   });
   assert.deepEqual(family.markouts.fifteenMinute,{
-    count:7,averageGrossBps:105,averageNetBps:17
+    count:7,averageGrossBps:105,averageNetBps:17,
+    averageActualElapsedMs:900000,averageNetBpsPerElapsedHour:68,
+    netPositiveCount:4,netPositiveRatePct:4/7*100
   });
   assert.deepEqual(family.markouts.sixtyMinute,{
-    count:5,averageGrossBps:140,averageNetBps:52
+    count:5,averageGrossBps:140,averageNetBps:52,
+    averageActualElapsedMs:3600000,averageNetBpsPerElapsedHour:52,
+    netPositiveCount:3,netPositiveRatePct:60
   });
+  assert.match(summary.methodology.forwardHorizonEfficiency,/not a trade win rate/);
   assert.equal(summary.recentSignals[0].markouts.fiveMinuteGrossBps,55);
   assert.equal(summary.recentSignals[0].markouts.fiveMinuteNetBps,-33);
   assert.equal(summary.recentSignals[0].markouts.sixtyMinuteGrossBps,null);
