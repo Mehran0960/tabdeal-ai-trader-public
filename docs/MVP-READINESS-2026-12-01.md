@@ -36,7 +36,7 @@ The most recent six-family tournament (18 strategy/cost hypotheses, run [4648117
 ## Current evidence and blockers
 
 1. **Strategy qualification: FAIL.** The 30 November six-family/18-hypothesis tournament returned zero qualified families. The broad history-only universe had retrospective selection bias and zero local-liquidity-qualified symbols, so it cannot be used to promote Paper candidates.
-2. **Local 4h archive: warming.** The 30 November Worker v44 rollout created the immutable Tabdeal-local 4h archive, but the first production status check returned zero 4h bars and `slowTrendReady=false`. The 1,200-bar slow-trend threshold requires prospective capture; it cannot be backfilled by inventing candles.
+2. **Local 4h archive: warming, with first production bars now collected.** A read-only D1 query at 2026-12-01 00:17 UTC found 15 closed 4h candles across 10 symbols. The latest stored window opened at 20:00 UTC on 30 November and was written at 00:00 UTC on 1 December. This is progress from the initial zero-bar readiness check, but remains far below the 1,200 consecutive bars needed by the slow-trend readiness gate. All history must accumulate prospectively; it cannot be manufactured by backfill.
 3. **Order-book semantics: not execution-grade.** WebSocket depth is currently diagnostic. Snapshot/delta synchronization and recovery semantics have not been independently proven. A fresh-looking stream message is not enough to authorize an order.
 4. **Watch signals are not trade candidates.** The latest long market-watch run evaluated 1,014 metadata rows and flagged 397 watch signals. Its own report says these derive from one-minute order-book midpoint bars, not executed trades, and require fresh Tabdeal trade-tape confirmation plus execution-grade local-book reconciliation. The run is a discovery feed, not 397 buy opportunities.
 5. **Fee hurdle is material.** The read-only account audit confirmed 40 bps Maker and 40 bps Taker per filled order at audit time. A round trip therefore starts at about 80 bps in commission alone, before spread, slippage, latency, market impact, and missed/partial fills.
@@ -77,6 +77,20 @@ Only after Phases 1 and 2 pass:
 - Test LIMIT entry, OCO exits, cancel/replace, partial fills, stop gaps, process restarts, stale data, rate limits, clock skew, and kill-switch behavior.
 - Start with one position, low gross exposure, and the existing risk caps. Never enlarge an order merely to satisfy an exchange minimum; reject it when risk-based size is below the minimum.
 - Keep live activation false until the complete end-to-end test and monitoring evidence is reviewed.
+
+
+## Live read-only runtime snapshot — 2026-12-01 00:17 UTC
+
+The connected Cloudflare account was inspected using read-only API calls. No Worker settings, schedules, secrets, database rows or exchange settings were changed.
+
+- `tabdeal-mvp-shadow` is deployed with 100% traffic on the latest deployment observed at 2026-11-30 18:53:33 UTC. Its Cron is `* * * * *` (once per minute).
+- The Worker has its D1 binding and three secret bindings by name. Secret values were neither requested nor exposed.
+- D1 contains the USDT Paper state/event tables, separate IRT signal table, 1m trade-candle table and 4h aggregate table.
+- The USDT Paper ledger has one portfolio state row, updated at 00:15:08 UTC; it reports no open position and is not halted. Its event ledger contains two events total: one virtual BUY and one virtual SELL. The latest event was 2026-11-29 11:55:08 UTC. This is evidence that the Paper ledger exists and has operated, not a meaningful profitability sample.
+- The signal tables contain 5,610 USDT rows (45 BUY_CANDIDATE and 19 marked Paper-eligible) and 545 IRT rows (88 BUY_CANDIDATE and 4 marked Paper-eligible). These are signal/eligibility records, not executed or completed trades.
+- D1 held 37,275 local 1m candles across 12 symbols. In the latest 240 closed minutes, trade-bearing minute counts were BTCUSDT 84, BTCIRT 143, ETHUSDT 34, ETHIRT 72, SOLUSDT 23, XRPUSDT 31, DOGEUSDT 23 and PAXGUSDT 12. Several symbols therefore have sparse real-trade coverage even when closed minute rows exist; a row with no trade is not a real trade observation.
+
+The runtime is active enough to gather prospective evidence, but the Paper event count and sparse trade-minute distribution do not support strategy promotion. The required next step remains improving execution-quality data and building a statistically useful forward-Paper sample, not relaxing thresholds.
 
 ## Validation snapshot
 
