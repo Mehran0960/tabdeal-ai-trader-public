@@ -108,7 +108,7 @@ No cost assumption is reduced, no strategy is promoted, and no live-execution fl
 
 ### Diagnostic publication
 - PR [#191](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/191) merged as `b1a3590f888651279228f3e09da6369c66ed8d80`; PR CI and post-merge main CI both passed (run [46617985631](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46617985631)).
-- Worker version 57 (`278b48c8-813a-4220-95f9-a9506d711080)) is deployed at 100% under deployment `95521b2e-3aef-453c-9ef0-267061c0d580`. The 14-module bundle retains `fetch` and `scheduled` handlers, the existing D1 binding, all three secret-text binding references, and the one-minute Cron. No secret values were read or changed.
+- Worker version 57 (`278b48c8-813a-4220-95f9-a9506d711080) is deployed at 100% under deployment `95521b2e-3aef-453c-9ef0-267061c0d580`. The 14-module bundle retains `fetch` and `scheduled` handlers, the existing D1 binding, all three secret-text binding references, and the one-minute Cron. No secret values were read or changed.
 
 ### Actual forward signal evidence
 The production D1 signal table was queried read-only for signals generated since 2026-12-01 00:00 UTC. At the checkpoint it contained 130 signals, with these matured forward markouts:
