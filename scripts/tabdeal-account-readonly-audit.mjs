@@ -40,10 +40,23 @@ function readAssetBalanceStatus(data,assetCode,prefix) {
     }
     return Number(raw)>0?"positive":"zero";
   });
+  // Expose field names only, never values, to determine whether duplicate
+  // asset rows carry documented wallet/account discriminators.
+  const balanceEntryFieldNames=[...new Set(matches.flatMap(row=>Object.keys(row)))].sort();
+  const balanceEntryShapes=[...new Set(matches.map(row=>Object.keys(row).sort().join(",")))].slice(0,5);
+  const discriminatorNames=new Set([
+    "account","accountId","accountType","balanceType","bucket","chain",
+    "network","subAccount","subaccount","type","wallet","walletId","walletType"
+  ]);
+  const balanceEntryDiscriminatorFieldNames=balanceEntryFieldNames
+    .filter(name=>discriminatorNames.has(name));
   const base={
     [field("BalanceEntryCount")]:matches.length,
     [field("FreeBalanceEntryStatuses")]:entryStatuses,
-    [field("HasPositiveFreeBalanceEntry")]:entryStatuses.includes("positive")
+    [field("HasPositiveFreeBalanceEntry")]:entryStatuses.includes("positive"),
+    [field("BalanceEntryFieldNames")]:balanceEntryFieldNames,
+    [field("BalanceEntryShapes")]:balanceEntryShapes,
+    [field("BalanceEntryDiscriminatorFieldNames")]:balanceEntryDiscriminatorFieldNames
   };
   if(matches.length===0) {
     return {[field("BalanceAssetCodeStatus")]:"absent",
@@ -185,6 +198,9 @@ export function safeAuditSummary(report) {
     irtFreeBalanceStatus:report.accountRead?.irtFreeBalanceStatus??"not_returned",
     irtBalanceEntryCount:report.accountRead?.irtBalanceEntryCount??null,
     irtFreeBalanceEntryStatuses:report.accountRead?.irtFreeBalanceEntryStatuses??[],
+    irtBalanceEntryFieldNames:report.accountRead?.irtBalanceEntryFieldNames??[],
+    irtBalanceEntryShapes:report.accountRead?.irtBalanceEntryShapes??[],
+    irtBalanceEntryDiscriminatorFieldNames:report.accountRead?.irtBalanceEntryDiscriminatorFieldNames??[],
     irtHasPositiveFreeBalanceEntry:report.accountRead?.irtHasPositiveFreeBalanceEntry===true,
     irtBalanceVerified:report.accountRead?.irtBalanceAssetCodeStatus==="present"&&
       report.accountRead?.irtFreeBalanceStatus==="positive",
@@ -192,6 +208,9 @@ export function safeAuditSummary(report) {
     usdtFreeBalanceStatus:report.accountRead?.usdtFreeBalanceStatus??"not_returned",
     usdtBalanceEntryCount:report.accountRead?.usdtBalanceEntryCount??null,
     usdtFreeBalanceEntryStatuses:report.accountRead?.usdtFreeBalanceEntryStatuses??[],
+    usdtBalanceEntryFieldNames:report.accountRead?.usdtBalanceEntryFieldNames??[],
+    usdtBalanceEntryShapes:report.accountRead?.usdtBalanceEntryShapes??[],
+    usdtBalanceEntryDiscriminatorFieldNames:report.accountRead?.usdtBalanceEntryDiscriminatorFieldNames??[],
     usdtHasPositiveFreeBalanceEntry:report.accountRead?.usdtHasPositiveFreeBalanceEntry===true,
     usdtBalanceVerified:report.accountRead?.usdtBalanceAssetCodeStatus==="present"&&
       report.accountRead?.usdtFreeBalanceStatus==="positive",
@@ -221,6 +240,10 @@ async function main() {
       "- IRT free status per row (amounts withheld): "+(report.accountRead.irtFreeBalanceEntryStatuses??[]).join(", ")+"\n"+
       "- Any positive free IRT row: "+(report.accountRead.irtHasPositiveFreeBalanceEntry===true?"yes":"no / unknown")+"\n"+
       "- IRT free-balance overall status: "+(report.accountRead.irtFreeBalanceStatus??"not returned")+"\n"+
+      "- IRT balance row field names only: "+(report.accountRead.irtBalanceEntryFieldNames??[]).join(", ")+"\n"+
+      "- IRT discriminator field names only: "+(report.accountRead.irtBalanceEntryDiscriminatorFieldNames??[]).join(", ")+"\n"+
+      "- USDT balance row field names only: "+(report.accountRead.usdtBalanceEntryFieldNames??[]).join(", ")+"\n"+
+      "- USDT discriminator field names only: "+(report.accountRead.usdtBalanceEntryDiscriminatorFieldNames??[]).join(", ")+"\n"+
       "- GET /openOrders?symbol=PAXGUSDT: "+(report.openOrdersRead.ok?"success":"not confirmed")+"\n"+
       "- Open-order count: "+(report.openOrdersRead.openOrderCount??"not returned")+"\n"+
       "- GET /order with synthetic client ID: "+(report.orderLookupRead.ok?"success":"not confirmed")+"\n"+
