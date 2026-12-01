@@ -50,3 +50,8 @@ The scheduled Worker recovers up to eight missing 4h windows per watched symbol 
 This recovery is retrospective archive construction, not prospective evidence. Each stored row retains its `created_at_ms`; the history reader exposes `historicalBackfill`, counts those rows separately, and excludes the backfilled segment from the consecutive-bar count used by the 200-day slow-trend readiness gate. The prospective gate therefore cannot be satisfied merely by importing an old local archive.
 
 The sweep is bounded to the latest seven days and eight windows per symbol per quarter-hour pass. It uses only D1-resident Tabdeal trade-derived rows; no external venue candles, guessed prices, account endpoints, or order endpoints are involved. It does not change the Paper or live-trading activation flags.
+
+
+## Backfill runtime safeguards — 2026-12-01
+
+The scheduled quarter-hour sweep is capped at two historical windows per symbol/pass to limit D1 query and write pressure while the archive catches up. A caught failure now emits a bounded, single-line diagnostic (maximum 180 characters) with credential-like assignments redacted, alongside the stable error code. This is operational telemetry only; it does not affect signal generation or trading permissions.
