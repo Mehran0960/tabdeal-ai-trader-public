@@ -5,91 +5,146 @@ import {runTabdealCloudflareReadOnlyBalanceDiagnostic} from "../workers/tabdeal-
 const env = {TABDEAL_API_KEY: "test-key-not-real", TABDEAL_API_SECRET: "test-secret-not-real"};
 const nowMs = 1_798_000_000_000;
 
-function mockFetch(payload, status = 200) {
-  const calls = [];
-  const fetchImpl = async (url, options) => {
-    calls.push({url: String(url), options});
-    return new Response(JSON.stringify(payload), {status, headers: {"content-type": "application/json"}});
+function response(payload,status=200) {
+  return new Response(JSON.stringify(payload),{status,headers:{"content-type":"application/json"}});
+}
+function mockFetch(accountPayload,{
+  accountStatus=200,
+  funding={
+    USDT:{asset:"USDT",free:"0",freeze:"0"},
+    IRT:{asset:"IRT",free:"0",freeze:"0"}
+  },
+  fundingStatus=200
+}={}) {
+  const calls=[];
+  const fetchImpl=async(input,options)=>{
+    const url=new URL(typeof input==="string"?input:input.url);
+    calls.push({url:url.toString(),options});
+    if(url.pathname.endsWith("/account"))return response(accountPayload,accountStatus);
+    if(url.pathname.endsWith("/asset/get-funding-asset")){
+      const asset=url.searchParams.get("asset");
+      return response(funding[asset]??{asset,free:"0",freeze:"0"},fundingStatus);
+    }
+    throw new Error("unexpected_test_endpoint");
   };
-  return {fetchImpl, calls};
+  return {fetchImpl,calls};
 }
 
-test("read-only balance diagnostic returns exact USDT and IRT free, locked and total amounts only", async () => {
-  const {fetchImpl, calls} = mockFetch({balances: [
-    {asset: "BTC", free: "0.123", locked: "0.004"},
-    {asset: "USDT", free: "12.30000000", locked: "0.70000000"},
-    {asset: "IRT", free: "2500000", locked: "35000"}
-  ], accountType: "SPOT"});
-  const result = await runTabdealCloudflareReadOnlyBalanceDiagnostic(env, fetchImpl, nowMs);
-  assert.equal(result.status, "signed_account_balances_confirmed");
-  assert.deepEqual(result.assets.USDT, {
-    status: "verified", asset: "USDT", quoteUnit: "USDT",
-    free: "12.30000000", locked: "0.70000000", total: "13"
+test("permanent read-only endpoint reads Spot and funding balances but never double-counts identical views",async()=>{
+  const {fetchImpl,calls}=mockFetch({accountType:"SPOT",balances:[
+    {asset:"BTC",free:"0.1",freeze:"0",locked:"0"},
+    {asset:"USDT",free:"12.30000000",freeze:"0.70000000",locked:"0"},
+    {asset:"IRT",free:"2500000",freeze:"35000",locked:"0"}
+  ]},{funding:{
+    USDT:{asset:"USDT",free:"12.30000000",freeze:"0.70000000"},
+    IRT:{asset:"IRT",free:"2500000",freeze:"35000"}
+  }});
+  const result=await runTabdealCloudflareReadOnlyBalanceDiagnostic(env,fetchImpl,nowMs);
+  assert.equal(result.status,"signed_account_balances_confirmed");
+  assert.deepEqual(result.assets.USDT,{
+    status:"verified",asset:"USDT",quoteUnit:"USDT",
+    free:"12.3",freeze:"0.7",locked:"0",total:"13",rowCount:1,nonZeroRowCount:1
   });
-  assert.deepEqual(result.assets.IRT, {
-    status: "verified", asset: "IRT", quoteUnit: "TOMAN",
-    free: "2500000", locked: "35000", total: "2535000"
+  assert.deepEqual(result.assets.IRT,{
+    status:"verified",asset:"IRT",quoteUnit:"TOMAN",
+    free:"2500000",freeze:"35000",locked:"0",total:"2535000",rowCount:1,nonZeroRowCount:1
   });
-  assert.deepEqual(Object.keys(result.assets).sort(), ["IRT", "USDT"]);
-  assert.equal(calls.length, 1);
-  assert.equal(new URL(calls[0].url).pathname, "/r/api/v1/account");
-  assert.equal(calls[0].options.method, "GET");
-  assert.equal(calls[0].options.headers["X-MBX-APIKEY"], env.TABDEAL_API_KEY);
-  assert.match(new URL(calls[0].url).searchParams.get("signature"), /^[a-f0-9]{64}$/);
-  assert.equal(result.ordersSubmitted, false);
-  assert.equal(result.cancelAttempted, false);
-  assert.equal(result.fundsMoved, false);
-  assert.equal(result.balancesLogged, false);
-  assert.equal(result.rawBalancesReturned, false);
-  assert.equal("balances" in result, false);
-  assert.equal("BTC" in result.assets, false);
+  assert.equal(result.fundingAssets.USDT.total,"13");
+  assert.equal(result.fundingAssets.IRT.total,"2535000");
+  assert.equal(result.combined.USDT.status,"verified_same_balance");
+  assert.equal(result.combined.USDT.total,"13");
+  assert.equal(result.combined.IRT.status,"verified_same_balance");
+  assert.equal(result.combined.IRT.total,"2535000");
+  assert.equal(result.accountRead.accountType,"SPOT");
+  assert.equal(calls.length,3);
+  assert.equal(calls.filter(c=>new URL(c.url).pathname.endsWith("/account")).length,1);
+  assert.equal(calls.filter(c=>new URL(c.url).pathname.endsWith("/asset/get-funding-asset")).length,2);
+  for(const call of calls){
+    assert.equal(call.options.method,"GET");
+    assert.equal(call.options.headers["X-MBX-APIKEY"],env.TABDEAL_API_KEY);
+    assert.match(new URL(call.url).searchParams.get("signature"),/^[a-f0-9]{64}$/);
+  }
+  assert.equal(Object.keys(result.assets).length,2);
+  assert.equal(Object.keys(result.fundingAssets).length,2);
+  assert.equal(result.ordersSubmitted,false);
+  assert.equal(result.cancelAttempted,false);
+  assert.equal(result.fundsMoved,false);
+  assert.equal(result.rawBalancesReturned,false);
+  assert.equal(result.balancesLogged,false);
+  assert.equal(result.credentialsLogged,false);
+  assert.equal("balances" in result,false);
+  assert.equal("BTC" in result.assets,false);
 });
 
-test("duplicate asset rows are reported as ambiguous and never added together", async () => {
-  const {fetchImpl} = mockFetch({balances: [
-    {asset: "USDT", free: "2", locked: "0"},
-    {asset: "USDT", free: "3", locked: "0"},
-    {asset: "IRT", free: "1000", locked: "0"}
+test("duplicate zero rows are summed safely, but multiple non-zero entries fail closed",async()=>{
+  const {fetchImpl}=mockFetch({balances:[
+    {asset:"USDT",free:"2",freeze:"0",locked:"0"},
+    {asset:"USDT",free:"0",freeze:"0",locked:"0"},
+    {asset:"IRT",free:"1000",freeze:"0",locked:"0"}
   ]});
-  const result = await runTabdealCloudflareReadOnlyBalanceDiagnostic(env, fetchImpl, nowMs);
-  assert.equal(result.status, "signed_account_balance_rows_incomplete");
-  assert.equal(result.assets.USDT.status, "ambiguous_rows");
-  assert.equal(result.assets.USDT.free, null);
-  assert.equal(result.assets.IRT.total, "1000");
-});
+  const result=await runTabdealCloudflareReadOnlyBalanceDiagnostic(env,fetchImpl,nowMs);
+  assert.equal(result.assets.USDT.status,"verified");
+  assert.equal(result.assets.USDT.free,"2");
+  assert.equal(result.assets.USDT.rowCount,2);
 
-test("missing IRT rows are not silently reported as zero", async () => {
-  const {fetchImpl} = mockFetch({balances: [{asset: "USDT", free: "4", locked: "1"}]});
-  const result = await runTabdealCloudflareReadOnlyBalanceDiagnostic(env, fetchImpl, nowMs);
-  assert.equal(result.status, "signed_account_balance_rows_incomplete");
-  assert.equal(result.assets.IRT.status, "not_returned");
-  assert.equal(result.assets.IRT.total, null);
-});
-
-test("invalid or negative amounts fail closed without disclosing partial values", async () => {
-  const {fetchImpl} = mockFetch({balances: [
-    {asset: "USDT", free: "-1", locked: "0"},
-    {asset: "IRT", free: "1e3", locked: "0"}
+  const second=mockFetch({balances:[
+    {asset:"USDT",free:"2",freeze:"0",locked:"0"},
+    {asset:"USDT",free:"3",freeze:"0",locked:"0"},
+    {asset:"IRT",free:"1000",freeze:"0",locked:"0"}
   ]});
-  const result = await runTabdealCloudflareReadOnlyBalanceDiagnostic(env, fetchImpl, nowMs);
-  assert.equal(result.status, "signed_account_balance_rows_incomplete");
-  assert.equal(result.assets.USDT.status, "invalid_amount");
-  assert.equal(result.assets.USDT.free, null);
-  assert.equal(result.assets.IRT.status, "invalid_amount");
+  const ambiguous=await runTabdealCloudflareReadOnlyBalanceDiagnostic(env,second.fetchImpl,nowMs);
+  assert.equal(ambiguous.assets.USDT.status,"ambiguous_nonzero_rows");
+  assert.equal(ambiguous.assets.USDT.free,null);
+  assert.equal(ambiguous.status,"signed_account_balance_rows_incomplete");
 });
 
-test("missing credentials never sends a request", async () => {
-  let calls = 0;
-  const result = await runTabdealCloudflareReadOnlyBalanceDiagnostic({}, async () => { calls++; }, nowMs);
-  assert.equal(result.status, "credentials_missing");
-  assert.equal(calls, 0);
+test("different Spot and funding values are shown separately and never added without reconciliation",async()=>{
+  const {fetchImpl}=mockFetch({balances:[
+    {asset:"USDT",free:"2",freeze:"0",locked:"0"},
+    {asset:"IRT",free:"1000",freeze:"0",locked:"0"}
+  ]},{funding:{
+    USDT:{asset:"USDT",free:"5",freeze:"1"},
+    IRT:{asset:"IRT",free:"2000",freeze:"0"}
+  }});
+  const result=await runTabdealCloudflareReadOnlyBalanceDiagnostic(env,fetchImpl,nowMs);
+  assert.equal(result.status,"signed_account_balances_confirmed");
+  assert.equal(result.combined.USDT.status,"sources_differ_do_not_sum");
+  assert.equal(result.combined.USDT.total,null);
+  assert.equal(result.combined.USDT.spotFree,"2");
+  assert.equal(result.combined.USDT.fundingFree,"5");
 });
 
-test("non-successful account reads disclose no balance values", async () => {
-  const {fetchImpl} = mockFetch({code: -2015, msg: "invalid key"}, 401);
-  const result = await runTabdealCloudflareReadOnlyBalanceDiagnostic(env, fetchImpl, nowMs);
-  assert.equal(result.status, "signed_account_read_failed");
-  assert.equal(result.accountRead.httpStatus, 401);
-  assert.equal("assets" in result, false);
-  assert.equal(result.fundsMoved, false);
+test("missing IRT rows are not silently reported as zero",async()=>{
+  const {fetchImpl}=mockFetch({balances:[{asset:"USDT",free:"4",freeze:"0",locked:"0"}]});
+  const result=await runTabdealCloudflareReadOnlyBalanceDiagnostic(env,fetchImpl,nowMs);
+  assert.equal(result.assets.IRT.status,"not_returned");
+  assert.equal(result.assets.IRT.total,null);
+  assert.equal(result.combined.IRT.status,"incomplete");
+});
+
+test("invalid or negative amounts fail closed without disclosing partial values",async()=>{
+  const {fetchImpl}=mockFetch({balances:[
+    {asset:"USDT",free:"-1",freeze:"0",locked:"0"},
+    {asset:"IRT",free:"1e3",freeze:"0",locked:"0"}
+  ]});
+  const result=await runTabdealCloudflareReadOnlyBalanceDiagnostic(env,fetchImpl,nowMs);
+  assert.equal(result.assets.USDT.status,"invalid_amount");
+  assert.equal(result.assets.USDT.free,null);
+  assert.equal(result.assets.IRT.status,"invalid_amount");
+});
+
+test("missing credentials never sends a request",async()=>{
+  let calls=0;
+  const result=await runTabdealCloudflareReadOnlyBalanceDiagnostic({},async()=>{calls++;},nowMs);
+  assert.equal(result.status,"credentials_missing");
+  assert.equal(calls,0);
+});
+
+test("non-successful account reads disclose no balance values",async()=>{
+  const {fetchImpl}=mockFetch({code:-2015,msg:"invalid key"},{accountStatus:401});
+  const result=await runTabdealCloudflareReadOnlyBalanceDiagnostic(env,fetchImpl,nowMs);
+  assert.equal(result.status,"signed_account_read_failed");
+  assert.equal(result.accountRead.httpStatus,401);
+  assert.equal("assets" in result,false);
+  assert.equal(result.fundsMoved,false);
 });
