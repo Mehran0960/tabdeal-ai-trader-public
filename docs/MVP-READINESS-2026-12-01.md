@@ -176,3 +176,19 @@ A separate in-sample screen of four alternative entry patterns over recent nativ
 The dynamic Tabdeal-local watchlist refreshed: 499 active USDT markets scanned, 70 passed initial book checks and one non-core symbol (PEPEUSDT) passed the recent-trade activity gate. Current monitoring remains nine markets in total (seven USDT and two IRT).
 
 The current release decision remains **blocked / WAIT**. Strategy qualification is still 0 of 18; the 1,200-bar local 4h history, execution-grade order-book recovery, durable live order lifecycle and fresh read-only free-balance gates remain unresolved. No live exchange order or funds movement is permitted by the current deployment.
+
+## Dual-market forward-horizon efficiency report — 2026-12-01 18:48 UTC
+
+PR [#201](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/201) was merged to `main` as `ed3def1a60f7e1720edd5c542a91ddc0a0845a59`. It adds quote-asset / strategy-family / timeframe reporting for the 5m, 15m and 60m forward markouts: average gross and net bps, actual elapsed time, average net bps per elapsed hour, and net-positive markout rate. The report explicitly labels these as overlapping observations, not realized fills, calibrated expectancy, or trade win rate.
+
+The matching Worker module was uploaded to `tabdeal-mvp-shadow` at 2026-12-01 18:47:56 UTC. The upload included all 14 existing modules and replaced only `src/dual-market-opportunity-runtime.js`. Cloudflare created deployment `93a014ff-c7d5-41aa-9a37-e85c9d10c933`, version `28efe505-4300-4364-bdd1-79e275fd4ec6`, with 100% traffic. The existing `* * * * *` Cron schedule remained configured. The three Secret bindings (`TABDEAL_API_KEY`, `TABDEAL_API_SECRET`, `TABDEAL_DIAGNOSTIC_TOKEN`) remained present; secret values were not read or changed. A subsequent scheduled IRT Paper state write at 18:49:03 UTC confirmed that the runtime and its D1 write path continued operating after upload.
+
+### Live dual-market evidence at 18:45–18:49 UTC
+
+- Latest stored dual-market snapshot at 18:45:10 UTC: 8 markets evaluated (6 USDT, 2 IRT), 10 discovery candidates and **0 Paper-eligible candidates**. The 1m / 5m / 15m local history was ready for all eight markets; the 1h / 4h / 1d horizons were still warming.
+- The dual-market Paper portfolio had no open position and zero Paper trade events; its decision remained `no_eligible_paper_candidate`. Its virtual quote wallets remained 100 USDT and 30,000,000 Toman. These are simulation balances, not account balances.
+- Matured forward net markouts remained negative in both quote groups, with zero positive observations: IRT — 63 / 61 / 61 marks at 5m / 15m / 60m and mean net returns -147.04 / -143.68 / -149.51 bps; USDT — 227 / 219 / 209 marks and mean net returns -128.71 / -131.82 / -133.03 bps. Samples overlap and are not independent.
+- The separate IRT/Toman Paper ledger retained one completed virtual trade, with cumulative realized PnL +191.6169 Toman on 1,000,000 Toman virtual starting capital, across three ledger events (BUY, partial TP1, final stop). This is one tiny simulation sample, not evidence of a repeatable edge.
+- No strategy thresholds, paper-entry gates, risk limits, balances, API permissions, or exchange order behavior changed in PR #201 or this Worker upload. Automatic live trading and exchange orders remain disabled.
+
+Sharpe, Sortino, profit factor, and portfolio expectancy must not be inferred from these overlapping signal markouts. They require a sufficiently long, timestamped, non-overlapping portfolio equity / realized-trade return series with consistent costs. Until then, these fields remain unavailable for strategy promotion rather than being estimated from unsuitable observations.
