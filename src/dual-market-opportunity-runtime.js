@@ -108,9 +108,12 @@ export function calculateDualMarketForwardMarkout({
   const targetCloseMs=signalAtMs+horizonMinutes*60_000;
   const exit=findFutureTradeBar(minuteBars,targetCloseMs,maxDelayMs);
   if(!exit)return {status:"pending",targetCloseMs};
-  const grossBps=(exit.closePrice/Number(entryPrice)-1)*10_000;
+  // Normalize floating-point noise so persisted bps and exact boundary
+  // assertions remain deterministic across Node/Workers runtimes.
+  const grossBps=Number(((exit.closePrice/Number(entryPrice)-1)*10_000).toFixed(8));
+  const netBps=Number((grossBps-Number(frictionBps)).toFixed(8));
   return {status:"ready",targetCloseMs,closeMs:exit.closeMs,closePrice:exit.closePrice,
-    actualElapsedMs:exit.closeMs-signalAtMs,grossBps,netBps:grossBps-Number(frictionBps)};
+    actualElapsedMs:exit.closeMs-signalAtMs,grossBps,netBps};
 }
 
 async function updateForwardMarkouts(env,symbol,minuteBars,nowMs){
