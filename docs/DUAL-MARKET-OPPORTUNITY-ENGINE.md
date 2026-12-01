@@ -7,6 +7,8 @@ This subsystem is a new, independently testable capability for Tabdeal Spot. It 
 
 It does **not** submit, cancel, replace or reconcile exchange orders. Live eligibility is always false. The existing standing mandate does not override the remaining execution and strategy gates.
 
+The Paper scan reads the Worker variable `TABDEAL_DUAL_MARKET_KILL_SWITCH`. Set it to the literal value `true` to block new entries immediately; an existing virtual position continues to be managed by its stop/target/time-exit logic. The default is off. This switch applies to this dual-market Paper engine, not the other independent Paper bots.
+
 ## Modules
 
 - `src/dual-market-opportunity-engine.js`: pure functions for symbol/quote normalization, minute and higher-timeframe validation, indicators, strategy discovery, after-cost ranking, FX bridge and depth checks, cross-quote basis observation, and risk-based Paper sizing.
