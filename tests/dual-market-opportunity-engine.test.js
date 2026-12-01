@@ -113,6 +113,14 @@ test("classifies primary regime, volatility expansion and higher-timeframe confl
   assert.equal(up.higherTimeframeAlignment,"conflicting");
   assert.equal(up.regimesByTimeframe["15m"].status,"insufficient_history");
 
+  const oneHourOnly=classifyDualMarketRegime({
+    "1h":{status:"ready",stats:{
+      adx14:30,close:110,ema20:105,ema50:100,return6Bps:80,atrExpansionRatio:1
+    }}
+  });
+  assert.equal(oneHourOnly.primaryTimeframe,"1h");
+  assert.equal(oneHourOnly.higherTimeframeAlignment,"unavailable");
+
   const range=classifyDualMarketRegime({
     "5m":{status:"ready",stats:{
       adx14:10,close:100,ema20:100,ema50:100,atrExpansionRatio:0.6
