@@ -90,3 +90,15 @@ This change does not merge or relabel historical balances, events, or PnL betwee
 - The dynamic USDT watchlist's prior snapshot expired at **2026-12-01 00:08:37 UTC**. The Worker is correctly falling back to the six core USDT symbols rather than trusting stale dynamic entries. The last successful dynamic-history workflow was re-run (attempt 2); at this checkpoint its collector was still running. No additional symbol is considered active until the new report is committed and a fresh Worker read accepts it.
 
 **Operating decision remains Paper / WAIT for live trading.** This deployment consolidates Paper entry authority and corrects production diagnostics; it does not validate strategy profitability or satisfy the five live-trading release gates.
+
+
+## Forward-markout gross/net decomposition — 2026-12-01
+
+The dual-market summary now exposes, by quote asset and strategy family, the average observed pre-signal move, modeled round-trip friction, and both gross and net forward markouts at 5, 15 and 60 minutes. Recent signal rows expose the corresponding gross/net values individually.
+
+- Gross markout is the move from the recorded entry-side ask to the next eligible local trade-candle close.
+- Net markout subtracts the stored modeled round-trip friction.
+- These remain forward price observations, not exchange fills, realized PnL, or proof of a tradable edge.
+- The diagnostic makes it possible to distinguish weak directional signals from signals whose apparent gross movement is consumed by fees, spread, slippage and latency.
+
+No cost assumption is reduced, no strategy is promoted, and no live-execution flag is changed by this reporting improvement. The current operating decision remains Shadow/Paper and WAIT.

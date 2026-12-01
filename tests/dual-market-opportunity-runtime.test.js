@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {calculateDualMarketForwardMarkout,getJson} from "../src/dual-market-opportunity-runtime.js";
+import {
+  calculateDualMarketForwardMarkout,
+  getJson,
+  readTabdealDualMarketOpportunitySummary
+} from "../src/dual-market-opportunity-runtime.js";
 
 test("forward markout elapsed time starts at the actual observation timestamp",()=>{
   const signalAtMs=Date.UTC(2026,11,1,8,0,30);
@@ -53,4 +57,67 @@ test("public market data fetch rejects redirects rather than following them",asy
     /dual_market_public_get_http_302/
   );
   assert.equal(jsonCalled,false);
+});
+
+
+test("opportunity summary separates gross forward markouts from costs and net results",async()=>{
+  const report={
+    universe:{evaluatedMarketCount:2,byQuoteAsset:{USDT:{markets:2},IRT:{markets:0}}},
+    topCandidates:[],paperEligibleCount:0,timeframeCoverage:{},limitations:[],
+    execution:{paperOnly:true,liveTradingEnabled:false,automaticLiveTradingEnabled:false,
+      privateAccountApiUsed:false,exchangeOrdersCreated:0,fundsMoved:false}
+  };
+  const groupRow={
+    quote_asset:"USDT",strategy_family:"scalp_momentum",signal_count:10,
+    paper_eligible_count:2,avg_observed_move_bps:60,avg_friction_bps:88,
+    marked_5m:8,avg_5m_gross_bps:55,avg_5m_net_bps:-33,
+    marked_15m:7,avg_15m_gross_bps:105,avg_15m_net_bps:17,
+    marked_60m:5,avg_60m_gross_bps:140,avg_60m_net_bps:52
+  };
+  const recentRow={
+    signal_id:"BTCUSDT:scalp_momentum:1m:1",symbol:"BTCUSDT",
+    quote_asset:"USDT",quote_unit:"USDT",strategy_family:"scalp_momentum",
+    timeframe:"1m",signal_at_ms:Date.UTC(2026,11,1,8,0,0),
+    observed_move_bps:60,friction_bps:88,rank_score:70,paper_eligible:0,
+    markout_5m_gross_bps:55,markout_5m_net_bps:-33,
+    markout_15m_gross_bps:105,markout_15m_net_bps:17,
+    markout_60m_gross_bps:null,markout_60m_net_bps:null
+  };
+  const db={
+    prepare(sql){
+      return {
+        bind(){return this;},
+        async first(){
+          if(sql.includes("report_json"))return {
+            generated_at_ms:Date.UTC(2026,11,1,9,0,0),
+            report_json:JSON.stringify(report)
+          };
+          if(sql.includes("state_json"))return {state_json:null,updated_at_ms:0};
+          throw new Error("unexpected_first_query");
+        },
+        async all(){
+          if(sql.includes("GROUP BY quote_asset"))return {results:[groupRow]};
+          if(sql.includes("SELECT signal_id"))return {results:[recentRow]};
+          if(sql.includes("tabdeal_dual_market_paper_events"))return {results:[]};
+          throw new Error("unexpected_all_query");
+        }
+      };
+    }
+  };
+  const summary=await readTabdealDualMarketOpportunitySummary({DB:db});
+  const family=summary.performanceByFamily[0];
+  assert.equal(family.averageObservedMoveBps,60);
+  assert.equal(family.averageFrictionBps,88);
+  assert.deepEqual(family.markouts.fiveMinute,{
+    count:8,averageGrossBps:55,averageNetBps:-33
+  });
+  assert.deepEqual(family.markouts.fifteenMinute,{
+    count:7,averageGrossBps:105,averageNetBps:17
+  });
+  assert.deepEqual(family.markouts.sixtyMinute,{
+    count:5,averageGrossBps:140,averageNetBps:52
+  });
+  assert.equal(summary.recentSignals[0].markouts.fiveMinuteGrossBps,55);
+  assert.equal(summary.recentSignals[0].markouts.fiveMinuteNetBps,-33);
+  assert.equal(summary.recentSignals[0].markouts.sixtyMinuteGrossBps,null);
 });
