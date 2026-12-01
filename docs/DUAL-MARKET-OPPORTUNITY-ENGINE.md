@@ -44,7 +44,7 @@ The observation engine currently looks for:
 - Volatility expansion with positive direction.
 - Multi-hour trend alignment.
 - Daily trend above EMA20 with RSI and positive-return confirmation.
-- Cross-quote basis opportunities between the same base asset in USDT and IRT markets, observed using the USDTIRT bridge.
+- Cross-quote basis opportunities between the same base asset in USDT and IRT markets, observed against the synthetic BTCUSDT/BTCIRT valuation bridge.
 
 The cross-quote basis is **watch-only**. A profitable-looking basis is not executable arbitrage until both quote wallets, conversion path, fee asset, inventory and the three-leg partial-fill/recovery lifecycle are reconciled. It never opens a Paper position.
 
