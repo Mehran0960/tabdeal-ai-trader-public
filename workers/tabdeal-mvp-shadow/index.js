@@ -2823,10 +2823,15 @@ export default {
       const backfillResults=await Promise.all(backfillSymbols.map(async symbol=>{
         try{
           return await backfillTabdealLocalFourHourHistory(env,{
-            symbol,nowMs:backfillNowMs,lookbackDays:7,maxWindows:8
+            symbol,nowMs:backfillNowMs,lookbackDays:7,maxWindows:2
           });
         }catch(error){
-          return {status:"error",symbol,reason:errorCode(error,"tabdeal_four_hour_backfill_failed")};
+          const diagnostic=String(error?.message||error||"unknown_error")
+            .replace(/[\\r\\n\\t]+/g," ")
+            .replace(/(api[-_ ]?key|secret|signature)\\s*[:=]\\s*[^\\s,;]+/gi,"$1=[redacted]")
+            .slice(0,180);
+          return {status:"error",symbol,
+            reason:errorCode(error,"tabdeal_four_hour_backfill_failed"),diagnostic};
         }
       }));
       for(const result of backfillResults){
