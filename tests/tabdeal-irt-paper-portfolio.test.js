@@ -36,7 +36,7 @@ const candidate = (overrides = {}) => ({
 function openPortfolio() {
   const initial = createTabdealIrtPaperPortfolioState(now);
   return advanceTabdealIrtPaperPortfolio(initial, {
-    symbol: "BTCIRT", candidate: candidate(), nowMs: now
+    symbol: "BTCIRT", candidate: candidate(), allowNewEntries: true, nowMs: now
   });
 }
 
@@ -48,6 +48,7 @@ test("IRT portfolio is explicitly Toman-denominated and starts with isolated vir
   assert.equal(state.position, null);
   assert.equal(POLICY.feeBpsPerSide, 40);
   assert.equal(POLICY.maxRiskPerTradePct, 0.005);
+  assert.equal(POLICY.newEntriesEnabledByDefault, false);
 });
 
 test("valid candidate opens one position, deducts entry fee, and writes a BUY event", () => {
@@ -62,21 +63,59 @@ test("valid candidate opens one position, deducts entry fee, and writes a BUY ev
   assert.equal(result.state.position.stopPrice, 985);
 });
 
+test("legacy IRT portfolio blocks new entries by default without consuming virtual cash", () => {
+  const initial = createTabdealIrtPaperPortfolioState(now);
+  const result = advanceTabdealIrtPaperPortfolio(initial, {
+    symbol: "BTCIRT",
+    candidate: candidate(),
+    nowMs: now
+  });
+  assert.equal(result.status, "entry_blocked");
+  assert.equal(result.reason, "new_entries_disabled");
+  assert.equal(result.events.length, 0);
+  assert.equal(result.state.position, null);
+  assert.equal(result.state.cashToman, initial.cashToman);
+  assert.equal(result.state.rejectedEntries, 0);
+});
+
+test("disabling legacy entries never prevents stop management on an existing IRT position", () => {
+  const opened = openPortfolio();
+  const stopBar = baseCandle({
+    minute_open_ms: now,
+    open_price: 1_000,
+    high_price: 1_010,
+    low_price: 984,
+    close_price: 990
+  });
+  const result = advanceTabdealIrtPaperPortfolio(opened.state, {
+    symbol: "BTCIRT",
+    candles: [stopBar],
+    candidate: candidate({entryAtMs: now + 60_000, candleOpenMs: now}),
+    allowNewEntries: false,
+    nowMs: now + 60_000
+  });
+  assert.equal(result.status, "position_updated");
+  assert.equal(result.state.position, null);
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].side, "SELL");
+  assert.equal(result.events[0].reason, "stop_loss");
+});
+
 test("absolute ticket cap, exposure, stale candidates and risk budget fail closed", () => {
   const initial = createTabdealIrtPaperPortfolioState(now);
   const overCap = advanceTabdealIrtPaperPortfolio(initial, {
-    symbol: "BTCIRT", candidate: candidate({quantity: 100}), nowMs: now
+    symbol: "BTCIRT", candidate: candidate({quantity: 100}), allowNewEntries: true, nowMs: now
   });
   assert.equal(overCap.status, "entry_rejected");
   assert.equal(overCap.reason, "paper_ticket_exceeds_absolute_toman_cap");
 
   const stale = advanceTabdealIrtPaperPortfolio(initial, {
-    symbol: "BTCIRT", candidate: candidate({entryAtMs: now - 180_000}), nowMs: now
+    symbol: "BTCIRT", candidate: candidate({entryAtMs: now - 180_000}), allowNewEntries: true, nowMs: now
   });
   assert.equal(stale.reason, "entry_candidate_invalid_or_stale");
 
   const tooWide = advanceTabdealIrtPaperPortfolio(initial, {
-    symbol: "BTCIRT", candidate: candidate({atr14: 20}), nowMs: now
+    symbol: "BTCIRT", candidate: candidate({atr14: 20}), allowNewEntries: true, nowMs: now
   });
   assert.equal(tooWide.reason, "stop_distance_too_wide");
 });
@@ -165,6 +204,7 @@ test("a single portfolio cannot hold BTCIRT and ETHIRT simultaneously", () => {
   const result = advanceTabdealIrtPaperPortfolio(opened.state, {
     symbol: "ETHIRT",
     candidate: candidate({symbol: "ETHIRT", candleOpenMs: now}),
+    allowNewEntries: true,
     nowMs: now + 60_000
   });
   assert.equal(result.status, "position_open_on_other_symbol");
@@ -176,7 +216,7 @@ test("repeated losing completed trades trigger a bounded cooldown", () => {
   const state = createTabdealIrtPaperPortfolioState(now);
   state.lossStreak = 2;
   const opened = advanceTabdealIrtPaperPortfolio(state, {
-    symbol: "BTCIRT", candidate: candidate(), nowMs: now
+    symbol: "BTCIRT", candidate: candidate(), allowNewEntries: true, nowMs: now
   });
   const stopped = advanceTabdealIrtPaperPortfolio(opened.state, {
     symbol: "BTCIRT",

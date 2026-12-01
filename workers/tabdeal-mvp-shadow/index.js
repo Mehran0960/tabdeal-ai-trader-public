@@ -1784,6 +1784,7 @@ export async function runTabdealLocalIrtPaperCapture(env,{
       portfolioUpdate = await runTabdealIrtPaperPortfolio(env, {
         symbol,
         nowMs,
+        allowNewEntries:false,
         candidate: {
           symbol,
           strategyVersion: TABDEAL_IRT_LOCAL_PAPER_STRATEGY,
@@ -1798,6 +1799,8 @@ export async function runTabdealLocalIrtPaperCapture(env,{
       });
       if (portfolioUpdate.status === "entry_rejected") {
         decisionReason += "|portfolio_reject:" + String(portfolioUpdate.reason || "unknown");
+      } else if (portfolioUpdate.entrySuppressed === true) {
+        decisionReason += "|legacy_entry_suppressed_shared_dual_market_portfolio";
       }
     } catch (error) {
       portfolioUpdate = {status:"unavailable",reason:errorCode(error,"irt_paper_portfolio_update_failed")};
@@ -1810,6 +1813,8 @@ export async function runTabdealLocalIrtPaperCapture(env,{
     reason:decisionReason,indicators:analysis.indicators||null,dataQuality:quality,
     paper:{
       eligibleEntryRecorded:paperEligible===1,
+      portfolioEntryOpened:portfolioUpdate?.status==="entry_opened",
+      portfolioEntrySuppressed:portfolioUpdate?.entrySuppressed===true,
       virtualNotionalIrt:paperEligible?referenceNotionalIrt:null,
       virtualQuantity:paperEligible?entryQuantity:null,
       feeScenariosBpsPerSide:TABDEAL_LOCAL_PAPER_FEE_SCENARIOS_BPS,
@@ -2758,7 +2763,9 @@ export default {
         // Manage any open Toman position on every minute tick, independently
         // of the five-minute signal cadence. This path only reads local candles
         // and writes the isolated D1 Paper ledger.
-        const positionUpdate=await runTabdealIrtPaperPortfolio(env,{symbol,nowMs:Date.now()});
+        const positionUpdate=await runTabdealIrtPaperPortfolio(env,{
+          symbol,nowMs:Date.now(),allowNewEntries:false
+        });
         if(positionUpdate.status==="position_updated"||positionUpdate.status==="blocked"||
            positionUpdate.status==="halted"||Number(positionUpdate.eventsRecorded||0)>0){
           console.info("TABDEAL_IRT_PAPER_PORTFOLIO",JSON.stringify({
@@ -2773,7 +2780,10 @@ export default {
           if(!routineSkips.includes(result.reason)){
             console.info("TABDEAL_IRT_LOCAL_PAPER_EVALUATION "+JSON.stringify({
               symbol,quoteUnit:"TOMAN",status:result.status,signal:result.signal||"WAIT",
-              reason:result.reason||null,paperEntryRecorded:result.paper?.eligibleEntryRecorded===true,
+              reason:result.reason||null,
+              signalEligible:result.paper?.eligibleEntryRecorded===true,
+              paperPortfolioEntryOpened:result.paper?.portfolioEntryOpened===true,
+              legacyEntrySuppressed:result.paper?.portfolioEntrySuppressed===true,
               liveTradingEnabled:false,exchangeOrdersCreated:0
             }));
           }
