@@ -99,6 +99,8 @@ test("stop loss closes the full position with fees and slippage included", () =>
   assert.equal(result.events.length, 1);
   assert.equal(result.events[0].reason, "stop_loss");
   assert.ok(result.events[0].realizedPnlToman < 0);
+  assert.equal(result.state.realizedPnlToman, result.events[0].realizedPnlToman);
+  assert.equal(result.state.lastClosedTrade.realizedPnlToman, result.events[0].realizedPnlToman);
   assert.ok(result.state.cashToman < 1_000_000);
 });
 
@@ -123,6 +125,25 @@ test("take-profit ladder books 40%, then moves the stop above fee-adjusted break
   assert.ok(result.events[0].feePaidToman > 0);
 });
 
+test("carry-forward no-trade candles advance the cursor but cannot trigger simulated exits", () => {
+  const opened = openPortfolio();
+  const quietBar = baseCandle({
+    minute_open_ms: now,
+    open_price: 1_000,
+    high_price: 1_000,
+    low_price: 1_000,
+    close_price: 1_000,
+    coverage_status: "no_trade",
+    trade_count: 0
+  });
+  const result = advanceTabdealIrtPaperPortfolio(opened.state, {
+    symbol: "BTCIRT", candles: [quietBar], nowMs: now + 60_000
+  });
+  assert.equal(result.events.length, 0);
+  assert.equal(result.state.position.remainingQuantity, 75);
+  assert.equal(result.state.position.lastProcessedCandleOpenMs, now);
+  assert.equal(result.state.realizedPnlToman, 0);
+});
 test("contiguous minute history is mandatory; a gap blocks the ledger without fabricating a fill", () => {
   const opened = openPortfolio();
   const gapBar = baseCandle({
