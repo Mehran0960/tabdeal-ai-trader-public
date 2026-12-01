@@ -6,6 +6,7 @@ import {
   shouldAggregateTabdealFourHourWindow,
   buildTabdealFourHourCandle,
   runTabdealLocalFourHourAggregation,
+  backfillTabdealLocalFourHourHistory,
   readTabdealLocalFourHourHistory
 } from "../src/tabdeal-local-four-hour-candles.js";
 
