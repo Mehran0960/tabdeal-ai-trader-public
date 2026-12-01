@@ -1,0 +1,102 @@
+# Tabdeal Spot MVP readiness assessment — 2026-12-01
+
+**Audited branch:** `main`  
+**Audited HEAD:** `575630256b1c11b0e0082995f85a5158985b98f4`  
+**Decision:** keep the project in Shadow / Paper. Do not enable automatic live execution.
+
+## Executive assessment
+
+The repository is not an empty bot scaffold. It already contains substantial market ingestion, research, portfolio-risk, Paper simulation, and signed Tabdeal API code. Rebuilding those layers or adding more indicators now would increase complexity without addressing the actual blockers.
+
+The current state is best described as **an operational market-observation and research system with partial Paper and execution components**, not yet as a validated autonomous trading system.
+
+The most recent six-family tournament (18 strategy/cost hypotheses, run [46481179958](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46481179958)) had **zero families pass all research gates**. The dual-momentum hypothesis lost 19.30% in its base-cost OOS case and had 23.08% maximum drawdown. The relative-value family had a positive base case but failed drawdown, stress-cost, consistency, and false-discovery gates. No strategy should be promoted on those results.
+
+## Existing architecture inventory
+
+| Layer | Existing implementation | Readiness |
+|---|---|---|
+| Data ingestion | Tabdeal exchange metadata, public trades, REST depth, WebSocket depth diagnostics, forward-only local 1m candles, local 4h archive, external historical research, optional Kraken context, Alternative.me history | Strong foundation; provenance and per-source continuity are explicit |
+| Market universe | Full Spot metadata retention, local book screening, point-in-time snapshots, IRT and USDT quote separation | Observation is broad; execution qualification is narrower |
+| Strategy engine | EMA trend, relative value, momentum, hybrid, Donchian breakout, mean reversion, dual momentum, local 1m signals, micro-capital trend-pullback research | Research only; no strategy qualified |
+| Risk | `src/risk.js`, `src/live-portfolio-allocator.js`, explicit loss/exposure/drawdown stops, fee/slippage-aware size planning | Useful primitives; allocator is USDT-only and not a durable portfolio service |
+| Paper | `src/paper-engine.js`, `src/tabdeal-paper-bot.js`, D1 state/event ledger, leases, local-book fills, 1R/2R/3R partial exits | USDT Paper path exists in source; production/source parity and longer forward sample still need verification |
+| IRT Paper | Separate Toman-denominated IRT signal and forward-markout path | Not a complete persistent position/portfolio simulator |
+| Execution | Signed Tabdeal request builders, LIMIT/OCO, lookup and cancel helpers, dynamic USDT sizing planner | Building blocks exist; end-to-end autonomous order/position lifecycle is not activated |
+| Operations | GitHub Actions, scheduled collectors/research, Worker/D1 capture, artifacts, read-only health endpoints | Operational foundation exists; evidence must stay separated from trade approval |
+| Quality | Node 22, `npm run check`, `npm test`, extensive unit/integration tests | CI is active; a passing test run is not a profitability result |
+
+### Important implementation boundaries
+
+- `src/live-portfolio-allocator.js` currently sets `quoteAsset: "USDT"`, sizes only long Spot BUY entries, and permits one concurrent position. Its policy requires strategy qualification, forward-Paper qualification, point-in-time universe proof, licensed data, verified quote units, verified market rules, and a verified local book.
+- `src/spot-take-profit-ladder.js` currently builds USDT OCO exit tranches. The persistent forward Paper bot also uses a USDT portfolio ledger. The IRT signal/markout pipeline is deliberately separate and does not yet provide an equivalent Toman portfolio lifecycle.
+- `src/tabdeal-spot-execution.js` defaults to live trading disabled, kill switch active, BTCUSDT-only allowlisting, and no automatic POST retry. These are safe defaults. Request builders and unit tests do not amount to a deployed autonomous executor.
+- The standing BUY/SELL mandate in `config/live-trading-mandate.json` records owner authorization, but its activation block correctly keeps `automaticLiveTradingEnabled=false`. Authorization is not a strategy qualification.
+
+## Current evidence and blockers
+
+1. **Strategy qualification: FAIL.** The 30 November six-family/18-hypothesis tournament returned zero qualified families. The broad history-only universe had retrospective selection bias and zero local-liquidity-qualified symbols, so it cannot be used to promote Paper candidates.
+2. **Local 4h archive: warming, with first production bars now collected.** A read-only D1 query at 2026-12-01 00:17 UTC found 15 closed 4h candles across 10 symbols. The latest stored window opened at 20:00 UTC on 30 November and was written at 00:00 UTC on 1 December. This is progress from the initial zero-bar readiness check, but remains far below the 1,200 consecutive bars needed by the slow-trend readiness gate. All history must accumulate prospectively; it cannot be manufactured by backfill.
+3. **Order-book semantics: not execution-grade.** WebSocket depth is currently diagnostic. Snapshot/delta synchronization and recovery semantics have not been independently proven. A fresh-looking stream message is not enough to authorize an order.
+4. **Watch signals are not trade candidates.** The latest long market-watch run evaluated 1,014 metadata rows and flagged 397 watch signals. Its own report says these derive from one-minute order-book midpoint bars, not executed trades, and require fresh Tabdeal trade-tape confirmation plus execution-grade local-book reconciliation. The run is a discovery feed, not 397 buy opportunities.
+5. **Fee hurdle is material.** The read-only account audit confirmed 40 bps Maker and 40 bps Taker per filled order at audit time. A round trip therefore starts at about 80 bps in commission alone, before spread, slippage, latency, market impact, and missed/partial fills.
+6. **IRT capital path is incomplete.** IRT quotes are treated as native Toman and are not converted by a Rial ×10 factor. The existing IRT canary checks signal/markouts and ticket feasibility, but the complete IRT position ledger, Toman-native portfolio risk allocator, and positive free-IRT balance confirmation are still prerequisites.
+7. **Autonomous execution lifecycle is incomplete.** Durable server-side state for submitted orders, uncertain POST outcomes, partial fills, OCO replacement/cancellation, stop lifecycle, restart recovery, and reconciliation must be complete before enabling live orders. Do not trust caller-supplied risk flags as a substitute for server-side evidence.
+
+## MVP architecture and execution order
+
+Keep the existing modular architecture. Do not add more strategy families until the data and Paper loop provide decision-quality evidence.
+
+### Phase 1 — Operational Shadow/Paper MVP
+
+- Keep Tabdeal Spot as the only execution venue; no margin, futures, leverage, shorting, borrowing, transfers, or withdrawals.
+- Keep source-specific ledgers separate: USDT in USDT and IRT in Toman. Never combine raw balances, prices, notionals, PnL, or drawdown across quote currencies without an explicit, timestamped conversion policy.
+- Use only closed, trade-derived local candles for signal validation. Keep order-book midpoint signals as discovery-only.
+- Verify that the deployed Worker version and D1 schema match the current source for the Paper portfolio, TP1/TP2/TP3 partial exits, stop handling, idempotent event writes, and lease/restart recovery.
+- Add a complete IRT/Toman Paper position lifecycle as a separate ledger, reusing strategy/risk interfaces but not USDT numeric balances.
+- Surface a concise, machine-readable readiness report with each blocker and the latest evidence timestamp. A missing or stale prerequisite must resolve to WAIT.
+
+**Exit criteria:** repeatable scheduled Paper ticks, persistent positions and events, correct fee/cost accounting, conservative target/stop fills, restart recovery, no duplicate events, and separate USDT/IRT reconciliation.
+
+### Phase 2 — Prospective strategy qualification
+
+- Freeze each strategy version and entry/exit parameters before observing the validation window.
+- Use a new prospective Tabdeal-local dataset and executable local quotes; do not re-tune against the already-consumed Binance OOS samples.
+- Pre-register the minimum sample size and evaluation horizon. Evaluate after fees, spread, slippage, latency, missed fills, and partial fills.
+- Require positive net expectancy, controlled drawdown, consistency across independent windows, comparison against a cash/benchmark baseline, walk-forward stability, and multiple-testing correction.
+- Keep a strategy in observation/Paper when evidence is insufficient. WAIT is a valid result.
+
+**Exit criteria:** all existing strategy, data-quality, local-liquidity, out-of-sample, forward-Paper, and false-discovery gates pass on a fresh, untouched validation period.
+
+### Phase 3 — Restricted live execution
+
+Only after Phases 1 and 2 pass:
+
+- Build the production orchestrator around a durable server-side portfolio/order ledger; the allocator must consume trusted account, position, open-order, exchange-filter, fee, and local-book snapshots.
+- Reconcile every client order ID before retrying an uncertain submission. Never blindly retry an order POST.
+- Test LIMIT entry, OCO exits, cancel/replace, partial fills, stop gaps, process restarts, stale data, rate limits, clock skew, and kill-switch behavior.
+- Start with one position, low gross exposure, and the existing risk caps. Never enlarge an order merely to satisfy an exchange minimum; reject it when risk-based size is below the minimum.
+- Keep live activation false until the complete end-to-end test and monitoring evidence is reviewed.
+
+
+## Live read-only runtime snapshot — 2026-12-01 00:17 UTC
+
+The connected Cloudflare account was inspected using read-only API calls. No Worker settings, schedules, secrets, database rows or exchange settings were changed.
+
+- `tabdeal-mvp-shadow` is deployed with 100% traffic on the latest deployment observed at 2026-11-30 18:53:33 UTC. Its Cron is `* * * * *` (once per minute).
+- The Worker has its D1 binding and three secret bindings by name. Secret values were neither requested nor exposed.
+- D1 contains the USDT Paper state/event tables, separate IRT signal table, 1m trade-candle table and 4h aggregate table.
+- The USDT Paper ledger has one portfolio state row, updated at 00:15:08 UTC; it reports no open position and is not halted. Its event ledger contains two events total: one virtual BUY and one virtual SELL. The latest event was 2026-11-29 11:55:08 UTC. This is evidence that the Paper ledger exists and has operated, not a meaningful profitability sample.
+- The signal tables contain 5,610 USDT rows (45 BUY_CANDIDATE and 19 marked Paper-eligible) and 545 IRT rows (88 BUY_CANDIDATE and 4 marked Paper-eligible). These are signal/eligibility records, not executed or completed trades.
+- D1 held 37,275 local 1m candles across 12 symbols. In the latest 240 closed minutes, trade-bearing minute counts were BTCUSDT 84, BTCIRT 143, ETHUSDT 34, ETHIRT 72, SOLUSDT 23, XRPUSDT 31, DOGEUSDT 23 and PAXGUSDT 12. Several symbols therefore have sparse real-trade coverage even when closed minute rows exist; a row with no trade is not a real trade observation.
+
+The runtime is active enough to gather prospective evidence, but the Paper event count and sparse trade-minute distribution do not support strategy promotion. The required next step remains improving execution-quality data and building a statistically useful forward-Paper sample, not relaxing thresholds.
+
+## Validation snapshot
+
+- Public Research CI run [46488609065](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46488609065): successful on the latest code commit before the documentation-only main update.
+- Six-family tournament run [46481179958](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46481179958): completed successfully as a research job; zero qualified strategies.
+- Continuous market-watch run [46488608993](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46488608993): completed; 1,014 markets evaluated; watch signals are discovery-only.
+- One-shot order monitor run [46531951633](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46531951633): completed successfully in read-only mode and reported the monitor as already complete. This is not evidence that the autonomous portfolio executor is active.
+
+**No new live order, cancellation, account transfer, or funds movement is part of this assessment.** The next engineering priority is Paper lifecycle and ledger parity (including IRT), not relaxing strategy thresholds or forcing a first trade.
