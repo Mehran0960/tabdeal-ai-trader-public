@@ -64,6 +64,10 @@ test("opportunity summary separates gross forward markouts from costs and net re
   const report={
     universe:{evaluatedMarketCount:2,byQuoteAsset:{USDT:{markets:2},IRT:{markets:0}}},
     topCandidates:[],paperEligibleCount:0,timeframeCoverage:{},limitations:[],
+    regimeSummary:{evaluatedMarkets:2,classifiedMarkets:1,
+      byTrendState:{trending_up:1,trending_down:0,range:0,transition:0,insufficient_history:1}},
+    marketRegimes:[{symbol:"BTCUSDT",quoteAsset:"USDT",quoteUnit:"USDT",
+      status:"ready",primaryTimeframe:"5m",trendState:"trending_up",volatilityState:"high"}],
     execution:{paperOnly:true,liveTradingEnabled:false,automaticLiveTradingEnabled:false,
       privateAccountApiUsed:false,exchangeOrdersCreated:0,fundsMoved:false}
   };
@@ -109,6 +113,9 @@ test("opportunity summary separates gross forward markouts from costs and net re
   };
   const summary=await readTabdealDualMarketOpportunitySummary({DB:db});
   const family=summary.performanceByFamily[0];
+  assert.deepEqual(summary.summary.regimeSummary,report.regimeSummary);
+  assert.equal(summary.summary.marketRegimes[0].trendState,"trending_up");
+  assert.equal(summary.summary.marketRegimes[0].primaryTimeframe,"5m");
   assert.equal(family.averageObservedMoveBps,60);
   assert.equal(family.averageFrictionBps,88);
   assert.equal(family.timeframe,"1m");
