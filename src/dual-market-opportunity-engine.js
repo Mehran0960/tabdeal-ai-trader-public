@@ -43,7 +43,7 @@ export const DUAL_MARKET_OPPORTUNITY_POLICY = Object.freeze({
 });
 
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const finite = value => value!==null&&value!==undefined&&value!==\"\"&&Number.isFinite(Number(value));
+const finite = value => value!==null&&value!==undefined&&value!==""&&Number.isFinite(Number(value));
 const positive = value => finite(value) && Number(value) > 0;
 const clamp = (value,min,max) => Math.max(min,Math.min(max,Number(value)));
 const round = value => Number(Number(value).toFixed(8));
