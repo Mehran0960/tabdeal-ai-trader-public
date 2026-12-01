@@ -2482,18 +2482,8 @@ export async function runTabdealCloudflareReadOnlyAuthDiagnostic(env, fetchImpl 
     const response = await fetchImpl(
       TABDEAL_API + "/account?" + query.toString() + "&signature=" + signature,
       {method: "GET", headers: {accept: "application/json", "X-MBX-APIKEY": apiKey},
-        redirect: "manual", signal: AbortSignal.timeout(10_000)}
+        redirect: "error", signal: AbortSignal.timeout(10_000)}
     );
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      let redirectHost = null;
-      try { redirectHost = location ? new URL(location, TABDEAL_API).hostname : null; } catch {}
-      return {status: "signed_account_redirect_detected",
-        credentialsPresent: {apiKey: true, apiSecret: true},
-        accountRead: {ok: false, httpStatus: response.status, result: "redirect_received",
-          redirectHost: redirectHost && /^[a-z0-9.-]+$/.test(redirectHost) ? redirectHost : "unavailable"},
-        ...safety};
-    }
     if (!response.ok) {
       return {status: "signed_account_read_failed", credentialsPresent: {apiKey: true, apiSecret: true},
         accountRead: {ok: false, httpStatus: response.status, result: "http_error"},
