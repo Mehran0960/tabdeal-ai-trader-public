@@ -560,7 +560,11 @@ export function classifyDualMarketRegime(timeframes={}){
     };
   }
   const primary=regimesByTimeframe[primaryTimeframe];
-  const higher= ["1h","4h","1d"].map(name=>regimesByTimeframe[name])
+  const primaryMinutes=DUAL_MARKET_OPPORTUNITY_POLICY.timeframes
+    .find(row=>row.name===primaryTimeframe)?.minutes??Infinity;
+  const higher=DUAL_MARKET_OPPORTUNITY_POLICY.timeframes
+    .filter(row=>row.minutes>primaryMinutes)
+    .map(row=>regimesByTimeframe[row.name])
     .filter(row=>row?.status==="ready");
   const higherDirectional=higher.filter(row=>
     row.trendState==="trending_up"||row.trendState==="trending_down");
