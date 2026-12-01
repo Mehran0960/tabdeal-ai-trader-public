@@ -314,6 +314,20 @@ function processPositionCandle(state,position,bar,nowMs,bridge,events){
         Number(position.entryPrice)+Number(position.initialRiskPerUnit));
       position.stopActivationAfterCandleOpenMs=bar.minuteOpenMs;
     }
+    // A single OHLC candle does not reveal whether the post-target stop or a
+    // later target happened first. After TP1/TP2, assume the newly raised stop
+    // was touched before any higher target in the same candle. This is the
+    // conservative path and avoids optimistic same-candle pyramiding.
+    if((target.name==="TP1"||target.name==="TP2")&&
+       position.remainingQuantity>0&&bar.low<=Number(position.stopPrice)){
+      const raisedStop=Number(position.stopPrice);
+      const stopReference=bar.open<=raisedStop?Math.min(bar.open,raisedStop):raisedStop;
+      closeSlice(state,position,{quantity:position.remainingQuantity,
+        referencePrice:stopReference,reason:"post_target_stop_same_candle",
+        candle:bar,nowMs,bridge,events});
+      finalizeIfFlat(state,position,nowMs,bridge);
+      break;
+    }
     if(finalizeIfFlat(state,position,nowMs,bridge))break;
   }
   if(state.position&&nowMs-Number(position.entryAtMs)>=DUAL_MARKET_PAPER_PORTFOLIO_POLICY.maxHoldingMs){
