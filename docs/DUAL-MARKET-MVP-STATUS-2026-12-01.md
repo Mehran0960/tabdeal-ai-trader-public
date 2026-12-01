@@ -102,3 +102,43 @@ The dual-market summary now exposes, by quote asset and strategy family, the ave
 - The diagnostic makes it possible to distinguish weak directional signals from signals whose apparent gross movement is consumed by fees, spread, slippage and latency.
 
 No cost assumption is reduced, no strategy is promoted, and no live-execution flag is changed by this reporting improvement. The current operating decision remains Shadow/Paper and WAIT.
+
+
+## Fee-aware forward-evidence checkpoint — 2026-12-01 09:38 UTC
+
+### Diagnostic publication
+- PR [#191](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/191) merged as `b1a3590f888651279228f3e09da6369c66ed8d80`; PR CI and post-merge main CI both passed (run [46617985631](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46617985631)).
+- Worker version 57 (`278b48c8-813a-4220-95f9-a9506d711080) is deployed at 100% under deployment `95521b2e-3aef-453c-9ef0-267061c0d580`. The 14-module bundle retains `fetch` and `scheduled` handlers, the existing D1 binding, all three secret-text binding references, and the one-minute Cron. No secret values were read or changed.
+
+### Actual forward signal evidence
+The production D1 signal table was queried read-only for signals generated since 2026-12-01 00:00 UTC. At the checkpoint it contained 130 signals, with these matured forward markouts:
+
+| Horizon | Matured observations | Mean gross markout | Mean net markout | Net-positive observations |
+|---|---:|---:|---:|---:|
+| 5 minutes | 110 | -12.99 bps | -126.42 bps | 0 |
+| 15 minutes | 108 | -6.96 bps | -120.35 bps | 0 |
+| 60 minutes | 57 | -0.53 bps | -113.95 bps | 0 |
+
+Mean modeled friction was 113.80 bps per round trip. Gross-positive counts were 25/110, 43/108 and 31/57 respectively, but **no matured observation was net-positive after modeled costs**. Signals are overlapping and not independent statistical trials; markouts remain candle-close observations rather than actual exchange fills.
+
+This confirms that current failure is not only the fee hurdle: aggregate gross forward direction is also negative or approximately flat. The current short-term entry families must not be promoted.
+
+### Exploratory alternative-entry screen
+A research-only, close-to-close screen was run on up to 3,000 recent native 1-minute candles per symbol across the nine monitored markets. It compared trend-pullback reclaim, pullback-and-break-high, short-term momentum and range breakout, with signal throttling and a flat 120 bps round-trip cost stress. Results were in-sample and lacked historical executable bid/ask data.
+
+| Experimental pattern | 4h gross avg (n) | 8h gross avg (n) | 12h gross avg (n) | 24h gross avg (n) |
+|---|---:|---:|---:|---:|
+| Trend-pullback reclaim | +5.19 bps (36) | -42.82 (38) | -62.39 (35) | -83.20 (32) |
+| Pullback then break-high | +6.80 (69) | -29.23 (64) | -52.56 (61) | -37.37 (66) |
+| 5m momentum | -0.65 (48) | -19.39 (43) | -40.92 (42) | -23.64 (41) |
+| Range breakout | +8.39 (66) | -27.39 (58) | -57.18 (54) | -8.85 (60) |
+
+No tested pattern approached the 120 bps cost hurdle. None is promoted to the trading engine. These exploratory results are not an out-of-sample backtest or profitability estimate.
+
+### Current universe and operating decision
+- Dynamic rotation refreshed successfully using Tabdeal-local market metadata, order books and recent trades: 499 active USDT markets scanned, 70 passed initial book checks, but only one non-core symbol (PEPEUSDT) passed the recent-trade activity gate. The fresh watchlist expires at 2026-12-01 15:18:52 UTC.
+- Current engine evaluates nine markets (seven USDT and two IRT); 1m/5m/15m are available, while 1h/4h/1d local coverage remains incomplete.
+- Shared dual-market Paper portfolio has no open position and zero completed trades. No live orders, private-account calls or funds movement occurred.
+- Readiness remains `blocked`, decision `WAIT`: no strategy qualified, 1,200 contiguous local 4h bars not available, order-book synchronization/recovery not execution-grade, durable live order lifecycle not verified, and free quote balance not verified.
+
+**Decision: continue market discovery, prospective Paper evidence and cost-aware research only. Do not loosen the cost model, lower risk gates, or enable live execution to manufacture activity.**
