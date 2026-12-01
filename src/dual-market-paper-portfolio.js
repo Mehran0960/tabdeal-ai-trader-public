@@ -18,6 +18,7 @@ export const DUAL_MARKET_PAPER_PORTFOLIO_POLICY=Object.freeze({
   initialCashByQuoteAsset:Object.freeze({USDT:100,IRT:30_000_000}),
   feeBpsPerSide:40,
   slippageReserveBpsPerSide:5,
+  exitSpreadReserveBps:POLICY.maximumSpreadBps,
   maxEntrySlippageBps:20,
   maxHoldingMs:24*60*60_000,
   takeProfits:Object.freeze([
@@ -115,7 +116,8 @@ function positionLiquidationQuote(position,markPrice){
   const gross=Number(position.remainingQuantity)*price;
   const fee=gross*DUAL_MARKET_PAPER_PORTFOLIO_POLICY.feeBpsPerSide/10_000;
   const slip=gross*DUAL_MARKET_PAPER_PORTFOLIO_POLICY.slippageReserveBpsPerSide/10_000;
-  return Math.max(0,gross-fee-slip);
+  const spread=gross*DUAL_MARKET_PAPER_PORTFOLIO_POLICY.exitSpreadReserveBps/10_000;
+  return Math.max(0,gross-fee-slip-spread);
 }
 
 function calculatePortfolioEquity(state,bridge,markPrice=null){
@@ -124,8 +126,9 @@ function calculatePortfolioEquity(state,bridge,markPrice=null){
   let equity=Number(state.cashByQuoteAsset.USDT||0)+
     (positive(irtRate)?Number(state.cashByQuoteAsset.IRT||0)/irtRate:0);
   if(state.position){
-    const rate=fxRate(state.position.quoteAsset,bridge);
-    if(rate===null)return null;
+    const rate=fxRate(state.position.quoteAsset,bridge)||
+      (state.position.quoteAsset==="IRT"?Number(state.lastFxRateIrtPerUsdt):1);
+    if(!positive(rate))return null;
     equity+=positionLiquidationQuote(state.position,markPrice)/rate;
   }
   return round(equity);
@@ -138,10 +141,14 @@ function updateRiskMetrics(state,bridge,markPrice,nowMs){
     return null;
   }
   state.equityUsdtEquivalent=equity;
+  const positionRate=state.position
+    ?(fxRate(state.position.quoteAsset,bridge)||
+      (state.position.quoteAsset==="IRT"?Number(state.lastFxRateIrtPerUsdt):1))
+    :1;
   state.unrealizedPnlUsdtEquivalent=state.position
     ?round((positionLiquidationQuote(state.position,markPrice)-
       Number(state.position.remainingEntryNotionalQuote)-
-      Number(state.position.remainingEntryFeeQuote))/(fxRate(state.position.quoteAsset,bridge)||1))
+      Number(state.position.remainingEntryFeeQuote))/positionRate)
     :0;
   state.peakEquityUsdtEquivalent=Math.max(Number(state.peakEquityUsdtEquivalent),equity);
   state.maxDrawdownPct=Math.max(Number(state.maxDrawdownPct),
@@ -170,8 +177,9 @@ function makeEvent({eventId,symbol,quoteAsset,side,eventAtMs,candleOpenMs,quanti
 }
 
 function finalizePosition(state,position,nowMs,bridge){
-  const rate=fxRate(position.quoteAsset,bridge);
-  const pnlUsdtEq=rate===null?null:round(Number(position.tradeRealizedPnlQuote)/rate);
+  const rate=fxRate(position.quoteAsset,bridge)||
+    (position.quoteAsset==="IRT"?Number(state.lastFxRateIrtPerUsdt):1);
+  const pnlUsdtEq=positive(rate)?round(Number(position.tradeRealizedPnlQuote)/rate):null;
   state.completedTrades++;
   if(pnlUsdtEq!==null&&pnlUsdtEq>0){
     state.wins++;
@@ -199,13 +207,15 @@ function closeSlice(state,position,{quantity,referencePrice,reason,candle,nowMs,
   const available=Number(position.remainingQuantity);
   const qty=Math.min(available,Number(quantity));
   if(!positive(qty)||!positive(referencePrice))return false;
-  const maxSlip=DUAL_MARKET_PAPER_PORTFOLIO_POLICY.slippageReserveBpsPerSide;
+  const slippageBps=DUAL_MARKET_PAPER_PORTFOLIO_POLICY.slippageReserveBpsPerSide;
+  const spreadReserveBps=DUAL_MARKET_PAPER_PORTFOLIO_POLICY.exitSpreadReserveBps;
   // The trigger candle can predate the current REST snapshot. Do not apply a
-  // later book to a historical fill; use a fixed conservative exit allowance.
-  const slippageBps=maxSlip;
-  const fillPrice=Number(referencePrice)*(1-maxSlip/10_000);
+  // later book to a historical fill; reserve maximum permitted spread plus
+  // modeled slippage instead of pretending the candle close is executable.
+  const totalExecutionReserveBps=slippageBps+spreadReserveBps;
+  const fillPrice=Number(referencePrice)*(1-totalExecutionReserveBps/10_000);
   const notional=qty*fillPrice;
-  if(!positive(fillPrice)||slippageBps>20)return false;
+  if(!positive(fillPrice))return false;
   const fraction=Math.min(1,qty/available);
   const entryNotional=Number(position.remainingEntryNotionalQuote)*fraction;
   const entryFee=Number(position.remainingEntryFeeQuote)*fraction;
@@ -222,7 +232,8 @@ function closeSlice(state,position,{quantity,referencePrice,reason,candle,nowMs,
   position.tradeRealizedPnlQuote=round(Number(position.tradeRealizedPnlQuote)+realized);
   position.exitFeePaidQuote=round(Number(position.exitFeePaidQuote)+exitFee);
   position.lastExitReason=reason;
-  const rate=fxRate(position.quoteAsset,bridge);
+  const rate=fxRate(position.quoteAsset,bridge)||
+    (position.quoteAsset==="IRT"?Number(state.lastFxRateIrtPerUsdt):1);
   events.push(makeEvent({
     eventId:position.entryEventId+":SELL:"+candle.minuteOpenMs+":"+reason,
     symbol:position.symbol,quoteAsset:position.quoteAsset,side:"SELL",
@@ -231,6 +242,8 @@ function closeSlice(state,position,{quantity,referencePrice,reason,candle,nowMs,
     metadata:{
       entryEventId:position.entryEventId,
       exitSlippageBps:round(slippageBps),
+      exitSpreadReserveBps:round(spreadReserveBps),
+      exitTotalExecutionReserveBps:round(totalExecutionReserveBps),
       allocatedEntryNotionalQuote:round(entryNotional),
       allocatedEntryFeeQuote:round(entryFee),
       realizedPnlUsdtEquivalent:rate===null?null:round(realized/rate)
@@ -292,7 +305,8 @@ function processPositionCandle(state,position,bar,nowMs,bridge,events){
     if(target.name==="TP1"){
       const breakEven=Number(position.entryPrice)*(1+
         (2*DUAL_MARKET_PAPER_PORTFOLIO_POLICY.feeBpsPerSide+
-          2*DUAL_MARKET_PAPER_PORTFOLIO_POLICY.slippageReserveBpsPerSide)/10_000);
+          2*DUAL_MARKET_PAPER_PORTFOLIO_POLICY.slippageReserveBpsPerSide+
+          DUAL_MARKET_PAPER_PORTFOLIO_POLICY.exitSpreadReserveBps)/10_000);
       position.stopPrice=Math.max(Number(position.stopPrice),breakEven);
       position.stopActivationAfterCandleOpenMs=bar.minuteOpenMs;
     }else if(target.name==="TP2"){
@@ -404,6 +418,14 @@ export function advanceDualMarketPaperPortfolio(inputState,{
     state.updatedAtMs=nowMs;
     return {status:"entry_rejected",reason:"candidate_history_or_book_missing",state,events};
   }
+  // The combined USDT + Toman wallet cannot allocate new risk against an
+  // outdated cross-quote conversion, even for a USDT-denominated candidate.
+  if(bridge?.usable!==true||!positive(bridge.midIrtPerUsdt)){
+    state.lastDecision={status:"entry_rejected",
+      reason:"fresh_usdt_irt_bridge_required_for_shared_equity",atMs:nowMs};
+    state.updatedAtMs=nowMs;
+    return {status:"entry_rejected",reason:"fresh_usdt_irt_bridge_required_for_shared_equity",state,events};
+  }
   const portfolio=portfolioView(state,bridge,nowMs);
   if(portfolio.status==="blocked"){
     state.executionBlockedReason=portfolio.reason;
@@ -440,7 +462,8 @@ export function advanceDualMarketPaperPortfolio(inputState,{
   const actualRoundTripRisk=fill.quantity*(riskPerUnit+
     fill.averagePrice*DUAL_MARKET_PAPER_PORTFOLIO_POLICY.feeBpsPerSide/10_000+
     stopPrice*(DUAL_MARKET_PAPER_PORTFOLIO_POLICY.feeBpsPerSide+
-      DUAL_MARKET_PAPER_PORTFOLIO_POLICY.slippageReserveBpsPerSide)/10_000);
+      DUAL_MARKET_PAPER_PORTFOLIO_POLICY.slippageReserveBpsPerSide+
+      DUAL_MARKET_PAPER_PORTFOLIO_POLICY.exitSpreadReserveBps)/10_000);
   if(!positive(rate)||!positive(riskPerUnit)||
      debit>Number(state.cashByQuoteAsset[quote])||
      actualRoundTripRisk/rate>portfolio.equityUsdtEquivalent*
