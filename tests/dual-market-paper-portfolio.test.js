@@ -8,10 +8,17 @@ import {
 
 const NOW=Date.parse("2026-12-01T04:00:00.000Z");
 const FX={usable:true,midIrtPerUsdt:300_000};
-const book={
-  bids:Array.from({length:10},(_,i)=>[(99.9-i*0.01).toFixed(4),"100"]),
-  asks:Array.from({length:10},(_,i)=>[(100+i*0.01).toFixed(4),"100"])
-};
+function book(options={}){
+  if(Array.isArray(options.bids)&&Array.isArray(options.asks))
+    return {bids:options.bids,asks:options.asks};
+  const bid=Number(options.bid??99.9);
+  const ask=Number(options.ask??100);
+  const quantity=String(options.quantity??"100");
+  return {
+    bids:Array.from({length:10},(_,i)=>[(bid-i*0.01).toFixed(4),quantity]),
+    asks:Array.from({length:10},(_,i)=>[(ask+i*0.01).toFixed(4),quantity])
+  };
+}
 function bars({count=60,start=100,changeBps=0,epoch=0}={}){
   const rows=[];
   let price=start;
@@ -88,7 +95,7 @@ test("uses a single shared position limit across USDT and IRT markets",()=>{
       BTCUSDT:{status:"ready",bars:bars()},
       ETHIRT:{status:"ready",bars:bars({start:30_000_000})}
     },
-    booksBySymbol:{BTCUSDT:book,ETHIRT:book},
+    booksBySymbol:{BTCUSDT:book(),ETHIRT:book()},
     fxBridge:FX,
     candidate:makeCandidate({symbol:"ETHIRT",quoteAsset:"IRT",quoteUnit:"TOMAN"}),
     nowMs:NOW+60_000
@@ -108,7 +115,7 @@ test("stop loss closes the position, books quote-denominated fees and updates re
         bar(NOW,{open:100,high:100.1,low:Number(position.stopPrice)-0.1,close:Number(position.stopPrice)-0.05})
       ]}
     },
-    booksBySymbol:{BTCUSDT:book},
+    booksBySymbol:{BTCUSDT:book()},
     fxBridge:FX,candidate:null,nowMs:NOW+60_000
   });
   assert.equal(stopped.state.position,null);
@@ -130,7 +137,7 @@ test("TP1 books 40 percent and moves the remaining stop above entry costs",()=>{
     historiesBySymbol:{BTCUSDT:{status:"ready",bars:[
       bar(NOW,{open:100,high:target+0.1,low:99.8,close:target})
     ]}},
-    booksBySymbol:{BTCUSDT:book},fxBridge:FX,candidate:null,nowMs:NOW+60_000
+    booksBySymbol:{BTCUSDT:book()},fxBridge:FX,candidate:null,nowMs:NOW+60_000
   });
   assert.ok(updated.state.position);
   assert.deepEqual(updated.state.position.targetsHit,["TP1"]);
@@ -152,7 +159,7 @@ test("no-trade carry-forward candles advance the cursor but cannot trigger simul
   });
   const result=advanceDualMarketPaperPortfolio(opened.state,{
     historiesBySymbol:{BTCUSDT:{status:"ready",bars:[quiet]}},
-    booksBySymbol:{BTCUSDT:book},fxBridge:FX,nowMs:NOW+60_000
+    booksBySymbol:{BTCUSDT:book()},fxBridge:FX,nowMs:NOW+60_000
   });
   assert.ok(result.state.position);
   assert.equal(result.events.length,0);
@@ -163,7 +170,7 @@ test("a missing minute blocks position management without inventing a fill",()=>
   const opened=openPaper();
   const result=advanceDualMarketPaperPortfolio(opened.state,{
     historiesBySymbol:{BTCUSDT:{status:"ready",bars:[bar(NOW+60_000)]}},
-    booksBySymbol:{BTCUSDT:book},fxBridge:FX,nowMs:NOW+120_000
+    booksBySymbol:{BTCUSDT:book()},fxBridge:FX,nowMs:NOW+120_000
   });
   assert.equal(result.status,"blocked");
   assert.equal(result.reason,"paper_position_candle_gap_or_epoch_change");
@@ -193,7 +200,7 @@ test("kill switch, daily loss and drawdown prevent new entries",()=>{
   const state=createDualMarketPaperPortfolioState(NOW,300_000);
   const common={
     historiesBySymbol:{BTCUSDT:{status:"ready",bars:bars()}},
-    booksBySymbol:{BTCUSDT:book},fxBridge:FX,
+    booksBySymbol:{BTCUSDT:book()},fxBridge:FX,
     candidate:makeCandidate(),nowMs:NOW
   };
   const kill=advanceDualMarketPaperPortfolio(state,{...common,killSwitch:true});
