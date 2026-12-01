@@ -5,6 +5,8 @@ import {
   normalizeDualMarketSpotMarket,
   normalizeDualMarketMinuteHistory,
   normalizeDualMarketHigherTimeframeBars,
+  calculateAdx14,
+  classifyDualMarketRegime,
   buildDualMarketOpportunityReport,
   buildDualMarketPaperRiskPlan
 } from "../src/dual-market-opportunity-engine.js";
@@ -78,6 +80,63 @@ function reportFor({symbol="ABCUSDT",base="ABC",quote="USDT",changeBps=80,now=NO
   });
 }
 
+test("calculates Wilder ADX only when enough closed bars exist and distinguishes directional from range regimes",()=>{
+  const trending=Array.from({length:28},(_,index)=>{
+    const close=100+index;
+    return {open:close-0.8,high:close+0.2,low:close-1,close};
+  });
+  const ranging=Array.from({length:28},(_,index)=>{
+    const close=100+(index%2?0.2:-0.2);
+    return {open:100,high:101,low:99,close};
+  });
+  assert.equal(calculateAdx14(trending.slice(0,27)),null);
+  assert.ok(calculateAdx14(trending)>95);
+  assert.ok(calculateAdx14(ranging)<1);
+});
+
+test("classifies primary regime, volatility expansion and higher-timeframe conflict without fabricating missing data",()=>{
+  const up=classifyDualMarketRegime({
+    "15m":{status:"ready",barsAvailable:16,stats:{adx14:null}},
+    "5m":{status:"ready",barsAvailable:48,stats:{
+      adx14:32,close:106,ema20:104,ema50:null,return6Bps:45,
+      atr14Bps:55,atrExpansionRatio:1.7,bollingerWidth20Bps:120,bollingerPosition20:0.9
+    }},
+    "1h":{status:"ready",barsAvailable:60,stats:{
+      adx14:30,close:90,ema20:95,ema50:100,return6Bps:-70,
+      atr14Bps:80,atrExpansionRatio:1.1
+    }}
+  });
+  assert.equal(up.status,"ready");
+  assert.equal(up.primaryTimeframe,"5m");
+  assert.equal(up.trendState,"trending_up");
+  assert.equal(up.volatilityState,"high");
+  assert.equal(up.higherTimeframeAlignment,"conflicting");
+  assert.equal(up.regimesByTimeframe["15m"].status,"insufficient_history");
+
+  const oneHourOnly=classifyDualMarketRegime({
+    "1h":{status:"ready",stats:{
+      adx14:30,close:110,ema20:105,ema50:100,return6Bps:80,atrExpansionRatio:1
+    }}
+  });
+  assert.equal(oneHourOnly.primaryTimeframe,"1h");
+  assert.equal(oneHourOnly.higherTimeframeAlignment,"unavailable");
+
+  const range=classifyDualMarketRegime({
+    "5m":{status:"ready",stats:{
+      adx14:10,close:100,ema20:100,ema50:100,atrExpansionRatio:0.6
+    }}
+  });
+  assert.equal(range.trendState,"range");
+  assert.equal(range.volatilityState,"low");
+
+  const unavailable=classifyDualMarketRegime({
+    "5m":{status:"ready",stats:{adx14:null}},
+    "1m":{status:"history_insufficient",stats:{adx14:40}}
+  });
+  assert.equal(unavailable.status,"insufficient_history");
+  assert.equal(unavailable.primaryTimeframe,null);
+});
+
 test("maps IRT to native Toman without a Rial x10 conversion",()=>{
   const normalized=normalizeDualMarketSpotMarket(market("BTCIRT","BTC","IRT"));
   assert.equal(normalized.valid,true);
@@ -142,6 +201,22 @@ test("aggregates minute history into supported timeframes and leaves 1d blocked 
   assert.equal(coverage["15m"].readyMarkets,1);
   assert.equal(coverage["1d"].waitingMarkets,1);
   assert.equal(result.marketEvaluations[0].timeframes["1d"].status,"history_insufficient");
+});
+
+test("publishes multi-timeframe regime diagnostics for both markets without changing paper or live eligibility",()=>{
+  const result=reportFor({changeBps:80});
+  assert.equal(result.marketRegimes.length,1);
+  assert.equal(result.regimeSummary.evaluatedMarkets,1);
+  assert.equal(result.marketEvaluations[0].marketRegime.status,"ready");
+  assert.equal(result.marketEvaluations[0].marketRegime.primaryTimeframe,"5m");
+  const candidate=result.topCandidates.find(row=>row.family==="scalp_momentum");
+  assert.ok(candidate);
+  assert.equal(candidate.regimeDiagnosticsOnly,true);
+  assert.equal(candidate.marketRegime.trendState,"trending_up");
+  assert.equal(candidate.strategyRegimeTimeframe,"1m");
+  assert.equal(candidate.strategyRegimeFit,"compatible");
+  assert.equal(candidate.paperEligible,true);
+  assert.equal(candidate.liveEligible,false);
 });
 
 test("discovers and ranks scalp/momentum candidates after conservative costs without fabricating win probability",()=>{

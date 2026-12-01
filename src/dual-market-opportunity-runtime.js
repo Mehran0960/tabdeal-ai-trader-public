@@ -438,6 +438,8 @@ export async function readTabdealDualMarketOpportunitySummary(env){
       liveEligible:0,
       fxBridge:report.fxBridge??null,
       timeframeCoverage:report.timeframeCoverage??{},
+      regimeSummary:report.regimeSummary??null,
+      marketRegimes:report.marketRegimes??[],
       signalFamilyCounts:report.signalFamilyCounts??{},
       quoteGroups:report.universe?.byQuoteAsset??{}
     }:null,
