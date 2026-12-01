@@ -92,7 +92,7 @@ test("normalizes only contiguous closed native trade minutes and reports history
   assert.equal(valid.status,"ready");
   assert.equal(valid.consecutiveBars,240);
   const rows=minuteBars();
-  rows.splice(200,1);
+  rows.splice(230,1);
   const gap=normalizeDualMarketMinuteHistory(rows,{nowMs:NOW,limit:240});
   assert.equal(gap.status,"warming_up");
   assert.equal(gap.consecutiveBars<240,true);
