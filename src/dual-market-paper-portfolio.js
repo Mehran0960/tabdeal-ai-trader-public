@@ -117,8 +117,10 @@ function positionLiquidationQuote(position,markPrice){
 }
 
 function calculatePortfolioEquity(state,bridge,markPrice=null){
+  const irtRate=fxRate("IRT",bridge);
+  if(Number(state.cashByQuoteAsset.IRT||0)>0&&irtRate===null)return null;
   let equity=Number(state.cashByQuoteAsset.USDT||0)+
-    Number(state.cashByQuoteAsset.IRT||0)/(fxRate("IRT",bridge)||Infinity);
+    (irtRate===null?0:Number(state.cashByQuoteAsset.IRT||0)/irtRate);
   if(state.position){
     const rate=fxRate(state.position.quoteAsset,bridge);
     if(rate===null)return null;
@@ -134,10 +136,11 @@ function updateRiskMetrics(state,bridge,markPrice,nowMs){
     return null;
   }
   state.equityUsdtEquivalent=equity;
-  state.unrealizedPnlUsdtEquivalent=round(equity-
-    (Number(state.cashByQuoteAsset.USDT||0)+Number(state.cashByQuoteAsset.IRT||0)/
-      (fxRate("IRT",bridge)||Infinity))-Number(state.position?.remainingEntryNotionalQuote||0)/
-      (fxRate(state.position?.quoteAsset,bridge)||1));
+  state.unrealizedPnlUsdtEquivalent=state.position
+    ?round((positionLiquidationQuote(state.position,markPrice)-
+      Number(state.position.remainingEntryNotionalQuote)-
+      Number(state.position.remainingEntryFeeQuote))/(fxRate(state.position.quoteAsset,bridge)||1))
+    :0;
   state.peakEquityUsdtEquivalent=Math.max(Number(state.peakEquityUsdtEquivalent),equity);
   state.maxDrawdownPct=Math.max(Number(state.maxDrawdownPct),
     (Number(state.peakEquityUsdtEquivalent)-equity)/Number(state.peakEquityUsdtEquivalent)*100);
@@ -194,22 +197,13 @@ function closeSlice(state,position,{quantity,referencePrice,reason,candle,nowMs,
   const available=Number(position.remainingQuantity);
   const qty=Math.min(available,Number(quantity));
   if(!positive(qty)||!positive(referencePrice))return false;
-  const referenceNotional=qty*Number(referencePrice);
   const maxSlip=DUAL_MARKET_PAPER_PORTFOLIO_POLICY.slippageReserveBpsPerSide;
-  const rawFill=walkSellBase(candle._book?.bids||[],qty);
-  let fillPrice;
-  let notional;
-  let slippageBps;
-  if(rawFill){
-    fillPrice=rawFill.averagePrice;
-    notional=rawFill.quoteNotional;
-    slippageBps=rawFill.slippageBps;
-  }else{
-    fillPrice=Number(referencePrice)*(1-maxSlip/10_000);
-    notional=qty*fillPrice;
-    slippageBps=maxSlip;
-  }
-  if(!positive(fillPrice)||!Number.isFinite(slippageBps)||slippageBps>20)return false;
+  // The trigger candle can predate the current REST snapshot. Do not apply a
+  // later book to a historical fill; use a fixed conservative exit allowance.
+  const slippageBps=maxSlip;
+  const fillPrice=Number(referencePrice)*(1-maxSlip/10_000);
+  const notional=qty*fillPrice;
+  if(!positive(fillPrice)||slippageBps>20)return false;
   const fraction=Math.min(1,qty/available);
   const entryNotional=Number(position.remainingEntryNotionalQuote)*fraction;
   const entryFee=Number(position.remainingEntryFeeQuote)*fraction;
@@ -252,7 +246,7 @@ function finalizeIfFlat(state,position,nowMs,bridge){
   return true;
 }
 
-function processPositionCandle(state,position,bar,book,nowMs,bridge,events){
+function processPositionCandle(state,position,bar,nowMs,bridge,events){
   if(bar.minuteOpenMs<=Number(position.lastProcessedCandleOpenMs))return "unchanged";
   const expected=Number(position.lastProcessedCandleOpenMs)+MINUTE_MS;
   if(bar.minuteOpenMs!==expected||bar.continuityEpoch!==Number(position.continuityEpoch)){
@@ -266,15 +260,15 @@ function processPositionCandle(state,position,bar,book,nowMs,bridge,events){
     updateRiskMetrics(state,bridge,bar.close,nowMs);
     return "marked";
   }
+  updateRiskMetrics(state,bridge,bar.close,nowMs);
   const dailyLimit=Number(state.dailyLossPct)>=POLICY.risk.dailyLossStopPctEquity;
   const drawdownLimit=Number(state.maxDrawdownPct)>=POLICY.risk.portfolioDrawdownStopPct;
   const stop=Number(position.stopPrice);
   if(dailyLimit||drawdownLimit||bar.low<=stop){
     const reason=dailyLimit?"daily_loss_circuit_breaker":drawdownLimit?"drawdown_circuit_breaker":"stop_loss";
     const reference=bar.open<=stop?Math.min(bar.open,stop):stop;
-    const withBook={...bar,_book:book};
     closeSlice(state,position,{quantity:position.remainingQuantity,referencePrice:reference,
-      reason,candle:withBook,nowMs,bridge,events});
+      reason,candle:bar,nowMs,bridge,events});
     finalizeIfFlat(state,position,nowMs,bridge);
     if(dailyLimit||drawdownLimit){
       state.halted=true;
@@ -283,7 +277,6 @@ function processPositionCandle(state,position,bar,book,nowMs,bridge,events){
     updateRiskMetrics(state,bridge,bar.close,nowMs);
     return "closed";
   }
-  const withBook={...bar,_book:book};
   for(const target of DUAL_MARKET_PAPER_PORTFOLIO_POLICY.takeProfits){
     if(position.targetsHit.includes(target.name))continue;
     const targetPrice=Number(position.entryPrice)+Number(position.initialRiskPerUnit)*target.multipleR;
@@ -291,7 +284,7 @@ function processPositionCandle(state,position,bar,book,nowMs,bridge,events){
     const quantity=target.name==="TP3"?Number(position.remainingQuantity):
       Number(position.initialQuantity)*target.fraction;
     const success=closeSlice(state,position,{quantity,referencePrice:targetPrice,
-      reason:target.name,candle:withBook,nowMs,bridge,events});
+      reason:target.name,candle:bar,nowMs,bridge,events});
     if(!success)continue;
     position.targetsHit.push(target.name);
     if(target.name==="TP1"){
@@ -309,7 +302,7 @@ function processPositionCandle(state,position,bar,book,nowMs,bridge,events){
   }
   if(state.position&&nowMs-Number(position.entryAtMs)>=DUAL_MARKET_PAPER_PORTFOLIO_POLICY.maxHoldingMs){
     closeSlice(state,position,{quantity:position.remainingQuantity,referencePrice:bar.close,
-      reason:"time_stop_24h",candle:withBook,nowMs,bridge,events});
+      reason:"time_stop_24h",candle:bar,nowMs,bridge,events});
     finalizeIfFlat(state,position,nowMs,bridge);
   }
   updateRiskMetrics(state,bridge,bar.close,nowMs);
@@ -366,7 +359,7 @@ export function advanceDualMarketPaperPortfolio(inputState,{
     const bars=history.bars;
     const book=booksBySymbol[position.symbol];
     for(const bar of bars){
-      const result=processPositionCandle(state,position,bar,book,nowMs,bridge,events);
+      const result=processPositionCandle(state,position,bar,nowMs,bridge,events);
       if(result==="blocked"){
         state.updatedAtMs=nowMs;
         return {status:"blocked",reason:state.executionBlockedReason,state,events};
