@@ -79,7 +79,7 @@ test("initializes separate virtual USDT and Toman wallets; no exchange balance i
 
 
 test("values Toman cash using the conservative ask-side FX rate, not the midpoint",()=>{
-  const state=createDualMarketPaperPortfolioState(NOW,300_000);
+  const state=createDualMarketPaperPortfolioState(NOW,330_000);
   const result=advanceDualMarketPaperPortfolio(state,{
     fxBridge:{usable:true,bestBid:299_000,bestAsk:330_000,midIrtPerUsdt:300_000},
     candidate:null,nowMs:NOW+60_000
