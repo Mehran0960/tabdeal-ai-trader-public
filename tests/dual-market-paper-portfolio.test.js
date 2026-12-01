@@ -120,9 +120,10 @@ test("stop loss closes the position, books quote-denominated fees and updates re
       ]}
     },
     booksBySymbol:{BTCUSDT:book()},
-    fxBridge:FX,candidate:null,nowMs:NOW+60_000
+    fxBridge:FX,candidate:null,nowMs:NOW+5*60_000
   });
   assert.equal(stopped.state.position,null);
+  assert.equal(stopped.events[0].eventAtMs,NOW+60_000);
   assert.equal(stopped.state.completedTrades,1);
   assert.equal(stopped.state.losses,1);
   assert.equal(stopped.events.length,1);
