@@ -2636,6 +2636,55 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
   }
 }
 
+
+const TABDEAL_BALANCE_ONESHOT_REQUEST_KEY = "balance-diagnostic-request";
+const TABDEAL_BALANCE_ONESHOT_CLAIM_KEY = "balance-diagnostic-claim";
+const TABDEAL_BALANCE_ONESHOT_RESULT_KEY = "balance-diagnostic-result";
+
+export async function processTabdealBalanceDiagnosticOneShot(
+  env, fetchImpl = fetch, nowMs = Date.now()
+) {
+  const store = env.BALANCE_ONESHOT_KV;
+  if (!store || typeof store.get !== "function" ||
+      typeof store.put !== "function" || typeof store.delete !== "function") {
+    return {status: "not_configured"};
+  }
+  let requestId;
+  try {
+    requestId = await store.get(TABDEAL_BALANCE_ONESHOT_REQUEST_KEY);
+  } catch {
+    return {status: "request_read_failed"};
+  }
+  if (typeof requestId !== "string" || !/^[a-f0-9]{32}$/.test(requestId)) {
+    return {status: "no_pending_request"};
+  }
+  try {
+    const existingClaim = await store.get(TABDEAL_BALANCE_ONESHOT_CLAIM_KEY);
+    if (existingClaim === requestId) return {status: "already_claimed"};
+    await store.put(TABDEAL_BALANCE_ONESHOT_CLAIM_KEY, requestId, {expirationTtl: 600});
+    const result = await runTabdealCloudflareReadOnlyBalanceDiagnostic(env, fetchImpl, nowMs);
+    const envelope = {requestId, ...result};
+    await store.put(TABDEAL_BALANCE_ONESHOT_RESULT_KEY, JSON.stringify(envelope), {
+      expirationTtl: 600
+    });
+    await store.delete(TABDEAL_BALANCE_ONESHOT_REQUEST_KEY);
+    return {status: "completed", resultStatus: result.status};
+  } catch {
+    try {
+      await store.put(TABDEAL_BALANCE_ONESHOT_RESULT_KEY, JSON.stringify({
+        requestId, status: "one_shot_execution_failed",
+        checkedAt: new Date(nowMs).toISOString(),
+        ordersSubmitted: false, cancelAttempted: false, fundsMoved: false,
+        rawBalancesReturned: false, balancesLogged: false, credentialsLogged: false
+      }), {expirationTtl: 600});
+      await store.delete(TABDEAL_BALANCE_ONESHOT_REQUEST_KEY);
+    } catch {
+      return {status: "result_storage_failed"};
+    }
+    return {status: "failed"};
+  }
+}
+
 function constantTimeTokenMatch(expected, supplied) {
   if (typeof expected !== "string" || !expected || typeof supplied !== "string") return false;
   const encoder = new TextEncoder();
@@ -2814,6 +2863,11 @@ export default {
     return json({error: "not_found"}, 404);
   },
   async scheduled(event, env) {
+    // A one-shot, internal read-only balance request is picked up via a temporary KV binding.
+    // The result contains only USDT and IRT and expires automatically after ten minutes.
+    if (env.BALANCE_ONESHOT_KV) {
+      await processTabdealBalanceDiagnosticOneShot(env).catch(() => ({status: "failed"}));
+    }
     let operationalWatchlist;
     try {
       operationalWatchlist = await readTabdealOperationalWatchlist(env, {refresh: true});
