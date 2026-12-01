@@ -644,7 +644,11 @@ function buildCandidate({market,signal,quality,history,tradeState,fxBridge,nowMs
     family:signal.family,
     timeframe:signal.timeframe,
     signalReason:signal.reason,
-    signalAtMs:history.latestMinuteCloseAtMs,
+    // Use the time this opportunity was actually observed for forward
+    // markouts and paper entry identity. Keep the source candle close
+    // separately so no pre-observation movement leaks into future returns.
+    signalAtMs:nowMs,
+    sourceCandleCloseAtMs:history.latestMinuteCloseAtMs,
     signalAgeMs,
     observedMoveBps:signal.observedMoveBps,
     historicalMoveMinusEstimatedCostsBps:historicalMoveMinusCostsBps,
