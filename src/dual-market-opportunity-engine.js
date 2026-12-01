@@ -956,7 +956,11 @@ export function buildDualMarketPaperRiskPlan({
   const feeRate=DUAL_MARKET_OPPORTUNITY_POLICY.feeBpsPerSide/10_000;
   const slippageRate=DUAL_MARKET_OPPORTUNITY_POLICY.slippageReserveBpsPerSide/10_000;
   const effectiveEntryPrice=entryPrice*(1+slippageRate);
-  const effectiveStopPrice=stopPrice*(1-slippageRate);
+  // Candle-close exits have no contemporaneous executable book. Reserve the
+  // maximum permitted spread plus modeled slippage on the exit side.
+  const exitExecutionReserveRate=(DUAL_MARKET_OPPORTUNITY_POLICY.slippageReserveBpsPerSide+
+    DUAL_MARKET_OPPORTUNITY_POLICY.maximumSpreadBps)/10_000;
+  const effectiveStopPrice=stopPrice*(1-exitExecutionReserveRate);
   const lossPerUnit=effectiveEntryPrice-effectiveStopPrice+
     effectiveEntryPrice*feeRate+effectiveStopPrice*feeRate;
   if(!positive(lossPerUnit)) return blocked("per_unit_risk_invalid");
