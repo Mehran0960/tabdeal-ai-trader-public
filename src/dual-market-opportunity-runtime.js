@@ -24,12 +24,9 @@ function normalizeSymbols(values){
   return [...new Set(values.map(value=>String(value??"").trim().toUpperCase())
     .filter(symbol=>/^[A-Z0-9]{2,26}(?:USDT|IRT)$/.test(symbol)&&symbol!=="USDTIRT"))].slice(0,20);
 }
-export async function getJson(url,fetchImpl=fetch,timeoutMs=8_000){
-  // Workers does not accept redirect:"error" unless an opt-in compatibility
-  // flag is enabled. Manual mode keeps the request fail-closed without
-  // following a redirect to an unexpected host.
+async function getJson(url,fetchImpl,timeoutMs=8_000){
   const response=await fetchImpl(url,{
-    method:"GET",headers:{accept:"application/json"},redirect:"manual",
+    method:"GET",headers:{accept:"application/json"},redirect:"error",
     signal:AbortSignal.timeout(timeoutMs)
   });
   if(!response?.ok) fail("dual_market_public_get_http_"+(Number(response?.status)||0));
@@ -189,7 +186,7 @@ export async function runTabdealDualMarketOpportunityScan(env,{
   const normalized=normalizeSymbols([...suppliedSymbols,priorPaperState?.position?.symbol]);
 
   // Tabdeal does not list a USDTIRT Spot market. The engine derives a conservative
-  // synthetic valuation bridge from matched BTCUSDT and BTCIRT Spot books.
+  // synthetic valuation bridge from matched BTC/ETH Spot pairs.
   const exchangeInfo=await getJson(API_BASE+"/exchangeInfo",fetchImpl);
   const marketRows=rowsFromExchangeInfo(exchangeInfo);
   const markets=normalized.map(symbol=>marketLookup(marketRows,symbol)).filter(Boolean);
