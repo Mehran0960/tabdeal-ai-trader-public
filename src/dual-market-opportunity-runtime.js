@@ -298,7 +298,7 @@ export async function runTabdealDualMarketOpportunityScan(env,{
 }
 
 export async function readTabdealDualMarketOpportunitySummary(env){
-  const [snapshot,groups,recent]=await Promise.all([
+  const [snapshot,groups,recent,paperPortfolio]=await Promise.all([
     env.DB.prepare(
       "SELECT generated_at_ms,report_json FROM tabdeal_dual_market_opportunity_snapshots "+
       "ORDER BY generated_at_ms DESC LIMIT 1"
@@ -316,7 +316,8 @@ export async function readTabdealDualMarketOpportunitySummary(env){
       "observed_move_bps,friction_bps,rank_score,paper_eligible,markout_5m_net_bps,"+
       "markout_15m_net_bps,markout_60m_net_bps FROM tabdeal_dual_market_opportunity_signals "+
       "ORDER BY signal_at_ms DESC LIMIT 25"
-    ).all()
+    ).all(),
+    readDualMarketPaperPortfolioSummary(env)
   ]);
   let report=null;
   try { report=snapshot?.report_json?JSON.parse(snapshot.report_json):null; } catch {}
@@ -351,6 +352,7 @@ export async function readTabdealDualMarketOpportunitySummary(env){
         sixtyMinute:{count:Number(row.marked_60m),averageNetBps:row.avg_60m_net_bps===null?null:Number(row.avg_60m_net_bps)}
       }
     })),
+    paperPortfolio,
     recentSignals:(recent.results||[]).map(row=>({
       signalId:row.signal_id,
       symbol:row.symbol,
