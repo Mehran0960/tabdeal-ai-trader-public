@@ -178,6 +178,7 @@ function sellQuantity(state, position, quantity, candle, price, reason, nowMs, e
   );
   position.tradeRealizedPnlToman = roundMoney(Number(position.tradeRealizedPnlToman) + realized);
   position.exitFeePaidToman = roundMoney(Number(position.exitFeePaidToman) + exitFee);
+  state.realizedPnlToman = roundMoney(Number(state.realizedPnlToman) + realized);
 
   state.cashToman = roundMoney(Number(state.cashToman) + netProceeds);
 
