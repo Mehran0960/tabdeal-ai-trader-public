@@ -2552,47 +2552,112 @@ function addTabdealBalanceDecimals(left, right) {
   return fraction ? whole + "." + fraction : whole;
 }
 
+function sumTabdealDecimalRows(rows, field) {
+  let total = "0";
+  for (const row of rows) {
+    const value = parseTabdealBalanceDecimal(row?.[field]);
+    if (!value) return null;
+    total = addTabdealBalanceDecimals(total, value.text);
+    if (total === null) return null;
+  }
+  return total;
+}
+
 function readTabdealQuoteBalance(balances, asset, quoteUnit) {
   const matches = balances.filter(row =>
     isRecord(row) && String(row.asset ?? "").trim().toUpperCase() === asset
   );
   if (matches.length === 0) {
-    return {status: "not_returned", asset, quoteUnit, free: null, locked: null, total: null};
+    return {status: "not_returned", asset, quoteUnit, free: null, freeze: null,
+      locked: null, total: null, rowCount: 0};
   }
-  if (matches.length !== 1) {
-    const metadataKeys = new Set(["accounttype","wallettype","wallet","type","account","balancetype","network","walletname","subaccount","source"]);
-    return {
-      status: "ambiguous_rows", asset, quoteUnit, free: null, locked: null, total: null,
-      matchCount: matches.length,
-      rows: matches.map(row => {
-        const metadata = {};
-        for (const [key, value] of Object.entries(row)) {
-          if (!metadataKeys.has(String(key).toLowerCase())) continue;
-          if (typeof value === "string" && value.length <= 80) metadata[key] = value;
-          else if (typeof value === "number" || typeof value === "boolean") metadata[key] = value;
-        }
-        const freeValue = parseTabdealBalanceDecimal(row.free);
-        const lockedValue = parseTabdealBalanceDecimal(row.locked);
-        return {
-          metadata,
-          free: freeValue?.text ?? null,
-          locked: lockedValue?.text ?? null,
-          fieldNames: Object.keys(row).sort()
-        };
-      })
-    };
+  const normalized = matches.map(row => ({
+    free: parseTabdealBalanceDecimal(row.free)?.text ?? null,
+    freeze: parseTabdealBalanceDecimal(row.freeze)?.text ?? null,
+    locked: parseTabdealBalanceDecimal(row.locked)?.text ?? null
+  }));
+  if (normalized.some(row => row.free === null || row.freeze === null || row.locked === null)) {
+    return {status: "invalid_amount", asset, quoteUnit, free: null, freeze: null,
+      locked: null, total: null, rowCount: matches.length};
   }
-  const row = matches[0];
-  const free = parseTabdealBalanceDecimal(row.free);
-  const locked = parseTabdealBalanceDecimal(row.locked);
-  if (!free || !locked) {
-    return {status: "invalid_amount", asset, quoteUnit, free: null, locked: null, total: null};
+  const nonZeroRows = normalized.filter(row =>
+    Number(row.free) !== 0 || Number(row.freeze) !== 0 || Number(row.locked) !== 0
+  );
+  // Duplicate zero rows are common in this account response. Sum them safely,
+  // but do not add multiple non-zero entries when the API provides no wallet identifier.
+  if (nonZeroRows.length > 1) {
+    return {status: "ambiguous_nonzero_rows", asset, quoteUnit, free: null,
+      freeze: null, locked: null, total: null, rowCount: matches.length,
+      nonZeroRowCount: nonZeroRows.length};
   }
-  const total = addTabdealBalanceDecimals(free.text, locked.text);
+  const free = sumTabdealDecimalRows(matches, "free");
+  const freeze = sumTabdealDecimalRows(matches, "freeze");
+  const locked = sumTabdealDecimalRows(matches, "locked");
+  if (free === null || freeze === null || locked === null) {
+    return {status: "invalid_amount", asset, quoteUnit, free: null, freeze: null,
+      locked: null, total: null, rowCount: matches.length};
+  }
+  // Tabdeal's Spot account schema defines free + freeze as the wallet total.
+  // Keep the compatibility "locked" field visible separately, not double-counted.
+  const total = addTabdealBalanceDecimals(free, freeze);
   if (total === null) {
-    return {status: "invalid_amount", asset, quoteUnit, free: null, locked: null, total: null};
+    return {status: "invalid_amount", asset, quoteUnit, free: null, freeze: null,
+      locked: null, total: null, rowCount: matches.length};
   }
-  return {status: "verified", asset, quoteUnit, free: free.text, locked: locked.text, total};
+  return {status: "verified", asset, quoteUnit, free, freeze, locked, total,
+    rowCount: matches.length, nonZeroRowCount: nonZeroRows.length};
+}
+
+async function readTabdealFundingAsset(env, asset, fetchImpl, nowMs) {
+  const apiKey = env.TABDEAL_API_KEY;
+  const apiSecret = env.TABDEAL_API_SECRET;
+  try {
+    const query = new URLSearchParams({asset, timestamp: String(nowMs), recvWindow: "5000"});
+    const key = await crypto.subtle.importKey(
+      "raw", new TextEncoder().encode(apiSecret),
+      {name: "HMAC", hash: "SHA-256"}, false, ["sign"]
+    );
+    const signatureBytes = new Uint8Array(await crypto.subtle.sign(
+      "HMAC", key, new TextEncoder().encode(query.toString())
+    ));
+    const signature = Array.from(signatureBytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    const response = await fetchImpl(
+      TABDEAL_API + "/asset/get-funding-asset?" + query.toString() + "&signature=" + signature,
+      {method: "GET", headers: {accept: "application/json", "X-MBX-APIKEY": apiKey},
+        redirect: "manual", signal: AbortSignal.timeout(10_000)}
+    );
+    if (response.status >= 300 && response.status < 400) {
+      return {status: "redirect", asset, httpStatus: response.status};
+    }
+    if (!response.ok) return {status: "http_error", asset, httpStatus: response.status};
+    const payload = await response.json();
+    const rows = Array.isArray(payload) ? payload
+      : isRecord(payload) ? [payload] : [];
+    const matches = rows.filter(row =>
+      isRecord(row) && String(row.asset ?? "").trim().toUpperCase() === asset
+    );
+    if (matches.length === 0) return {status: "not_returned", asset, rowCount: 0};
+    const parsed = matches.map(row => ({
+      free: parseTabdealBalanceDecimal(row.free)?.text ?? null,
+      freeze: parseTabdealBalanceDecimal(row.freeze)?.text ?? null
+    }));
+    if (parsed.some(row => row.free === null || row.freeze === null)) {
+      return {status: "invalid_amount", asset, rowCount: matches.length};
+    }
+    const nonZeroRows = parsed.filter(row => Number(row.free) !== 0 || Number(row.freeze) !== 0);
+    if (nonZeroRows.length > 1) {
+      return {status: "ambiguous_nonzero_rows", asset, rowCount: matches.length,
+        nonZeroRowCount: nonZeroRows.length};
+    }
+    const free = parsed.reduce((sum, row) => addTabdealBalanceDecimals(sum, row.free), "0");
+    const freeze = parsed.reduce((sum, row) => addTabdealBalanceDecimals(sum, row.freeze), "0");
+    if (free === null || freeze === null) return {status: "invalid_amount", asset, rowCount: matches.length};
+    const total = addTabdealBalanceDecimals(free, freeze);
+    return {status: "verified", asset, free, freeze, total, rowCount: matches.length,
+      nonZeroRowCount: nonZeroRows.length};
+  } catch {
+    return {status: "read_error", asset};
+  }
 }
 
 export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
@@ -2681,26 +2746,27 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
       USDT: readTabdealQuoteBalance(payload.balances, "USDT", "USDT"),
       IRT: readTabdealQuoteBalance(payload.balances, "IRT", "TOMAN")
     };
-    const assetRowDiagnostics = {};
+    const fundingAssets = {
+      USDT: await readTabdealFundingAsset(env, "USDT", fetchImpl, nowMs),
+      IRT: await readTabdealFundingAsset(env, "IRT", fetchImpl, nowMs)
+    };
+    const combined = {};
     for (const asset of ["USDT", "IRT"]) {
-      const rows = payload.balances.filter(row =>
-        isRecord(row) && String(row.asset ?? "").trim().toUpperCase() === asset
-      );
-      assetRowDiagnostics[asset] = {
-        matchCount: rows.length,
-        rows: rows.map(row => ({
-          free: parseTabdealBalanceDecimal(row.free)?.text ?? null,
-          locked: parseTabdealBalanceDecimal(row.locked)?.text ?? null,
-          keys: Object.keys(row).sort(),
-          metadata: Object.fromEntries(Object.entries(row)
-            .filter(([key, value]) => !["asset","free","locked"].includes(String(key).toLowerCase()) &&
-              ["string","number","boolean"].includes(typeof value))
-            .filter(([key]) => /^[a-zA-Z0-9_]{1,40}$/.test(key))
-            .map(([key,value]) => [key, typeof value === "string" ? value.slice(0,80) : value]))
-        }))
-      };
+      const spot = assets[asset], funding = fundingAssets[asset];
+      if (spot.status === "verified" && funding.status === "verified") {
+        combined[asset] = {
+          status: "verified",
+          quoteUnit: asset === "IRT" ? "TOMAN" : "USDT",
+          spotFree: spot.free, spotFrozen: spot.freeze, spotLockedField: spot.locked,
+          fundingFree: funding.free, fundingFrozen: funding.freeze,
+          total: addTabdealBalanceDecimals(spot.total, funding.total)
+        };
+      } else {
+        combined[asset] = {status: "incomplete", quoteUnit: asset === "IRT" ? "TOMAN" : "USDT",
+          spotStatus: spot.status, fundingStatus: funding.status};
+      }
     }
-    const complete = Object.values(assets).every(item => item.status === "verified");
+    const complete = Object.values(combined).every(item => item.status === "verified");
     return {
       status: complete ? "signed_account_balances_confirmed" : "signed_account_balance_rows_incomplete",
       checkedAt: new Date(nowMs).toISOString(),
@@ -2708,7 +2774,8 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
       publicProbe,
       accountRead: {ok: true, httpStatus: response.status},
       assets,
-      assetRowDiagnostics,
+      fundingAssets,
+      combined,
       quoteUnits: {USDT: "USDT", IRT: "TOMAN"},
       ...safety
     };
