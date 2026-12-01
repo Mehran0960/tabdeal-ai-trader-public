@@ -4,6 +4,7 @@ import {
   DUAL_MARKET_OPPORTUNITY_POLICY as POLICY,
   normalizeDualMarketSpotMarket,
   normalizeDualMarketMinuteHistory,
+  normalizeDualMarketHigherTimeframeBars,
   buildDualMarketOpportunityReport,
   buildDualMarketPaperRiskPlan
 } from "../src/dual-market-opportunity-engine.js";
@@ -95,6 +96,41 @@ test("normalizes only contiguous closed native trade minutes and reports history
   const gap=normalizeDualMarketMinuteHistory(rows,{nowMs:NOW,limit:240});
   assert.equal(gap.status,"warming_up");
   assert.equal(gap.consecutiveBars<240,true);
+});
+
+test("accepts only contiguous locally aggregated higher-timeframe bars and waits for sufficient history",()=>{
+  function highBars(intervalMinutes,count,latestCloseMs){
+    const intervalMs=intervalMinutes*60_000;
+    const latestOpen=latestCloseMs-intervalMs;
+    return Array.from({length:count},(_,i)=>{
+      const openTimeMs=latestOpen-(count-i-1)*intervalMs;
+      return {
+        candle_open_ms:openTimeMs,candle_close_ms:openTimeMs+intervalMs,
+        open_price:"100",high_price:"101",low_price:"99",close_price:String(100+i*0.1),
+        base_volume:"10",quote_volume:"1000",trade_count:100,
+        minute_count:intervalMinutes,trading_minute_count:intervalMinutes,
+        continuity_epoch:0,coverage_status:"complete"
+      };
+    });
+  }
+  const hourly=normalizeDualMarketHigherTimeframeBars(highBars(60,50,NOW),{
+    intervalMinutes:60,nowMs:NOW,limit:120
+  });
+  assert.equal(hourly.status,"ready");
+  assert.equal(hourly.bars.length,50);
+  const daily=normalizeDualMarketHigherTimeframeBars(highBars(1440,20,
+    Math.floor(NOW/(1440*60_000))*(1440*60_000)),{
+    intervalMinutes:1440,nowMs:NOW,limit:120
+  });
+  assert.equal(daily.status,"ready");
+  assert.equal(daily.bars.length,20);
+  const gap=highBars(60,50,NOW);
+  gap[30].candle_open_ms+=60_000;
+  const rejected=normalizeDualMarketHigherTimeframeBars(gap,{
+    intervalMinutes:60,nowMs:NOW,limit:120
+  });
+  assert.equal(rejected.status,"history_insufficient");
+  assert.ok(rejected.consecutiveBars<50);
 });
 
 test("aggregates minute history into supported timeframes and leaves 1d blocked without 1,440 minutes",()=>{
