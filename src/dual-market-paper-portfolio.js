@@ -29,7 +29,7 @@ export const DUAL_MARKET_PAPER_PORTFOLIO_POLICY=Object.freeze({
   lossStreakCooldownMs:6*60*60_000
 });
 
-export function createDualMarketPaperPortfolioState(nowMs=Date.now(),fxRateIrtPerUsdt=300_000){
+export function createDualMarketPaperPortfolioState(nowMs=Date.now(),fxRateIrtPerUsdt=null){
   if(!Number.isSafeInteger(nowMs)||nowMs<=0||!positive(fxRateIrtPerUsdt))
     throw new Error("dual_market_paper_initial_state_invalid");
   const cash=clone(DUAL_MARKET_PAPER_PORTFOLIO_POLICY.initialCashByQuoteAsset);
@@ -312,8 +312,7 @@ function processPositionCandle(state,position,bar,nowMs,bridge,events){
 }
 
 function normalizeState(input,nowMs,bridge){
-  if(!input)return createDualMarketPaperPortfolioState(nowMs,
-    fxRate("IRT",bridge)||300_000);
+  if(!input)return createDualMarketPaperPortfolioState(nowMs,fxRate("IRT",bridge));
   if(input.schemaVersion!==1||input.portfolioId!=="tabdeal-dual-market-paper-v1"||
      !isRecord(input.cashByQuoteAsset)||!finite(input.cashByQuoteAsset.USDT)||
      !finite(input.cashByQuoteAsset.IRT)||Number(input.cashByQuoteAsset.USDT)<0||
@@ -506,7 +505,7 @@ export function advanceDualMarketPaperPortfolio(inputState,{
     state,events,plan,paperOnly:true,exchangeOrderSubmitted:false,fundsMoved:false};
 }
 
-export async function initializeDualMarketPaperPortfolio(env,nowMs=Date.now(),fxRateIrtPerUsdt=300_000){
+export async function initializeDualMarketPaperPortfolio(env,nowMs=Date.now(),fxRateIrtPerUsdt=null){
   const state=createDualMarketPaperPortfolioState(nowMs,fxRateIrtPerUsdt);
   await env.DB.prepare(
     "INSERT OR IGNORE INTO tabdeal_dual_market_paper_state "+
