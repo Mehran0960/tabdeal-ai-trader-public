@@ -61,7 +61,9 @@ Current conservative Paper assumptions:
 - Maximum order-book age 8 seconds.
 - Minimum two-sided top-five depth: 1,000 USDT equivalent for USDT markets and 25 USDT equivalent for IRT markets.
 - Entry walk is checked against the ask side of the current public REST depth response. A Paper fill is a simulation, not an exchange fill.
-- Historical exit triggers are derived from local trade candles and use a conservative fixed slippage reserve; a newer REST book is never applied retroactively to an older candle.
+- Historical exit triggers are derived from local trade candles; because no time-aligned executable exit book exists for the historical trigger, the Paper engine reserves up to the 30 bps market spread limit plus 5 bps exit slippage. A newer REST book is never applied retroactively to an older candle.
+- A failed order-book request does not discard local candles or stop managing an open Paper position. It blocks new entries for the affected market.
+- A failed/stale USDTIRT bridge does not stop independent market discovery; it blocks new shared-portfolio entries until a fresh bridge is available. An already-open IRT Paper position may still be marked and managed using its last verified conversion rate, explicitly as a stale valuation fallback.
 
 The actual account fee tier may differ. The Paper model is conservative by assumption and must be compared with the real fee schedule before promotion.
 
@@ -72,6 +74,8 @@ Simulation-only starting wallets:
 - 30,000,000 Toman (IRT).
 
 These figures are virtual test capital, not the user's exchange balances. The first valid USDTIRT bridge rate establishes their initial USDT-equivalent equity.
+
+The first virtual equity valuation is initialized only after a fresh public USDTIRT bridge is available; no hardcoded FX rate is used. If the bridge later becomes stale, new entries stop until it recovers, while an existing position continues to be managed using the last verified FX rate for portfolio valuation.
 
 The shared portfolio enforces:
 - One open position globally across USDT and IRT.
