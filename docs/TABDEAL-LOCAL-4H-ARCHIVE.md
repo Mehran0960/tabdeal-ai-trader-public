@@ -41,3 +41,12 @@ It reports the number of archived bars, the consecutive tail, freshness, the 200
 - A missing or malformed minute causes a missing 4-hour bar, not a forward-filled or synthetic bar.
 - The current forward-Paper portfolio, its negative markout evidence, the historical OOS/FDR gates, and all live execution kill switches remain unchanged.
 - The archive is a prerequisite for future same-venue research, not a shortcut to live trading.
+
+
+## Verified local-history recovery — 2026-12-01
+
+The scheduled Worker now recovers up to eight missing 4h windows per watched symbol from previously persisted Tabdeal-local 1m trade candles. A candidate is eligible only when the source has exactly 240 contiguous closed minutes, all rows are marked `complete` or `no_trade`, and every minute belongs to one continuity epoch. The shared candle builder then revalidates the full source window before writing it. Existing 4h rows are never overwritten.
+
+This recovery is retrospective archive construction, not prospective evidence. Each stored row retains its `created_at_ms`; the history reader exposes `historicalBackfill`, counts those rows separately, and excludes the backfilled segment from the consecutive-bar count used by the 200-day slow-trend readiness gate. The prospective gate therefore cannot be satisfied merely by importing an old local archive.
+
+The sweep is bounded to the latest seven days and eight windows per symbol per 4h boundary. It uses only D1-resident Tabdeal trade-derived rows; no external venue candles, guessed prices, account endpoints, or order endpoints are involved. It does not change the Paper or live-trading activation flags.
