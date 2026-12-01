@@ -165,3 +165,14 @@ The Worker remains Paper-only: automatic live trading, exchange orders, account 
 Reviewed the official [Tabdeal API documentation](https://docs.tabdeal.org/) and the official [Tabdeal API Postman collection](https://github.com/Tabdeal-Exchange/tabdeal-api-postman). The documented Spot market endpoints include depth/order book, recent trades, exchange market metadata, ping and server time; the market WebSocket documents the `@depth@2000ms` order-book stream. The published Spot API navigation does not document a historical kline/candlestick endpoint.
 
 Therefore the bot does **not** assume Binance-compatible `/klines` routes or ingest guessed/undocumented OHLCV endpoints for research backfill. Local 4h bars continue to be aggregated only from contiguous, closed, native Tabdeal trade-derived 1m candles. Without a verified historical source, the 1,200-bar/200-day regime remains blocked until sufficient valid local history accumulates or Tabdeal supplies a supported historical feed.
+
+
+## Updated live forward-evidence — 2026-12-01 09:38 UTC
+
+A read-only aggregation of production D1 signals generated since 00:00 UTC found 130 observations. Matured mean gross/net markouts were -12.99/-126.42 bps at 5m (110 observations), -6.96/-120.35 bps at 15m (108), and -0.53/-113.95 bps at 60m (57). Mean modeled round-trip friction was 113.80 bps. There were zero net-positive matured markouts at all three horizons. These records overlap in time and are not independent trials; close-based markouts are not fills.
+
+A separate in-sample screen of four alternative entry patterns over recent native 1m candles also failed to approach a 120 bps round-trip cost hurdle, including 4h, 8h, 12h and 24h holding horizons. It used no historical executable bid/ask data and is not an out-of-sample qualification result. No alternative family was promoted.
+
+The dynamic Tabdeal-local watchlist refreshed: 499 active USDT markets scanned, 70 passed initial book checks and one non-core symbol (PEPEUSDT) passed the recent-trade activity gate. Current monitoring remains nine markets in total (seven USDT and two IRT).
+
+The current release decision remains **blocked / WAIT**. Strategy qualification is still 0 of 18; the 1,200-bar local 4h history, execution-grade order-book recovery, durable live order lifecycle and fresh read-only free-balance gates remain unresolved. No live exchange order or funds movement is permitted by the current deployment.
