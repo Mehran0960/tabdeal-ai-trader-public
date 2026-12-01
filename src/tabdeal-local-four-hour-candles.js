@@ -349,7 +349,12 @@ export async function readTabdealLocalFourHourHistory(env,{symbol,nowMs=Date.now
     quoteUnit:normalizedSymbol.endsWith("IRT")?"TOMAN":normalizedSymbol.endsWith("USDT")?"USDT":"UNVERIFIED",
     status:slowTrendReady?"ready_for_200_day_local_history":
       count===0?"collecting_no_completed_4h_bars":"collecting_local_4h_history",
-    candleCount:count,consecutiveBars,prospectiveConsecutiveBars,\n    historicalBackfillBarsInReadWindow:historyRows.filter(row=>{\n      const createdAtMs=Number(row.created_at_ms),closeMs=Number(row.candle_close_ms);\n      return Number.isSafeInteger(createdAtMs)&&Number.isSafeInteger(closeMs)&&createdAtMs-closeMs>15*60_000;\n    }).length,\n    requiredBarsFor200DayRegime:SLOW_TREND_BARS,
+    candleCount:count,consecutiveBars,prospectiveConsecutiveBars,
+    historicalBackfillBarsInReadWindow:historyRows.filter(row=>{
+      const createdAtMs=Number(row.created_at_ms),closeMs=Number(row.candle_close_ms);
+      return Number.isSafeInteger(createdAtMs)&&Number.isSafeInteger(closeMs)&&createdAtMs-closeMs>15*60_000;
+    }).length,
+    requiredBarsFor200DayRegime:SLOW_TREND_BARS,
     firstCandleAt:summary?.first_open_ms?new Date(Number(summary.first_open_ms)).toISOString():null,
     latestCandleAt:summary?.latest_open_ms?new Date(Number(summary.latest_open_ms)).toISOString():null,
     latestClosedAt:latestCloseMs===null?null:new Date(latestCloseMs).toISOString(),
