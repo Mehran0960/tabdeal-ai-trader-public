@@ -113,7 +113,8 @@ test("accepts only contiguous locally aggregated higher-timeframe bars and waits
       };
     });
   }
-  const hourly=normalizeDualMarketHigherTimeframeBars(highBars(60,50,NOW),{
+  const hourlyClose=Math.floor(NOW/(60*60_000))*(60*60_000);
+  const hourly=normalizeDualMarketHigherTimeframeBars(highBars(60,50,hourlyClose),{
     intervalMinutes:60,nowMs:NOW,limit:120
   });
   assert.equal(hourly.status,"ready");
