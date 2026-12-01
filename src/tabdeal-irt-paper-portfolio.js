@@ -24,7 +24,8 @@ export const TABDEAL_IRT_PAPER_PORTFOLIO_POLICY = Object.freeze({
   leaseMs: 45_000,
   candleIntervalMs: 60_000,
   candleBatchLimit: 240,
-  maxTicketToman: 93_750
+  maxTicketToman: 93_750,
+  newEntriesEnabledByDefault: false
 });
 
 const POLICY = TABDEAL_IRT_PAPER_PORTFOLIO_POLICY;
@@ -373,7 +374,8 @@ export function advanceTabdealIrtPaperPortfolio(inputState, {
   symbol,
   candles = [],
   candidate = null,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  allowNewEntries = POLICY.newEntriesEnabledByDefault
 } = {}) {
   if (!Number.isSafeInteger(nowMs) || nowMs <= 0) {
     throw new Error("irt_paper_portfolio_clock_invalid");
@@ -440,7 +442,13 @@ export function advanceTabdealIrtPaperPortfolio(inputState, {
     return {status: "halted", reason: state.haltReason || "portfolio_halted", state, events};
   }
 
-  if (candidate) {
+  if (candidate && !allowNewEntries) {
+    if (status === "idle") {
+      status = "entry_blocked";
+      reason = "new_entries_disabled";
+      state.lastDecision = {status, reason, symbol: normalizedSymbol, atMs: nowMs};
+    }
+  } else if (candidate) {
     const entryAtMs = Number(candidate.entryAtMs ?? nowMs);
     const entryPrice = Number(candidate.entryPrice);
     const quantity = Number(candidate.quantity);
@@ -582,7 +590,8 @@ function parseStoredState(value) {
 export async function runTabdealIrtPaperPortfolio(env, {
   symbol,
   nowMs = Date.now(),
-  candidate = null
+  candidate = null,
+  allowNewEntries = POLICY.newEntriesEnabledByDefault
 } = {}) {
   const normalizedSymbol = String(symbol || candidate?.symbol || "").trim().toUpperCase();
   if (!/^[A-Z0-9]{2,26}IRT$/.test(normalizedSymbol) || normalizedSymbol === "USDTIRT") {
@@ -631,7 +640,8 @@ export async function runTabdealIrtPaperPortfolio(env, {
       symbol: normalizedSymbol,
       candles,
       candidate,
-      nowMs
+      nowMs,
+      allowNewEntries
     });
     const statements = [
       env.DB.prepare(
@@ -665,6 +675,8 @@ export async function runTabdealIrtPaperPortfolio(env, {
       symbol: normalizedSymbol,
       state: advanced.state,
       eventsRecorded: advanced.events.length,
+      newEntriesAllowed: allowNewEntries,
+      entrySuppressed: Boolean(candidate && !allowNewEntries),
       liveTradingEnabled: false,
       exchangeOrdersCreated: 0,
       fundsMoved: false
