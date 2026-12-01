@@ -23,6 +23,16 @@ import {
 import {buildTabdealMvpReadinessReport} from "../../src/tabdeal-mvp-readiness.js";
 
 import {
+  runTabdealDualMarketOpportunityScan,
+  readTabdealDualMarketOpportunitySummary
+} from "../../src/dual-market-opportunity-runtime.js";
+
+import {
+  shouldAggregateTabdealHigherTimeframe,
+  runTabdealHigherTimeframeAggregation
+} from "../../src/dual-market-timeframe-aggregation.js";
+
+import {
   runTabdealIrtPaperPortfolio,
   readTabdealIrtPaperPortfolioSummary
 } from "../../src/tabdeal-irt-paper-portfolio.js";
@@ -2549,6 +2559,18 @@ export default {
         },503);
       }
     }
+    if (url.pathname === "/market-data/opportunities") {
+      try {
+        return json(await readTabdealDualMarketOpportunitySummary(env));
+      } catch {
+        return json({
+          provider:"TABDEAL",market:"SPOT",
+          engine:"dual-market-opportunity-v1",status:"unavailable",
+          execution:{paperOnly:true,liveTradingEnabled:false,automaticLiveTradingEnabled:false,
+            privateAccountApiUsed:false,exchangeOrdersCreated:0,fundsMoved:false}
+        },503);
+      }
+    }
     if (url.pathname === "/market-data/health") {
       const symbol = String(url.searchParams.get("symbol") || TRADE_STREAM_SYMBOL).trim().toUpperCase();
       const watch = await readTabdealOperationalWatchlist(env, {refresh: false});
@@ -2781,6 +2803,29 @@ export default {
         }
       }
     }
+    // Persist native trade-derived 1h and 1d candles only at their UTC
+    // boundaries. 4h candles use the existing independent 4h aggregator above.
+    const higherTimeframeSymbols=[...new Set([...activeSymbols,...TABDEAL_IRT_PAPER_WATCHLIST])];
+    for(const intervalMinutes of [60,1_440]){
+      if(!shouldAggregateTabdealHigherTimeframe(event,Date.now(),intervalMinutes))continue;
+      const results=await Promise.all(higherTimeframeSymbols.map(async symbol=>{
+        try{
+          return await runTabdealHigherTimeframeAggregation(env,{
+            symbol,intervalMinutes,nowMs:Date.now()
+          });
+        }catch(error){
+          return {status:"error",symbol,intervalMinutes,
+            reason:errorCode(error,"higher_timeframe_aggregation_failed")};
+        }
+      }));
+      for(const result of results){
+        if(result.status==="aggregated"){
+          console.info("TABDEAL_HIGHER_TIMEFRAME_CANDLE_AGGREGATED "+JSON.stringify(result));
+        }else if(result.status==="incomplete"||result.status==="error"){
+          console.warn("TABDEAL_HIGHER_TIMEFRAME_CANDLE_SKIPPED "+JSON.stringify(result));
+        }
+      }
+    }
     if (shouldRunTabdealDailyRetention(event)) {
       try {
         const deleted = await runTabdealPaperRetention(env);
@@ -2796,6 +2841,30 @@ export default {
         console.info("TABDEAL_FORWARD_PAPER_BOT " + JSON.stringify(paperBot));
       } catch (error) {
         console.error("tabdeal_forward_paper_bot_failed", String(error?.message || error));
+      }
+    }
+    // Independent dual-market opportunity engine: use the bounded set of
+    // symbols with real local trade-tape capture. Broad book-only discovery
+    // remains a separate research workflow and never creates executable fills.
+    if (shouldRunTabdealPaperBot(event)) {
+      try {
+        const dualMarket = await runTabdealDualMarketOpportunityScan(env, {
+          symbols: [...new Set([...activeSymbols, ...TABDEAL_IRT_PAPER_WATCHLIST])]
+        });
+        console.info("TABDEAL_DUAL_MARKET_OPPORTUNITY_SCAN " + JSON.stringify({
+          status: dualMarket.status,
+          evaluatedMarketCount: dualMarket.evaluatedMarketCount,
+          candidateCount: dualMarket.candidateCount,
+          paperEligibleCount: dualMarket.paperEligibleCount,
+          signalRowsInserted: dualMarket.signalRowsInserted,
+          forwardMarkoutsUpdated: dualMarket.forwardMarkoutsUpdated,
+          liveTradingEnabled: false,
+          exchangeOrdersCreated: 0,
+          fundsMoved: false
+        }));
+      } catch (error) {
+        console.error("tabdeal_dual_market_opportunity_scan_failed",
+          String(error?.message || error).slice(0,200));
       }
     }
     if (shouldRunTabdealQuarterHourScan(event)) {

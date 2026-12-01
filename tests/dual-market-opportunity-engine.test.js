@@ -1,0 +1,276 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  DUAL_MARKET_OPPORTUNITY_POLICY as POLICY,
+  normalizeDualMarketSpotMarket,
+  normalizeDualMarketMinuteHistory,
+  normalizeDualMarketHigherTimeframeBars,
+  buildDualMarketOpportunityReport,
+  buildDualMarketPaperRiskPlan
+} from "../src/dual-market-opportunity-engine.js";
+
+const NOW=Date.parse("2026-12-01T04:00:01.000Z");
+const minuteStart=Math.floor(NOW/60_000)*60_000-240*60_000;
+
+function market(symbol,base,quote="USDT",extra={}) {
+  return {
+    symbol,baseAsset:base,quoteAsset:quote,status:"TRADING",
+    isSpotTradingAllowed:true,permissions:["SPOT"],
+    filters:[
+      {filterType:"LOT_SIZE",minQty:"0.001",maxQty:"1000000",stepSize:"0.001"},
+      {filterType:"MARKET_LOT_SIZE",minQty:"0.001",stepSize:"0.001"},
+      {filterType:"MIN_NOTIONAL",minNotional:"1"},
+      {filterType:"PRICE_FILTER",tickSize:"0.01"}
+    ],
+    ...extra
+  };
+}
+
+function minuteBars({count=240,start=100,changeBps=80,volume=1000,epoch=0,noTradeAt=[]}={}) {
+  const rows=[];
+  let prior=start;
+  for(let i=0;i<count;i++) {
+    const open=prior;
+    const close=open*(1+changeBps/10_000);
+    const quiet=noTradeAt.includes(i);
+    rows.push({
+      minute_open_ms:minuteStart+(240-count+i)*60_000,
+      open_price:open.toFixed(8),
+      high_price:(quiet?open:Math.max(open,close)*1.001).toFixed(8),
+      low_price:(quiet?open:Math.min(open,close)*0.999).toFixed(8),
+      close_price:(quiet?open:close).toFixed(8),
+      base_volume:quiet?"0":"10",
+      quote_volume:quiet?"0":String(volume),
+      trade_count:quiet?0:10,
+      continuity_epoch:epoch,
+      coverage_status:quiet?"no_trade":"complete",
+      is_closed:1
+    });
+    prior=quiet?open:close;
+  }
+  return rows;
+}
+
+function book({bid=99.95,ask=100.05,quantity=1000,scale=1}={}) {
+  const bids=[],asks=[];
+  for(let i=0;i<5;i++) {
+    bids.push([(bid-i*0.01).toFixed(8),String(quantity*scale)]);
+    asks.push([(ask+i*0.01).toFixed(8),String(quantity*scale)]);
+  }
+  return {bids,asks};
+}
+
+function reportFor({symbol="ABCUSDT",base="ABC",quote="USDT",changeBps=80,now=NOW,
+  orderBook=book(),minuteRows=minuteBars({changeBps}),tradeAgeMs=5_000,usdtIrtBook=book({
+    bid:299000,ask:299010,quantity:1000,scale:1000
+  }),extraMarket={}}={}) {
+  const marketRow=market(symbol,base,quote,extraMarket);
+  const marketDataBySymbol={
+    [symbol]:{
+      minuteBars:minuteRows,
+      tradeState:{last_trade_time_ms:now-tradeAgeMs,last_successful_poll_at_ms:now-5000},
+      orderBook,
+      bookReceivedAtMs:now-250
+    }
+  };
+  return buildDualMarketOpportunityReport({
+    markets:[marketRow],marketDataBySymbol,usdtIrtBook,nowMs:now
+  });
+}
+
+test("maps IRT to native Toman without a Rial x10 conversion",()=>{
+  const normalized=normalizeDualMarketSpotMarket(market("BTCIRT","BTC","IRT"));
+  assert.equal(normalized.valid,true);
+  assert.equal(normalized.quoteAsset,"IRT");
+  assert.equal(normalized.quoteUnit,"TOMAN");
+  assert.equal(normalized.rules.minNotional,"1");
+  assert.equal(normalizeDualMarketSpotMarket(market("BTCUSD","BTC","USD")).valid,false);
+});
+
+test("normalizes only contiguous closed native trade minutes and reports history gaps",()=>{
+  const valid=normalizeDualMarketMinuteHistory(minuteBars(),{nowMs:NOW,limit:240});
+  assert.equal(valid.status,"ready");
+  assert.equal(valid.consecutiveBars,240);
+  const rows=minuteBars();
+  rows.splice(230,1);
+  const gap=normalizeDualMarketMinuteHistory(rows,{nowMs:NOW,limit:240});
+  assert.equal(gap.status,"warming_up");
+  assert.equal(gap.consecutiveBars<240,true);
+});
+
+test("accepts only contiguous locally aggregated higher-timeframe bars and waits for sufficient history",()=>{
+  function highBars(intervalMinutes,count,latestCloseMs){
+    const intervalMs=intervalMinutes*60_000;
+    const latestOpen=latestCloseMs-intervalMs;
+    return Array.from({length:count},(_,i)=>{
+      const openTimeMs=latestOpen-(count-i-1)*intervalMs;
+      return {
+        candle_open_ms:openTimeMs,candle_close_ms:openTimeMs+intervalMs,
+        open_price:"100",high_price:String(Math.max(101,100+i*0.1+1)),low_price:"99",close_price:String(100+i*0.1),
+        base_volume:"10",quote_volume:"1000",trade_count:100,
+        minute_count:intervalMinutes,trading_minute_count:intervalMinutes,
+        continuity_epoch:0,coverage_status:"complete"
+      };
+    });
+  }
+  const hourlyClose=Math.floor(NOW/(60*60_000))*(60*60_000);
+  const hourly=normalizeDualMarketHigherTimeframeBars(highBars(60,50,hourlyClose),{
+    intervalMinutes:60,nowMs:NOW,limit:120
+  });
+  assert.equal(hourly.status,"ready");
+  assert.equal(hourly.bars.length,50);
+  const daily=normalizeDualMarketHigherTimeframeBars(highBars(1440,20,
+    Math.floor(NOW/(1440*60_000))*(1440*60_000)),{
+    intervalMinutes:1440,nowMs:NOW,limit:120
+  });
+  assert.equal(daily.status,"ready");
+  assert.equal(daily.bars.length,20);
+  const gap=highBars(60,50,NOW);
+  gap[30].candle_open_ms+=60_000;
+  const rejected=normalizeDualMarketHigherTimeframeBars(gap,{
+    intervalMinutes:60,nowMs:NOW,limit:120
+  });
+  assert.equal(rejected.status,"history_insufficient");
+  assert.ok(rejected.consecutiveBars<50);
+});
+
+test("aggregates minute history into supported timeframes and leaves 1d blocked without 1,440 minutes",()=>{
+  const result=reportFor({changeBps:20});
+  const coverage=result.timeframeCoverage;
+  assert.equal(coverage["1m"].readyMarkets,1);
+  assert.equal(coverage["5m"].readyMarkets,1);
+  assert.equal(coverage["15m"].readyMarkets,1);
+  assert.equal(coverage["1d"].waitingMarkets,1);
+  assert.equal(result.marketEvaluations[0].timeframes["1d"].status,"history_insufficient");
+});
+
+test("discovers and ranks scalp/momentum candidates after conservative costs without fabricating win probability",()=>{
+  const result=reportFor({changeBps:80});
+  assert.ok(result.topCandidates.length>0);
+  const candidate=result.topCandidates.find(row=>row.family==="scalp_momentum");
+  assert.ok(candidate);
+  assert.equal(candidate.paperEligible,true);
+  assert.equal(candidate.liveEligible,false);
+  assert.equal(candidate.successProbability,null);
+  assert.equal(candidate.probabilityCalibration,"uncalibrated_no_success_probability_claim");
+  assert.equal(candidate.signalAtMs,NOW);
+  assert.equal(candidate.sourceCandleCloseAtMs,minuteStart+240*60_000);
+  assert.ok(candidate.signalAtMs>=candidate.sourceCandleCloseAtMs);
+  assert.ok(candidate.estimatedRoundTripFrictionBps>=80);
+  assert.ok(candidate.historicalMoveMinusEstimatedCostsBps>0);
+  assert.equal(result.execution.liveTradingEnabled,false);
+});
+
+test("blocks a candidate when current spread exceeds the execution limit",()=>{
+  const result=reportFor({
+    changeBps:100,
+    orderBook:book({bid:99.5,ask:100.5})
+  });
+  const candidate=result.topCandidates.find(row=>row.family==="scalp_momentum");
+  assert.ok(candidate);
+  assert.equal(candidate.paperEligible,false);
+  assert.ok(candidate.blockers.includes("spread_above_execution_limit"));
+});
+
+test("blocks sparse recent trade tapes and stale order books even when price signals exist",()=>{
+  const sparseRows=minuteBars({changeBps:100,noTradeAt:Array.from({length:15},(_,i)=>225+i)});
+  const sparse=reportFor({changeBps:100,minuteRows:sparseRows});
+  const sparseCandidate=sparse.topCandidates.find(row=>row.family==="scalp_momentum");
+  if(sparseCandidate) {
+    assert.equal(sparseCandidate.paperEligible,false);
+    assert.ok(sparseCandidate.blockers.includes("insufficient_recent_trade_count"));
+  }
+
+  const stale=reportFor({changeBps:100,now:NOW,tradeAgeMs:300_000});
+  const staleCandidate=stale.topCandidates.find(row=>row.family==="scalp_momentum");
+  assert.ok(staleCandidate);
+  assert.equal(staleCandidate.paperEligible,false);
+  assert.ok(staleCandidate.blockers.includes("actual_trade_tape_stale"));
+});
+
+test("keeps USDT and IRT markets in separate quote groups with explicit cross-quote conversion metadata",()=>{
+  const usdt=market("BTCUSDT","BTC","USDT");
+  const irt=market("BTCIRT","BTC","IRT");
+  const fx=book({bid:299000,ask:299010,quantity:1000,scale:1_000_000});
+  const report=buildDualMarketOpportunityReport({
+    markets:[usdt,irt],
+    marketDataBySymbol:{
+      BTCUSDT:{minuteBars:minuteBars({changeBps:50}),tradeState:{last_trade_time_ms:NOW-1000},
+        orderBook:book({bid:99.95,ask:100.05,quantity:1000}),bookReceivedAtMs:NOW-100},
+      BTCIRT:{minuteBars:minuteBars({start:30_000_000,changeBps:50}),tradeState:{last_trade_time_ms:NOW-1000},
+        orderBook:book({bid:30_500_000,ask:30_520_000,quantity:1000,scale:100_000}),bookReceivedAtMs:NOW-100}
+    },
+    usdtIrtBook:fx,nowMs:NOW
+  });
+  assert.equal(report.universe.byQuoteAsset.USDT.markets,1);
+  assert.equal(report.universe.byQuoteAsset.IRT.markets,1);
+  assert.equal(report.marketEvaluations.find(row=>row.symbol==="BTCIRT").quoteUnit,"TOMAN");
+  assert.equal(report.fxBridge.usable,true);
+  for(const candidate of report.topCandidates.filter(row=>row.symbol==="BTCIRT")) {
+    assert.equal(candidate.quoteUnit,"TOMAN");
+  }
+});
+
+test("detects cross-quote basis as watch-only, never as an atomic executable arbitrage",()=>{
+  const result=buildDualMarketOpportunityReport({
+    markets:[market("BTCUSDT","BTC","USDT"),market("BTCIRT","BTC","IRT")],
+    marketDataBySymbol:{
+      BTCUSDT:{minuteBars:minuteBars({changeBps:20}),tradeState:{last_trade_time_ms:NOW-1000},
+        orderBook:book({bid:99.95,ask:100.05,quantity:1000}),bookReceivedAtMs:NOW-100},
+      BTCIRT:{minuteBars:minuteBars({start:30_000_000,changeBps:20}),tradeState:{last_trade_time_ms:NOW-1000},
+        orderBook:book({bid:30_500_000,ask:30_520_000,quantity:1000,scale:1_000_000}),bookReceivedAtMs:NOW-100}
+    },
+    usdtIrtBook:book({bid:299000,ask:299010,quantity:1000,scale:1_000_000}),
+    nowMs:NOW
+  });
+  const arb=result.topCandidates.find(row=>row.family==="cross_quote_arbitrage_watch");
+  assert.ok(arb);
+  assert.equal(arb.paperEligible,false);
+  assert.equal(arb.liveEligible,false);
+  assert.ok(arb.blockers.includes("three_leg_execution_is_not_atomic"));
+});
+
+test("paper risk sizing enforces reserve, position risk, exposure and quote-unit conversion",()=>{
+  const report=reportFor({changeBps:100});
+  const candidate=report.topCandidates.find(row=>row.family==="scalp_momentum");
+  assert.ok(candidate);
+  const plan=buildDualMarketPaperRiskPlan({
+    candidate:{...candidate,atr14Bps:50},
+    portfolio:{
+      freeQuoteByAsset:{USDT:1000,IRT:10_000_000},
+      equityUsdtEquivalent:1000,grossExposureUsdtEquivalent:0,
+      dailyLossPct:0,drawdownPct:0,openPositions:[],pendingOrders:[],
+      balanceObservedAtMs:NOW
+    },
+    fxBridge:{usable:true,midIrtPerUsdt:300_000},
+    nowMs:NOW
+  });
+  assert.equal(plan.status,"paper_sizing_plan_ready");
+  assert.equal(plan.liveEligible,false);
+  assert.ok(plan.plan.quoteWalletReserve>=200-1e-8);
+  assert.ok(plan.plan.plannedLossPctEquityUsdt<=POLICY.risk.maxPlannedLossPerEntryPctEquity+1e-6);
+  assert.equal(plan.exchangeOrderSubmitted,false);
+  assert.equal(plan.fundsMoved,false);
+});
+
+test("paper risk sizing fails closed on kill switch, daily loss, unresolved orders and high drawdown",()=>{
+  const candidate=reportFor({changeBps:100}).topCandidates.find(row=>row.family==="scalp_momentum");
+  const base={
+    freeQuoteByAsset:{USDT:1000,IRT:1_000_000},equityUsdtEquivalent:1000,
+    grossExposureUsdtEquivalent:0,dailyLossPct:0,drawdownPct:0,
+    openPositions:[],pendingOrders:[],balanceObservedAtMs:NOW
+  };
+  const common={candidate,fxBridge:{usable:true,midIrtPerUsdt:300_000},nowMs:NOW};
+  assert.equal(buildDualMarketPaperRiskPlan({...common,portfolio:base,killSwitch:true}).reason,"kill_switch_active");
+  assert.equal(buildDualMarketPaperRiskPlan({...common,portfolio:{...base,dailyLossPct:2}}).reason,"daily_loss_stop_reached");
+  assert.equal(buildDualMarketPaperRiskPlan({...common,portfolio:{...base,drawdownPct:20}}).reason,"portfolio_drawdown_stop_reached");
+  assert.equal(buildDualMarketPaperRiskPlan({...common,portfolio:{...base,pendingOrders:[{symbol:"BTCUSDT"}]}}).reason,
+    "unresolved_orders_require_reconciliation");
+});
+
+test("does not claim every timeframe is ready or any strategy is live-qualified",()=>{
+  const result=reportFor({changeBps:100});
+  assert.equal(result.execution.automaticLiveTradingEnabled,false);
+  assert.equal(result.liveEligibleCount,0);
+  assert.ok(result.limitations.includes("success_probability_is_null_until_out_of_sample_calibration_exists"));
+});
