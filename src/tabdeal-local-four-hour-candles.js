@@ -70,6 +70,25 @@ export function shouldAggregateTabdealFourHourWindow(event={},nowMs=Date.now()){
   return minuteStart%FOUR_HOUR_MS===0&&delay>=0&&delay<=15*60_000;
 }
 
+/**
+ * Run the broad historical 4h archive repair once per UTC day at 00:15.
+ * This is intentionally separate from the live 4h boundary aggregation.
+ * The scheduled event may arrive up to 15 minutes late; missed daily repair
+ * is safe because it is historical-only and the live archive path continues.
+ */
+export function shouldRunTabdealFourHourBackfill(event={},nowMs=Date.now()){
+  if(!Number.isSafeInteger(nowMs)||nowMs<=0)return false;
+  const raw=Number(event?.scheduledTime);
+  const scheduledAtMs=Number.isFinite(raw)&&raw>0
+    ?(raw<1_000_000_000_000?raw*1000:raw):nowMs;
+  if(!Number.isSafeInteger(Math.trunc(scheduledAtMs)))return false;
+  const minuteStart=Math.floor(scheduledAtMs/MINUTE_MS)*MINUTE_MS;
+  const delay=nowMs-minuteStart;
+  const date=new Date(minuteStart);
+  return date.getUTCDate()>0&&date.getUTCHours()===0&&date.getUTCMinutes()===15&&
+    delay>=0&&delay<=15*60_000;
+}
+
 export function buildTabdealFourHourCandle(rows,{symbol,windowOpenMs}={}){
   const normalizedSymbol=String(symbol??"").trim().toUpperCase();
   if(!/^[A-Z0-9]{4,26}$/.test(normalizedSymbol))return blocked("four_hour_symbol_invalid");
