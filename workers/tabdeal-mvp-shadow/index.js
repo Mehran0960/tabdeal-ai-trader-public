@@ -2781,11 +2781,9 @@ export default {
     if (url.pathname === "/internal/diagnostics/tabdeal-balances") {
       const authorization = request.headers.get("authorization") || "";
       const suppliedToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-      const authorized = [
-        env.TABDEAL_DIAGNOSTIC_TOKEN,
-        env.TABDEAL_BALANCE_ONESHOT_TOKEN
-      ].some(token => constantTimeTokenMatch(token, suppliedToken));
-      if (url.search || !authorized) return json({error: "not_found"}, 404);
+      if (url.search || !constantTimeTokenMatch(env.TABDEAL_DIAGNOSTIC_TOKEN, suppliedToken)) {
+        return json({error: "not_found"}, 404);
+      }
       const result = await runTabdealCloudflareReadOnlyBalanceDiagnostic(env);
       return json(result, result.status === "signed_account_balances_confirmed" ? 200 : 503);
     }
