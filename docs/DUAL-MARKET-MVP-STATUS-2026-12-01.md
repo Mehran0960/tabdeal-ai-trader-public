@@ -29,6 +29,7 @@ Latest persisted opportunity snapshot observed at **2026-12-01 05:40:04 UTC**:
 - Realized PnL: 0; completed trades: 0; open positions: 0.
 - The equity difference from earlier snapshots is FX revaluation of the virtual Toman wallet, not realized trading loss.
 - Paper entries use order-book depth walking; exits use local trade-candle triggers with conservative cost reserves. They are estimates, not exchange fills.
+- The older standalone IRT canary continues to manage and close its pre-existing virtual position, but new entries in that legacy ledger are disabled. New IRT and USDT Paper entries must pass through the shared dual-market portfolio; the legacy IRT signal/markout stream remains research-only.
 
 ## Risk controls
 
@@ -68,3 +69,10 @@ The dual-market subsystem remains Paper-only: zero exchange orders, no private a
 - `GET /health`
 
 **Operating decision: continue autonomous discovery and forward Paper observation; do not activate live orders.**
+
+
+## Legacy IRT Paper entry consolidation — 2026-12-01
+
+The standalone `tabdeal-irt-toman-paper-v1` ledger is now a close-only compatibility path. The Worker explicitly disables new entries in that ledger while continuing to process its existing open position through the same local candle, stop, take-profit and time-stop lifecycle. The legacy signal/markout capture remains active for research, but it no longer opens portfolio positions. New Paper entries in either quote asset belong to `tabdeal-dual-market-paper-v1`, which enforces one shared position limit and shared risk sizing. The pure ledger transition remains testable with explicit `allowNewEntries: true`; its production runner defaults to `false`.
+
+This change does not merge or relabel historical balances, events, or PnL between the two ledgers. The old IRT position is allowed to close under its original Toman-denominated assumptions. No actual Tabdeal order or account balance is touched.
