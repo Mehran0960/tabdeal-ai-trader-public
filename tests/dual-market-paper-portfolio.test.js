@@ -64,6 +64,10 @@ function bar(minuteOpenMs,overrides={}){
   };
 }
 
+test("refuses to seed cross-quote equity from an implicit or guessed FX rate",()=>{
+  assert.throws(()=>createDualMarketPaperPortfolioState(NOW),/dual_market_paper_initial_state_invalid/);
+});
+
 test("initializes separate virtual USDT and Toman wallets; no exchange balance is read",()=>{
   const state=createDualMarketPaperPortfolioState(NOW,300_000);
   assert.equal(state.cashByQuoteAsset.USDT,100);
