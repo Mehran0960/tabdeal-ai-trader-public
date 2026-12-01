@@ -132,3 +132,32 @@ The existing readiness endpoint remains authoritative for live activation. This 
 - GitHub Actions scheduled workflows are best-effort; the Worker Cron is the primary five-minute runtime for this selected symbol set, not a claim that every market has a 24/7 native trade feed.
 
 **Current operating mode: forward Paper only. No live order, private account read or funds movement is performed by this subsystem.**
+
+## Verified operational snapshot — 2026-12-01 05:35 UTC
+
+The independent dual-market Paper scanner is deployed and its first successful dual-quote valuation snapshot is persisted.
+
+- Git commit: 5e39dfae0ccf570b3610431e25beeaf36016f245 (PR #188).
+- Cloudflare Worker: tabdeal-mvp-shadow version 52, 100% traffic; deployment 95dd2533-4ad8-479c-bd9f-c8ff5e8f0714.
+- Cron: every minute; the dual-market opportunity scan runs on a five-minute cadence.
+- D1 migration 0016 is applied to the bound tabdeal-mvp-shadow database.
+- Read-only status endpoint: /market-data/opportunities.
+
+### First verified dual-market snapshot
+
+- 8 markets evaluated: 6 USDT and 2 IRT.
+- Synthetic BTC/ETH valuation bridge: usable; 298,773.105 Toman per USDT mid; 49.676 bps synthetic spread; BTC/ETH source-rate disagreement 25.087 bps.
+- Timeframes ready: 1m, 5m and 15m for all 8 scanned markets. 1h, 4h and 1d remain unavailable pending more contiguous local history.
+- At 05:35:04 UTC the scanner found 0 new candidates and 0 Paper-eligible entries. The prior 05:30 snapshot contained two candidates, both rejected by execution/data-quality gates.
+- Shared Paper portfolio initialized successfully with virtual cash of 100 USDT and 30,000,000 Toman. Initial USDT-equivalent equity was 200.41064427 USDT. Cash is unchanged; 0 positions, 0 completed trades, 0 realized PnL and 0 unrealized PnL.
+- The 100 USDT and 30,000,000 Toman amounts are simulation seeds, not account balances.
+
+### What this result does not prove
+
+- No historical backtest has been completed for this new engine. Sharpe, Sortino, expectancy and profit factor are therefore not reported.
+- The current forward-markout sample is too small to qualify any strategy; success probability remains null.
+- The 18 prior research hypotheses still have 0 qualified strategies.
+- No private account API was called, no exchange order was submitted, and no funds were moved.
+- Live trading remains blocked by five readiness gates: strategy qualification, sufficient slow-trend history, execution-grade order-book synchronization/recovery, durable live order lifecycle, and verified free quote balance.
+
+The Paper portfolio being initialized is an operational milestone, not evidence of profitability or permission to enable live execution. A candidate must pass forward Paper evaluation and independent risk review before any live release.
