@@ -237,7 +237,7 @@ function closeSlice(state,position,{quantity,referencePrice,reason,candle,nowMs,
   events.push(makeEvent({
     eventId:position.entryEventId+":SELL:"+candle.minuteOpenMs+":"+reason,
     symbol:position.symbol,quoteAsset:position.quoteAsset,side:"SELL",
-    eventAtMs:nowMs,candleOpenMs:candle.minuteOpenMs,quantity:qty,
+    eventAtMs:candle.minuteOpenMs+MINUTE_MS,candleOpenMs:candle.minuteOpenMs,quantity:qty,
     price:fillPrice,notional,fee:exitFee,realizedPnl:realized,reason,
     metadata:{
       entryEventId:position.entryEventId,
