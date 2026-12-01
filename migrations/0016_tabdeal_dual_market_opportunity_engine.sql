@@ -87,3 +87,52 @@ CREATE TABLE IF NOT EXISTS tabdeal_dual_market_paper_events (
 
 CREATE INDEX IF NOT EXISTS idx_tabdeal_dual_market_paper_events_time
   ON tabdeal_dual_market_paper_events (portfolio_id, event_at_ms DESC);
+
+
+-- Native local 1h and 1d trade-derived bars.
+-- No foreign-source OHLCV and no guessed exchange kline endpoints.
+CREATE TABLE IF NOT EXISTS tabdeal_spot_candles_1h (
+  symbol TEXT NOT NULL,
+  candle_open_ms INTEGER NOT NULL,
+  candle_close_ms INTEGER NOT NULL,
+  open_price TEXT NOT NULL,
+  high_price TEXT NOT NULL,
+  low_price TEXT NOT NULL,
+  close_price TEXT NOT NULL,
+  base_volume TEXT NOT NULL,
+  quote_volume TEXT NOT NULL,
+  trade_count INTEGER NOT NULL,
+  minute_count INTEGER NOT NULL,
+  trading_minute_count INTEGER NOT NULL,
+  no_trade_minute_count INTEGER NOT NULL,
+  continuity_epoch INTEGER NOT NULL,
+  coverage_status TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (symbol,candle_open_ms)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tabdeal_spot_candles_1h_symbol_time
+  ON tabdeal_spot_candles_1h (symbol,candle_open_ms DESC);
+
+CREATE TABLE IF NOT EXISTS tabdeal_spot_candles_1d (
+  symbol TEXT NOT NULL,
+  candle_open_ms INTEGER NOT NULL,
+  candle_close_ms INTEGER NOT NULL,
+  open_price TEXT NOT NULL,
+  high_price TEXT NOT NULL,
+  low_price TEXT NOT NULL,
+  close_price TEXT NOT NULL,
+  base_volume TEXT NOT NULL,
+  quote_volume TEXT NOT NULL,
+  trade_count INTEGER NOT NULL,
+  minute_count INTEGER NOT NULL,
+  trading_minute_count INTEGER NOT NULL,
+  no_trade_minute_count INTEGER NOT NULL,
+  continuity_epoch INTEGER NOT NULL,
+  coverage_status TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (symbol,candle_open_ms)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tabdeal_spot_candles_1d_symbol_time
+  ON tabdeal_spot_candles_1d (symbol,candle_open_ms DESC);
