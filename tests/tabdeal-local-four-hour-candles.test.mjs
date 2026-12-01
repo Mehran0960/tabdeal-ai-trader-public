@@ -4,6 +4,7 @@ import {
   TABDEAL_LOCAL_FOUR_HOUR_POLICY,
   latestClosedTabdealFourHourWindow,
   shouldAggregateTabdealFourHourWindow,
+  shouldRunTabdealFourHourBackfill,
   buildTabdealFourHourCandle,
   runTabdealLocalFourHourAggregation,
   backfillTabdealLocalFourHourHistory,
@@ -284,6 +285,18 @@ test("historical backfill candles cannot satisfy the prospective slow-trend hist
   assert.equal(result.slowTrendReady,false);
   assert.equal(result.candles[0].historicalBackfill,true);
   assert.equal(result.candles.at(-1).historicalBackfill,false);
+});
+
+test("runs the broad historical 4h backfill once per UTC day and tolerates a short delay",()=>{
+  const daily=Date.UTC(2026,0,2,0,15,0);
+  assert.equal(shouldRunTabdealFourHourBackfill({scheduledTime:daily},daily+30_000),true);
+  assert.equal(shouldRunTabdealFourHourBackfill({scheduledTime:daily/1000},daily+15*60_000),true);
+  assert.equal(shouldRunTabdealFourHourBackfill({scheduledTime:daily},daily+16*60_000),false);
+  assert.equal(shouldRunTabdealFourHourBackfill({scheduledTime:daily+60_000},daily+60_000),false);
+  assert.equal(shouldRunTabdealFourHourBackfill({scheduledTime:daily+6*HOUR},daily+6*HOUR),false);
+  assert.equal(shouldRunTabdealFourHourBackfill({},daily),true);
+  assert.equal(shouldRunTabdealFourHourBackfill({},daily+60_000),false);
+  assert.equal(shouldRunTabdealFourHourBackfill({},Number.NaN),false);
 });
 
 test("only triggers scheduled aggregation at a UTC 4h boundary and tolerates a short delay",()=>{
