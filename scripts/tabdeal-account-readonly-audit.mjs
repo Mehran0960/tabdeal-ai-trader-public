@@ -15,18 +15,22 @@ function safeCommissionBps(value) {
   return Number.isSafeInteger(number)&&number>=0&&number<=10_000?number:null;
 }
 
-// Extract only whether the native IRT asset code exists and whether its
-// available balance is positive. Never return, persist, or log the amount.
-function readIrtBalanceStatus(data) {
+// Extract only whether a quote-asset row exists and whether its free
+// balance is positive or zero. Never return, persist, or log the amount.
+function readAssetBalanceStatus(data,assetCode,prefix) {
+  const field=suffix=>prefix+suffix;
   if(!Array.isArray(data?.balances)) {
     return {
-      irtBalanceAssetCodeStatus:"not_returned",irtFreeBalanceStatus:"not_returned",
-      irtBalanceEntryCount:null,irtFreeBalanceEntryStatuses:[]
+      [field("BalanceAssetCodeStatus")]:"not_returned",
+      [field("FreeBalanceStatus")]:"not_returned",
+      [field("BalanceEntryCount")]:null,
+      [field("FreeBalanceEntryStatuses")]:[],
+      [field("HasPositiveFreeBalanceEntry")]:false
     };
   }
   const matches=data.balances.filter(row=>
     row&&typeof row==="object"&&!Array.isArray(row)&&
-    String(row.asset??"").trim().toUpperCase()==="IRT"
+    String(row.asset??"").trim().toUpperCase()===assetCode
   );
   const entryStatuses=matches.map(row=>{
     const raw=row.free;
@@ -36,19 +40,21 @@ function readIrtBalanceStatus(data) {
     }
     return Number(raw)>0?"positive":"zero";
   });
-  const base={irtBalanceEntryCount:matches.length,irtFreeBalanceEntryStatuses:entryStatuses,
-    irtHasPositiveFreeBalanceEntry:entryStatuses.includes("positive")};
+  const base={
+    [field("BalanceEntryCount")]:matches.length,
+    [field("FreeBalanceEntryStatuses")]:entryStatuses,
+    [field("HasPositiveFreeBalanceEntry")]:entryStatuses.includes("positive")
+  };
   if(matches.length===0) {
-    return {irtBalanceAssetCodeStatus:"absent",irtFreeBalanceStatus:"not_applicable",...base};
+    return {[field("BalanceAssetCodeStatus")]:"absent",
+      [field("FreeBalanceStatus")]:"not_applicable",...base};
   }
   if(matches.length!==1) {
-    return {irtBalanceAssetCodeStatus:"ambiguous",irtFreeBalanceStatus:"ambiguous",...base};
+    return {[field("BalanceAssetCodeStatus")]:"ambiguous",
+      [field("FreeBalanceStatus")]:"ambiguous",...base};
   }
-  return {
-    irtBalanceAssetCodeStatus:"present",
-    irtFreeBalanceStatus:entryStatuses[0],
-    ...base
-  };
+  return {[field("BalanceAssetCodeStatus")]:"present",
+    [field("FreeBalanceStatus")]:entryStatuses[0],...base};
 }
 
 async function readOnlyGet({apiKey,apiSecret,path,params,fetchImpl}) {
@@ -89,7 +95,8 @@ async function readOnlyGet({apiKey,apiSecret,path,params,fetchImpl}) {
         makerCommissionBps,
         takerCommissionBps,
         commissionFieldsAvailable:makerCommissionBps!==null&&takerCommissionBps!==null,
-        ...readIrtBalanceStatus(data)
+        ...readAssetBalanceStatus(data,"IRT","irt"),
+        ...readAssetBalanceStatus(data,"USDT","usdt")
       };
     }
     if(path==="/openOrders") {
@@ -181,11 +188,18 @@ export function safeAuditSummary(report) {
     irtHasPositiveFreeBalanceEntry:report.accountRead?.irtHasPositiveFreeBalanceEntry===true,
     irtBalanceVerified:report.accountRead?.irtBalanceAssetCodeStatus==="present"&&
       report.accountRead?.irtFreeBalanceStatus==="positive",
+    usdtBalanceAssetCodeStatus:report.accountRead?.usdtBalanceAssetCodeStatus??"not_returned",
+    usdtFreeBalanceStatus:report.accountRead?.usdtFreeBalanceStatus??"not_returned",
+    usdtBalanceEntryCount:report.accountRead?.usdtBalanceEntryCount??null,
+    usdtFreeBalanceEntryStatuses:report.accountRead?.usdtFreeBalanceEntryStatuses??[],
+    usdtHasPositiveFreeBalanceEntry:report.accountRead?.usdtHasPositiveFreeBalanceEntry===true,
+    usdtBalanceVerified:report.accountRead?.usdtBalanceAssetCodeStatus==="present"&&
+      report.accountRead?.usdtFreeBalanceStatus==="positive",
     securityClass:report.securityClass,
     ordersSubmitted:false,cancelAttempted:false,fundsMoved:false,
     balanceStatusExtracted:true,balanceAmountDisclosed:false,balanceAmountPersisted:false,
-    balanceAmountLogged:false,irtBalanceStatusOnly:true,orderDetailsLogged:false,credentialsLogged:false,
-    note:"Only signed GET requests were sent. This audit extracts accountType, canTrade, maker/taker commission rates, and only the presence/positive-or-zero status of the native IRT balance. No balance amount, order detail, or credential is persisted or logged. GET access does not prove POST /order permission."
+    balanceAmountLogged:false,quoteBalanceStatusOnly:true,orderDetailsLogged:false,credentialsLogged:false,
+    note:"Only signed GET requests were sent. This audit extracts accountType, canTrade, maker/taker commission rates, and only the presence/positive-or-zero status of the native USDT and IRT free-balance rows. No balance amount, order detail, or credential is persisted or logged. GET access does not prove POST /order permission."
   };
 }
 

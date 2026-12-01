@@ -114,6 +114,8 @@ test("performs only three signed GETs and discards all sensitive response fields
   assert.equal(report.accountRead.takerCommissionBps,40);
   assert.equal(report.accountRead.irtBalanceAssetCodeStatus,"present");
   assert.equal(report.accountRead.irtFreeBalanceStatus,"positive");
+  assert.equal(report.accountRead.usdtBalanceAssetCodeStatus,"present");
+  assert.equal(report.accountRead.usdtFreeBalanceStatus,"positive");
   assert.equal(report.commissionScheduleAvailable,true);
   assert.equal(report.openOrdersRead.openOrderCount,1);
   assert.equal(report.orderLookupRead.found,false);
@@ -122,6 +124,8 @@ test("performs only three signed GETs and discards all sensitive response fields
   assert.equal(safeAuditSummary(report).takerCommissionBps,40);
   assert.equal(safeAuditSummary(report).irtBalanceVerified,true);
   assert.equal(safeAuditSummary(report).irtBalanceAssetCodeStatus,"present");
+  assert.equal(safeAuditSummary(report).usdtBalanceVerified,true);
+  assert.equal(safeAuditSummary(report).usdtBalanceAssetCodeStatus,"present");
   const safe=JSON.stringify(safeAuditSummary(report));
   for(const privateValue of ["98765.43","123456789.12","3658.12","private-order-id","test-secret","Order does not exist"]) {
     assert.equal(safe.includes(privateValue),false);
@@ -195,7 +199,9 @@ test("exposes only per-row positive/zero statuses when Tabdeal returns duplicate
           accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40,
           balances:[
             {asset:"IRT",free:privateAmount,locked:"0"},
-            {asset:"IRT",free:"0",locked:"0"}
+            {asset:"IRT",free:"0",locked:"0"},
+            {asset:"USDT",free:"765432.10",locked:"0"},
+            {asset:"USDT",free:"0",locked:"0"}
           ]
         })
       };
@@ -211,10 +217,18 @@ test("exposes only per-row positive/zero statuses when Tabdeal returns duplicate
   assert.equal(report.accountRead.irtBalanceEntryCount,2);
   assert.deepEqual(report.accountRead.irtFreeBalanceEntryStatuses,["positive","zero"]);
   assert.equal(report.accountRead.irtHasPositiveFreeBalanceEntry,true);
+  assert.equal(report.accountRead.usdtBalanceAssetCodeStatus,"ambiguous");
+  assert.equal(report.accountRead.usdtFreeBalanceStatus,"ambiguous");
+  assert.equal(report.accountRead.usdtBalanceEntryCount,2);
+  assert.deepEqual(report.accountRead.usdtFreeBalanceEntryStatuses,["positive","zero"]);
+  assert.equal(report.accountRead.usdtHasPositiveFreeBalanceEntry,true);
   assert.equal(safeAuditSummary(report).irtBalanceVerified,false);
   assert.equal(safeAuditSummary(report).irtHasPositiveFreeBalanceEntry,true);
+  assert.equal(safeAuditSummary(report).usdtBalanceVerified,false);
+  assert.equal(safeAuditSummary(report).usdtHasPositiveFreeBalanceEntry,true);
   const safe=JSON.stringify(safeAuditSummary(report));
   assert.equal(safe.includes(privateAmount),false);
+  assert.equal(safe.includes("765432.10"),false);
   assert.equal(report.balanceAmountDisclosed,false);
   assert.equal(report.balanceAmountPersisted,false);
   assert.equal(report.balanceAmountLogged,false);
@@ -257,4 +271,45 @@ test("preserves endpoint failures without logging provider message bodies",async
   assert.equal(report.status,"ACCOUNT_AND_OPEN_ORDERS_OK_COMMISSION_FIELDS_MISSING");
   assert.equal(report.orderLookupRead.httpStatus,401);
   assert.equal(JSON.stringify(safeAuditSummary(report)).includes("private provider message"),false);
+});
+
+
+test("reports only positive/zero statuses for USDT and never exposes free amounts",async()=>{
+  const privateUsdt="987654.321";
+  const privateIrt="123456789.99";
+  let calls=0;
+  const report=await runTabdealTradeReadAudit({
+    apiKey:"key",apiSecret:"secret",
+    fetchImpl:async url=>{
+      calls++;
+      if(new URL(url).pathname.endsWith("/account")) return {
+        ok:true,status:200,
+        text:async()=>JSON.stringify({
+          accountType:"SPOT",canTrade:true,makerCommission:40,takerCommission:40,
+          balances:[
+            {asset:"USDT",free:privateUsdt,freeze:"0"},
+            {asset:"IRT",free:privateIrt,freeze:"0"}
+          ]
+        })
+      };
+      if(new URL(url).pathname.endsWith("/openOrders")) return {
+        ok:true,status:200,text:async()=>JSON.stringify([])
+      };
+      return {ok:false,status:404,text:async()=>JSON.stringify({code:1204,msg:"Order not found"})};
+    }
+  });
+  assert.equal(calls,3);
+  assert.equal(report.accountRead.usdtBalanceAssetCodeStatus,"present");
+  assert.equal(report.accountRead.usdtFreeBalanceStatus,"positive");
+  assert.equal(report.accountRead.irtBalanceAssetCodeStatus,"present");
+  assert.equal(report.accountRead.irtFreeBalanceStatus,"positive");
+  const safe=safeAuditSummary(report);
+  assert.equal(safe.usdtBalanceVerified,true);
+  assert.equal(safe.irtBalanceVerified,true);
+  const serialized=JSON.stringify(safe);
+  assert.equal(serialized.includes(privateUsdt),false);
+  assert.equal(serialized.includes(privateIrt),false);
+  assert.equal(report.balanceAmountDisclosed,false);
+  assert.equal(report.balanceAmountPersisted,false);
+  assert.equal(report.balanceAmountLogged,false);
 });
