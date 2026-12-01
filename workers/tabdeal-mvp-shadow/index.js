@@ -2681,6 +2681,25 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
       USDT: readTabdealQuoteBalance(payload.balances, "USDT", "USDT"),
       IRT: readTabdealQuoteBalance(payload.balances, "IRT", "TOMAN")
     };
+    const assetRowDiagnostics = {};
+    for (const asset of ["USDT", "IRT"]) {
+      const rows = payload.balances.filter(row =>
+        isRecord(row) && String(row.asset ?? "").trim().toUpperCase() === asset
+      );
+      assetRowDiagnostics[asset] = {
+        matchCount: rows.length,
+        rows: rows.map(row => ({
+          free: parseTabdealBalanceDecimal(row.free)?.text ?? null,
+          locked: parseTabdealBalanceDecimal(row.locked)?.text ?? null,
+          keys: Object.keys(row).sort(),
+          metadata: Object.fromEntries(Object.entries(row)
+            .filter(([key, value]) => !["asset","free","locked"].includes(String(key).toLowerCase()) &&
+              ["string","number","boolean"].includes(typeof value))
+            .filter(([key]) => /^[a-zA-Z0-9_]{1,40}$/.test(key))
+            .map(([key,value]) => [key, typeof value === "string" ? value.slice(0,80) : value]))
+        }))
+      };
+    }
     const complete = Object.values(assets).every(item => item.status === "verified");
     return {
       status: complete ? "signed_account_balances_confirmed" : "signed_account_balance_rows_incomplete",
@@ -2689,6 +2708,7 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
       publicProbe,
       accountRead: {ok: true, httpStatus: response.status},
       assets,
+      assetRowDiagnostics,
       quoteUnits: {USDT: "USDT", IRT: "TOMAN"},
       ...safety
     };
