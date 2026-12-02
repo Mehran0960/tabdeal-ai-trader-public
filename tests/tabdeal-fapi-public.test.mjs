@@ -118,3 +118,34 @@ test("failed market discovery returns unavailable and no execution permissions",
   assert.equal(report.execution.liveTradingApproved,false);
   assert.equal(report.safety.privateEndpointsCalled,false);
 });
+
+
+test("public probe tolerates runtimes without AbortSignal.timeout", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "AbortSignal");
+  const fetchImpl = async url => {
+    if (url.endsWith("/ping")) return {ok:true,status:200,json:async()=>({})};
+    if (url.endsWith("/exchangeInfo")) return {ok:true,status:200,json:async()=>({
+      symbols:[{symbol:"BTC_USDT",status:"TRADING",baseAsset:"BTC",quoteAsset:"USDT",
+        pricePrecision:1,quantityPrecision:5,quotePrecision:3}]
+    })};
+    if (url.includes("/depth?symbol=BTC_USDT")) {
+      return {ok:true,status:200,json:async()=>({
+        lastUpdateId:1,bids:[["100","1"]],asks:[["100.1","1"]]
+      })};
+    }
+    assert.fail("unexpected URL "+url);
+  };
+  try {
+    Object.defineProperty(globalThis,"AbortSignal",{value:undefined,configurable:true});
+    const report=await runTabdealFapiPublicProbe({
+      fetchImpl,now:()=>new Date("2026-12-02T18:00:00Z"),
+      maxDepthMarkets:120,rotationSlot:0,quoteNotionals:[2],concurrency:1
+    });
+    assert.equal(report.status,"snapshot_complete_for_sampled_markets");
+    assert.equal(report.bookSummary.validBooks,1);
+    assert.equal(report.execution.ordersSubmitted,false);
+  } finally {
+    if(descriptor) Object.defineProperty(globalThis,"AbortSignal",descriptor);
+    else delete globalThis.AbortSignal;
+  }
+});
