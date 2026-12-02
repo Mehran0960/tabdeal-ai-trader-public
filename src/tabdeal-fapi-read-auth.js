@@ -590,7 +590,7 @@ export async function runTabdealFapiReadOnlyAudit({
     : symbols;
 
   const startTime = nowMs - 30 * 24 * 60 * 60 * 1000;
-  const [account, balance, positionRisk, income, transfers, openOrders] = await Promise.all([
+  const [account, balance, positionRisk, income, transfers] = await Promise.all([
     readFapiGet({apiKey, apiSecret, path: "/v3/account", fetchImpl}),
     readFapiGet({apiKey, apiSecret, path: "/v3/balance", fetchImpl}),
     readFapiGet({apiKey, apiSecret, path: "/v3/positionRisk", fetchImpl}),
@@ -599,9 +599,6 @@ export async function runTabdealFapiReadOnlyAudit({
       apiKey, apiSecret, path: "/v1/transfer",
       params: {startTime: nowMs - 24 * 60 * 60 * 1000, endTime: nowMs, limit: 100},
       fetchImpl
-    }),
-    readFapiGet({
-      apiKey, apiSecret, path: "/v1/openOrders", params: {limit: 100}, fetchImpl
     })
   ]);
 
