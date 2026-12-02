@@ -78,7 +78,7 @@ test("builds the public chart URL with Unix seconds and exact resolution", () =>
 });
 
 test("normalizes ascending contiguous rows and excludes the forming candle", () => {
-  const capturedAtMs = 10_000_000;
+  const capturedAtMs = 16_300_000;
   const intervalMs = TABDEAL_OFFICIAL_OHLCV_INTERVALS["60"].intervalMs;
   const first = 9_000_000;
   const result = normalizeTabdealOfficialOhlcvPayload({
@@ -111,11 +111,11 @@ test("normalizes ascending contiguous rows and excludes the forming candle", () 
 
 test("tests relative interval spacing without imposing Unix epoch alignment", () => {
   const result = normalizeTabdealOfficialOhlcvPayload({
-    data: [row(1_234_500), row(1_234_560)]
+    data: [row(1_234_530), row(1_234_590)]
   }, {
     symbol: "BTCUSDT", chartSymbol: "BTC_USDT",
     baseAsset: "BTC", quoteAsset: "USDT", quoteUnit: "USDT",
-    resolution: "60", capturedAtMs: 5_000_000
+    resolution: "60", capturedAtMs: 1_240_000_000
   });
   assert.equal(result.quality.continuous, true);
   assert.equal(result.quality.gapCount, 0);
