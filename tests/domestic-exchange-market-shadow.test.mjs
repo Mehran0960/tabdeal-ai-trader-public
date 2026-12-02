@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   parseTimestampMs,
   normalizeBookLevels,
-  calculateBookMetrics
+  calculateBookMetrics,
+  statusForMarket
 } from "../workers/domestic-exchange-market-shadow/index.js";
 
 test("normalizes numeric, seconds, millisecond and ISO timestamps",()=>{
@@ -56,4 +57,27 @@ test("public collection route uses the bounded D1 cooldown and submits work to w
   await Promise.all(pending);
   assert.match(statements[0].sql,/domestic_exchange_shadow_control/);
   assert.match(statements[0].sql,/last_started_at_ms/);
+});
+
+test("Nobitex IRT market status reads btc-rls rather than btc-usdt and fails closed",()=>{
+  const payloads={
+    nobitexIrtStats:{ok:true,payload:{stats:{
+      "btc-rls":{isClosed:false},
+      "btc-usdt":{isClosed:true}
+    }}},
+    nobitexUsdtStats:{ok:true,payload:{stats:{
+      "btc-rls":{isClosed:false},
+      "btc-usdt":{isClosed:true}
+    }}}
+  };
+  assert.equal(statusForMarket({
+    venue:"NOBITEX",symbol:"BTCIRT",quote:"RIAL",marketKey:"nobitexIrtStats"
+  },payloads),"active");
+  assert.equal(statusForMarket({
+    venue:"NOBITEX",symbol:"BTCUSDT",quote:"USDT",marketKey:"nobitexUsdtStats"
+  },payloads),"inactive");
+  const unknown={nobitexIrtStats:{ok:true,payload:{stats:{"btc-rls":{}}}}};
+  assert.equal(statusForMarket({
+    venue:"NOBITEX",symbol:"BTCIRT",quote:"RIAL",marketKey:"nobitexIrtStats"
+  },unknown),"unknown");
 });
