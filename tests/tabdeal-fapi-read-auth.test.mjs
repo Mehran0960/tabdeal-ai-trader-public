@@ -375,16 +375,18 @@ test("falls back per symbol when the preferred leverage alias returns a server e
     currentLeverage:eth.currentLeverage,
     fallbackAttempted:eth.fallbackAttempted,
     fallbackStatus:eth.fallbackStatus,
-    fallbackHttpStatus:eth.fallbackHttpStatus,
-    fallbackApiErrorCode:eth.fallbackApiErrorCode
+    primaryHttpStatus:eth.primaryHttpStatus,
+    primaryApiErrorCode:eth.primaryApiErrorCode,
+    fallbackHttpStatus:eth.fallbackHttpStatus
   },{
     status:"verified",
     symbolFormat:"COMPACT",
     currentLeverage:20,
     fallbackAttempted:true,
     fallbackStatus:"verified",
-    fallbackHttpStatus:500,
-    fallbackApiErrorCode:1300
+    primaryHttpStatus:500,
+    primaryApiErrorCode:1300,
+    fallbackHttpStatus:200
   });
   assert.ok(leverageRequests.includes("ETH_USDT"));
   assert.ok(leverageRequests.includes("ETHUSDT"));
