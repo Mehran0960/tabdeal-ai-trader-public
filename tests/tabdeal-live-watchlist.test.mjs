@@ -240,3 +240,32 @@ test("collects recent local trade activity with rate-spaced public GET requests"
   assert.deepEqual(calls.map(x => x.value.searchParams.get("symbol")), ["AAAUSDT", "BBBUSDT"]);
   assert.ok(calls.every(x => x.init.method === "GET"));
 });
+
+
+test("ranks up to 100 locally liquid candidates without changing the book-quality gates", () => {
+  const markets = [];
+  const books = [];
+  for (let i = 0; i < 101; i++) {
+    const symbol = "COIN" + String(i).padStart(3, "0") + "USDT";
+    markets.push(market(symbol));
+    const depth = 2_000 + i * 100;
+    books.push(book(symbol, depth, depth + 50, 10));
+  }
+  const result = rankTabdealLocalLiquidityCandidates({
+    universe: {coverageComplete: true, markets},
+    books,
+    capturedAtMs: NOW,
+    maxBookCandidates: 100,
+    coreSymbols: []
+  });
+  assert.equal(result.coverage.qualifiedBookCandidateCount, 101);
+  assert.equal(result.coverage.selectedBookCandidateCount, 100);
+  assert.equal(result.coverage.capped, true);
+  assert.equal(result.candidates[0].rank, 1);
+  assert.equal(result.candidates.at(-1).rank, 100);
+  assert.ok(result.candidates.every(row =>
+    row.spreadBps <= TABDEAL_DYNAMIC_WATCHLIST_POLICY.maxSpreadBps &&
+    row.bidDepthTop5Quote >= TABDEAL_DYNAMIC_WATCHLIST_POLICY.minTwoSidedTopFiveDepthUsdt &&
+    row.askDepthTop5Quote >= TABDEAL_DYNAMIC_WATCHLIST_POLICY.minTwoSidedTopFiveDepthUsdt
+  ));
+});
