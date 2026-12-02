@@ -1,0 +1,51 @@
+name: Tabdeal Official OHLCV Strategy Research
+
+on:
+  workflow_run:
+    workflows: ["Tabdeal Official Spot OHLCV History"]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tabdeal-official-ohlcv-strategy-research
+  cancel-in-progress: false
+
+jobs:
+  research:
+    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out append-only Tabdeal OHLCV archive
+        uses: actions/checkout@v4
+        with:
+          ref: signal-history
+          path: signal-history
+          token: ${{ github.token }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check and test research-only engine
+        run: |
+          node --check src/tabdeal-official-ohlcv-research.js
+          node --check scripts/tabdeal-official-ohlcv-research.mjs
+          node --test tests/tabdeal-official-ohlcv-research.test.mjs
+      - name: Run fixed Tabdeal Spot short-horizon screen
+        run: |
+          node scripts/tabdeal-official-ohlcv-research.mjs \
+            --history-dir signal-history/data/tabdeal-official-ohlcv
+      - name: Upload sanitized research report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tabdeal-official-ohlcv-research-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/tabdeal-official-ohlcv-research/latest.json
+          if-no-files-found: warn
+          retention-days: 30
