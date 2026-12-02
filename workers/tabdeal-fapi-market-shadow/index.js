@@ -20,12 +20,12 @@ const finiteOrNull = value => value !== null && value !== undefined &&
 
 function asSnapshotStatement(db, book, capturedAtMs) {
   return db.prepare(
-    \`INSERT OR REPLACE INTO tabdeal_fapi_market_snapshots (
+    `INSERT OR REPLACE INTO tabdeal_fapi_market_snapshots (
       symbol, captured_at_ms, market_status, book_status, best_bid, best_ask,
       mid_price, spread_bps, bid_top5_quote, ask_top5_quote, bid_top20_quote,
       ask_top20_quote, depth_imbalance, request_latency_ms, exchange_update_id,
       bid_levels_json, ask_levels_json, quote_walk_json, error_code
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     book.symbol,
     capturedAtMs,
@@ -51,7 +51,7 @@ function asSnapshotStatement(db, book, capturedAtMs) {
 
 function asUniverseStatement(db, market) {
   return db.prepare(
-    \`INSERT INTO tabdeal_fapi_market_universe (
+    `INSERT INTO tabdeal_fapi_market_universe (
       symbol, base_asset, quote_asset, market_status,
       price_precision, quantity_precision, quote_precision
     ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -67,7 +67,7 @@ function asUniverseStatement(db, market) {
        OR tabdeal_fapi_market_universe.market_status IS NOT excluded.market_status
        OR tabdeal_fapi_market_universe.price_precision IS NOT excluded.price_precision
        OR tabdeal_fapi_market_universe.quantity_precision IS NOT excluded.quantity_precision
-       OR tabdeal_fapi_market_universe.quote_precision IS NOT excluded.quote_precision\`
+       OR tabdeal_fapi_market_universe.quote_precision IS NOT excluded.quote_precision`
   ).bind(
     market.symbol,
     market.baseAsset ?? "",
@@ -115,11 +115,11 @@ export async function runTabdealFapiCollection(env, {
   }
 
   statements.push(env.DB.prepare(
-    \`INSERT OR REPLACE INTO tabdeal_fapi_probe_runs (
+    `INSERT OR REPLACE INTO tabdeal_fapi_probe_runs (
       captured_at_ms, status, active_market_count, selected_market_count,
       valid_book_count, failed_book_count, rotation_slot, rotation_group_count,
       median_spread_bps, quote_assets_json, error_code
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     nowMs,
     report.status,
@@ -135,9 +135,9 @@ export async function runTabdealFapiCollection(env, {
   ));
 
   statements.push(env.DB.prepare(
-    \`UPDATE tabdeal_fapi_probe_control
+    `UPDATE tabdeal_fapi_probe_control
      SET last_started_at_ms=?, last_finished_at_ms=?, last_status=?, last_error_code=?
-     WHERE singleton_id=1\`
+     WHERE singleton_id=1`
   ).bind(
     nowMs,
     Date.now(),
@@ -207,7 +207,7 @@ async function summary(env, url) {
   const hours = Math.max(1, Math.min(336, Number(url.searchParams.get("hours")) || 24));
   const since = Date.now() - hours * 60 * 60 * 1000;
   const result = await env.DB.prepare(
-    \`SELECT symbol,
+    `SELECT symbol,
        COUNT(*) AS samples,
        SUM(CASE WHEN book_status='valid' THEN 1 ELSE 0 END) AS valid_samples,
        AVG(spread_bps) AS average_spread_bps,
@@ -217,7 +217,7 @@ async function summary(env, url) {
      FROM tabdeal_fapi_market_snapshots
      WHERE captured_at_ms >= ?
      GROUP BY symbol
-     ORDER BY average_spread_bps ASC, samples DESC\`
+     ORDER BY average_spread_bps ASC, samples DESC`
   ).bind(since).all();
   return {
     generatedAt: new Date().toISOString(),
@@ -237,9 +237,9 @@ async function marketHistory(env, url) {
   const limit = Math.max(1, Math.min(2000, Number(url.searchParams.get("limit")) || 500));
   const since = Date.now() - hours * 60 * 60 * 1000;
   const result = await env.DB.prepare(
-    \`SELECT * FROM tabdeal_fapi_market_snapshots
+    `SELECT * FROM tabdeal_fapi_market_snapshots
      WHERE symbol=? AND captured_at_ms>=?
-     ORDER BY captured_at_ms DESC LIMIT ?\`
+     ORDER BY captured_at_ms DESC LIMIT ?`
   ).bind(symbol, since, limit).all();
   const snapshots = (result.results ?? []).map(row => ({
     ...row,
