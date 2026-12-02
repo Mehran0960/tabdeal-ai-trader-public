@@ -59,3 +59,26 @@ Live smoke checks completed at approximately 16:03 UTC:
 - Exir and Wallex still had zero valid books in this Worker egress at the time of the check; their market status remained unknown.
 
 No credentials or private endpoints were used. No account balances were read, and no order, cancellation, transfer, withdrawal or live-trading action occurred. This deployment only adds a read-only comparison route.
+
+
+## Independent GitHub Actions egress probe — 2026-12-02 16:06 UTC
+
+The existing unauthenticated public API probe ran successfully on a GitHub-hosted Ubuntu runner (run #46922457564). It made 23 public GET requests; no API keys, private endpoints, orders, cancellations, account reads, transfers or withdrawals were used.
+
+The probe demonstrates that Exir and Wallex public market-data endpoints were reachable from the GitHub runner even though the Cloudflare Worker egress had recorded HTTP 403 for those venues.
+
+| Venue / market | Public API result | Observed best-book spread | Notes |
+|---|---|---:|---|
+| Exir BTC/USDT | Health, constants, ticker, order book and trades usable; market active | 21.30 bps | Minimum base amount 0.00001 BTC; public book covered the illustrative 0.000033 BTC quantity |
+| Wallex BTC/USDT | Markets, depth, trades and OTC-markets endpoint reachable; spot market listed | 12.84 bps | Spot minimum quantity 0.00000001 BTC and minimum notional 1 USDT; public book covered the illustrative quantity |
+| Tabdeal BTC/USDT | Exchange info and depth usable; market active | 16.92 bps | Public metadata reported 0.000001 BTC minimum quantity and 1 USDT minimum notional |
+| Bitpin BTC/USDT | Markets, tickers, book and trades usable | 6.78 bps | Normalized minimum-order rule was not available from this public response |
+| Bitpin BTC/IRT (Toman quote) | Markets, tickers, book and trades usable | 0.66 bps | Quote amounts are Toman; minimum-order rule remains unverified |
+| Nobitex BTC/USDT | Stats, book and trades usable; market active | 9.21 bps | Minimum-order rule not established by this public probe |
+| Nobitex BTC/IRT (Rial quote) | Stats, book and trades usable; market active | 17.15 bps | Rial values require division by 10 for Toman-denominated depth comparisons |
+
+These are single-probe top-of-book observations from a short asynchronous public-data request, not synchronized executable prices. The observed spreads exclude commissions, slippage at the chosen order size, queue position, partial fills and latency risk. They must not be used to select a live venue or infer an arbitrage opportunity.
+
+The reference quantity `0.000033 BTC` is an illustrative probe parameter retained from an earlier read-only preflight; it is not a current account balance or authorization to trade. Bitpin and Nobitex minimum-order constraints remain unverified. Wallex's OTC response did not normalize into a usable pair quote; no OTC execution quote was obtained.
+
+**Engineering implication:** keep Exir and Wallex on the public-data-only list. A future continuous collector should use an explicitly reviewed, authenticated ingestion path from the GitHub runner (or another approved egress) into the existing research store. Do not expose an unauthenticated D1 write endpoint or silently bypass exchange egress restrictions.
