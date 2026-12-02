@@ -13,7 +13,8 @@ import {
   crossVenueBookUrl,
   crossVenueTradeUrl,
   makeCrossVenueBookSnapshot,
-  buildCrossVenueBookView
+  buildCrossVenueBookView,
+  publicSubrequestBudget
 } from "../workers/domestic-exchange-market-shadow/index.js";
 
 test("normalizes numeric, seconds, millisecond and ISO timestamps",()=>{
@@ -490,4 +491,42 @@ test("rejects trade timestamps beyond the allowed future clock-skew tolerance",(
   assert.equal(view.groups[0].validBookVenueCount,2);
   assert.equal(view.groups[0].freshTradeVenueCount,0);
   assert.equal(view.groups[0].crossVenueResearchReady,false);
+});
+
+
+test("worker market-data schedule stays within the 50 external subrequest free-plan ceiling",()=>{
+  const budget=publicSubrequestBudget();
+  assert.equal(budget.baseMarketCaptureRequests,15);
+  assert.equal(budget.universeDiscoveryRequests,4);
+  assert.equal(budget.maxSamplerMarketGroups,4);
+  assert.equal(budget.maxActiveVenuesPerGroup,3);
+  assert.equal(budget.bookAndTradeRequestsPerVenue,2);
+  assert.equal(budget.maxSamplerRequests,24);
+  assert.equal(budget.maxExternalSubrequestsPerInvocation,43);
+  assert.equal(budget.safetyMarginAgainst50ExternalSubrequests,7);
+  assert.equal(budget.maxSimultaneousOutgoingConnections,4);
+});
+
+test("default book sampler selects at most two markets per quote unit",()=>{
+  const latestRows=[];
+  for(const [quoteUnit,rawQuote] of [["USDT","USDT"],["TOMAN","IRT"]]) {
+    for(const base of ["BTC","ETH","MEME","ZEC","XAUT","USDC","SOL"]) {
+      for(const venue of ["BITPIN","NOBITEX","TABDEAL"]) {
+        latestRows.push({
+          venue,base_asset:base,quote_unit:quoteUnit,
+          quote_asset:venue==="NOBITEX"&&quoteUnit==="TOMAN"?"RIAL":rawQuote,
+          symbol:venue==="BITPIN"?base+"_"+rawQuote:base+(rawQuote==="IRT"?"IRT":rawQuote),
+          market_status:"active",
+          quote_conversion_factor:venue==="NOBITEX"&&quoteUnit==="TOMAN"?0.1:1,
+          comparable_quote_volume_24h:venue==="NOBITEX"?1000-(["BTC","ETH","MEME","ZEC","XAUT","USDC","SOL"].indexOf(base)*10):null
+        });
+      }
+    }
+  }
+  const chosen=selectCrossVenueBookCandidates(latestRows,[]);
+  assert.ok(chosen.length<=4);
+  assert.equal(chosen.filter(x=>x.quoteUnit==="TOMAN").length<=2,true);
+  assert.equal(chosen.filter(x=>x.quoteUnit==="USDT").length<=2,true);
+  assert.deepEqual(new Set(chosen.map(x=>x.quoteUnit)),new Set(["TOMAN","USDT"]));
+  assert.ok(chosen.every(x=>x.listings.length===3));
 });
