@@ -9,11 +9,6 @@ on:
       - "tests/tabdeal-fapi-public.test.mjs"
       - ".github/workflows/tabdeal-fapi-public-probe.yml"
   workflow_dispatch:
-    inputs:
-      max_depth_markets:
-        description: "Number of market order books to collect (up to all active markets)"
-        required: false
-        default: "120"
   schedule:
     - cron: "*/15 * * * *"
 
@@ -29,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      FAPI_MAX_MARKETS: \${{ github.event_name == 'schedule' && '44' || inputs.max_depth_markets || '120' }}
+      FAPI_MAX_MARKETS: 44
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
