@@ -6,6 +6,7 @@ import {
   normalizeTabdealOfficialOhlcvPayload,
   resolveTabdealChartMarket,
   TABDEAL_OFFICIAL_OHLCV_INTERVALS,
+  TABDEAL_OFFICIAL_OHLCV_PROFILES,
   TABDEAL_OFFICIAL_OHLCV_SAFETY_POLICY
 } from "../src/tabdeal-official-ohlcv.js";
 
@@ -218,4 +219,14 @@ test("public OHLCV history never qualifies for live execution", () => {
   assert.equal(TABDEAL_OFFICIAL_OHLCV_SAFETY_POLICY.prospectiveValidationEligible, false);
   assert.equal(TABDEAL_OFFICIAL_OHLCV_SAFETY_POLICY.exchangeExecutionEligible, false);
   assert.equal(TABDEAL_OFFICIAL_OHLCV_SAFETY_POLICY.orderSubmissionAllowed, false);
+});
+
+test("research collection profiles include intraday and multi-horizon native Tabdeal candles", () => {
+  assert.deepEqual(TABDEAL_OFFICIAL_OHLCV_PROFILES.map(row => row.resolution), [
+    "5", "15", "60", "240", "1D"
+  ]);
+  assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "5").lookbackDays, 30);
+  assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "15").lookbackDays, 90);
+  assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "240").lookbackDays, 202);
+  assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "1D").lookbackDays, 402);
 });
