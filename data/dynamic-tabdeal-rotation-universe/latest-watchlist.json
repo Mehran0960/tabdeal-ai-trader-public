@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "watchlistType": "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH",
   "status": "no_market_passed_book_and_activity_gates",
-  "generatedAt": "2026-12-02T15:01:53.511Z",
-  "validUntil": "2026-12-02T23:01:53.511Z",
+  "generatedAt": "2026-12-02T21:04:51.724Z",
+  "validUntil": "2026-12-03T05:04:51.724Z",
   "quoteAsset": "USDT",
   "source": {
     "venue": "Tabdeal",
@@ -36,8 +36,8 @@
   "coverage": {
     "universeMarketCount": 501,
     "orderBookSnapshotCount": 501,
-    "qualifiedBookCandidateCount": 57,
-    "selectedBookCandidateCount": 57,
+    "qualifiedBookCandidateCount": 56,
+    "selectedBookCandidateCount": 56,
     "capped": false,
     "rejected": {
       "coreSymbol": 6,
@@ -48,20 +48,20 @@
       "duplicateBook": 0,
       "missingOrInvalidBook": 0,
       "staleBook": 0,
-      "wideSpread": 436,
-      "shallowBidOrAsk": 2
+      "wideSpread": 432,
+      "shallowBidOrAsk": 7
     },
-    "activityCandidateCount": 57,
+    "activityCandidateCount": 56,
     "activityQualifiedCount": 0,
     "selectedSymbolCount": 0,
     "activityRejected": {
       "missingActivity": 0,
       "duplicateActivity": 0,
-      "activityFetchOrParseFailure": 0,
+      "activityFetchOrParseFailure": 1,
       "truncatedActivityWindow": 0,
-      "staleLatestTrade": 54,
+      "staleLatestTrade": 53,
       "insufficientTradeCount": 2,
-      "insufficientQuoteVolume": 1
+      "insufficientQuoteVolume": 0
     }
   },
   "symbols": [],
