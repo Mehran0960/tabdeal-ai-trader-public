@@ -620,7 +620,7 @@ export function buildUniverseSnapshot(capturedAtMs,payloads) {
     const symbol=String(market?.symbol??"").toUpperCase();
     if (!base||!symbol||!quote) continue;
     const spotAllowed=market.isSpotTradingAllowed===true &&
-      Array.isArray(market.permissions) && market.permissions.includes("SPOT");
+      (!Array.isArray(market.permissions) || market.permissions.includes("SPOT"));
     const marketStatus=market.isSpotTradingAllowed===true&&market.status==="TRADING"
       ? "active"
       : market.isSpotTradingAllowed===false||market.status!=="TRADING"?"inactive":"unknown";
@@ -657,7 +657,7 @@ export function buildUniverseView({latestRows = [],latestRuns = [],history = [],
     const key=base+"/"+quoteUnit;
     if (!grouped.has(key)) grouped.set(key,[]);
     grouped.get(key).push({
-      venue:row.venue,symbol:row.symbol,marketStatus:row.market_status,
+      venue:row.venue,symbol:row.symbol,quoteUnit:row.quote_unit,marketStatus:row.market_status,
       lastPrice:finiteNumber(row.last_price),
       dailyChangeRaw:finiteNumber(row.daily_change_raw),
       baseVolume24h:finiteNumber(row.base_volume_24h),
@@ -689,7 +689,7 @@ export function buildUniverseView({latestRows = [],latestRuns = [],history = [],
       status:active.length>=2?"cross_listed_for_research":active.length===1?"single_active_venue":"no_active_venue",
       turnoverReference:benchmark?{
         venue:benchmark.venue,quoteVolume24h:benchmark.comparableQuoteVolume24h,
-        quoteUnit:benchmark.quoteUnit==="TOMAN"?"TOMAN":"USDT",
+        quoteUnit:market.split("/")[1],
         source:"Nobitex public market stats; indicative reference, not a cross-venue normalized rank"
       }:null,
       listings:listings.sort((a,b)=>a.venue.localeCompare(b.venue))
