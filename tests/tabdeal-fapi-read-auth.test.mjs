@@ -165,6 +165,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   });
 
   assert.equal(calls.length,6+TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.length+
+    TABDEAL_FAPI_AUDIT_SYMBOLS.length+
     (TABDEAL_FAPI_AUDIT_SYMBOLS.length-1)+TABDEAL_FAPI_AUDIT_SYMBOLS.length);
   assert.ok(calls.every(call=>call.options.method==="GET"));
   assert.ok(calls.every(call=>call.url.pathname.startsWith("/r/fapi/")));
@@ -188,7 +189,10 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.positionsRead.openPositionCount,0);
   assert.equal(report.openOrdersRead.status,"read");
   assert.equal(report.openOrdersRead.openOrderCount,0);
-  assert.deepEqual(report.openOrdersRead.statusCounts,[]);
+  assert.equal(report.openOrdersRead.symbols.length,TABDEAL_FAPI_AUDIT_SYMBOLS.length);
+  assert.ok(report.openOrdersRead.symbols.every(row=>
+    row.status==="read"&&row.openOrderCount===0
+  ));
   assert.equal(report.leverageRead.symbolFormat,"COMPACT");
   assert.deepEqual(report.leverageRead.symbolFormatProbes.map(x=>x.symbol),["BTCUSDT","BTC_USDT"]);
   assert.equal(report.leverageRead.symbolFormatProbes.length,2);
