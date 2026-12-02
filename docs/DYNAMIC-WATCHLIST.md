@@ -75,3 +75,10 @@ disabled.
 - The runtime watchlist validator accepts the corresponding maximum rank of 100. The downstream watchlist still selects at most 20 symbols, and the production Worker still captures at most two dynamic symbols alongside its six core symbols.
 - No quality threshold was relaxed: the ≤35 bps spread, ≥1,000 USDT depth on both sides, ≤15-minute book age, complete 5-minute trade window, ≥2 trades, ≥100 USDT turnover, and ≤3-minute effective latest-trade age gates remain unchanged.
 - The expected incremental cost is at most 40 additional public GET /trades requests per two-hour collector run, rate-spaced by 100 ms. This affects the GitHub Actions public-data collector, not the Worker’s per-minute D1 polling budget.
+
+
+## Stale-source publication race recovery — 2026-12-02
+
+- If the Worker receives an upstream watchlist whose source timestamp is stale, it records the stale-source error and retries after **one minute**. This handles the narrow race where a scheduled Worker invocation reads the old raw-file revision just before the market-history collector publishes the new file.
+- Network, malformed-schema, safety-contract and other refresh failures keep the existing **15-minute** backoff. The normal cache refresh cadence and all market-quality gates remain unchanged.
+- A stale/invalid feed still falls back to the six core symbols. The shorter retry only rechecks the public discovery file; it does not change order authority, Paper eligibility, D1 candle polling cadence, or live-trading state.
