@@ -1,5 +1,7 @@
 name: Domestic Exchange Read-Only Venue Probe
 
+# Workflow edits intentionally trigger a fresh, unauthenticated public API reachability check.
+
 on:
   push:
     branches: [main]
