@@ -25,6 +25,8 @@ export const TABDEAL_OFFICIAL_OHLCV_RESEARCH_SYMBOLS = Object.freeze([
 ]);
 
 export const TABDEAL_OFFICIAL_OHLCV_PROFILES = Object.freeze([
+  Object.freeze({resolution: "5", interval: "5m", intervalMs: 5 * 60_000, lookbackDays: 30}),
+  Object.freeze({resolution: "15", interval: "15m", intervalMs: 15 * 60_000, lookbackDays: 90}),
   Object.freeze({resolution: "60", interval: "1h", intervalMs: 60 * 60_000, lookbackDays: 202}),
   Object.freeze({resolution: "240", interval: "4h", intervalMs: 4 * 60 * 60_000, lookbackDays: 202}),
   Object.freeze({resolution: "1D", interval: "1d", intervalMs: 24 * 60 * 60_000, lookbackDays: 402})
