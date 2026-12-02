@@ -51,6 +51,13 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
   });
   assert.equal(new URL(underscoreVariant.url).searchParams.get("symbol"),"BTC_USDT");
   assert.ok(TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.includes("BTC_USDT"));
+  for (const symbol of ["ETH_USDT","XRP_USDT","BNB_USDT","SOL_USDT","TRX_USDT","ADA_USDT","DOGE_USDT"]) {
+    const request = buildTabdealSignedFapiReadRequest({
+      apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
+      params:{symbol},timestamp:fixedTime
+    });
+    assert.equal(new URL(request.url).searchParams.get("symbol"),symbol);
+  }
   assert.throws(() => buildTabdealSignedFapiReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
     params:{symbol:"BTCUSDT",leverage:100},timestamp:fixedTime
