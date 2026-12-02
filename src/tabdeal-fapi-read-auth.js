@@ -254,23 +254,39 @@ function findUsdtRow(data) {
         Array.isArray(data?.data) ? data.data :
           Array.isArray(data?.result) ? data.result :
             Array.isArray(data?.rows) ? data.rows : null;
-  if (!rows) return {rowCount: null, status: "not_returned", availableStatus: "not_returned"};
+  if (!rows) return {
+    rowCount: null, status: "not_returned", availableStatus: "not_returned",
+    walletStatus: "not_returned", marginBalanceStatus: "not_returned",
+    crossWalletBalanceStatus: "not_returned"
+  };
   const matches = rows.filter(row => isRecord(row) &&
     String(row.asset ?? "").trim().toUpperCase() === "USDT");
   if (matches.length === 0) {
-    return {rowCount: 0, status: "absent", availableStatus: "not_applicable"};
+    return {
+      rowCount: 0, status: "absent", availableStatus: "not_applicable",
+      walletStatus: "not_applicable", marginBalanceStatus: "not_applicable",
+      crossWalletBalanceStatus: "not_applicable"
+    };
   }
   if (matches.length !== 1) {
-    return {rowCount: matches.length, status: "ambiguous", availableStatus: "ambiguous"};
+    return {
+      rowCount: matches.length, status: "ambiguous", availableStatus: "ambiguous",
+      walletStatus: "ambiguous", marginBalanceStatus: "ambiguous",
+      crossWalletBalanceStatus: "ambiguous"
+    };
   }
   const row = matches[0];
   const available = row.availableBalance ?? row.available ?? row.free;
   const wallet = row.walletBalance ?? row.balance ?? row.totalWalletBalance;
+  const margin = row.marginBalance;
+  const crossWallet = row.crossWalletBalance;
   return {
     rowCount: 1,
     status: "present",
     availableStatus: positiveStatus(available),
     walletStatus: positiveStatus(wallet),
+    marginBalanceStatus: positiveStatus(margin),
+    crossWalletBalanceStatus: positiveStatus(crossWallet),
     // Exact balances stay in memory and are never copied to the report.
     _availableQuote: Number.isFinite(Number(available)) ? Number(available) : null,
     _walletQuote: Number.isFinite(Number(wallet)) ? Number(wallet) : null
@@ -672,7 +688,9 @@ export async function runTabdealFapiReadOnlyAudit({
       accountUsdtAssetRows:accountUsdt.length,
       usdtAssetStatus:accountUsdtSummary.status,
       usdtAvailableBalanceStatus:accountUsdtSummary.availableStatus,
-      usdtWalletBalanceStatus:accountUsdtSummary.walletStatus??"not_returned"
+      usdtWalletBalanceStatus:accountUsdtSummary.walletStatus??"not_returned",
+      usdtMarginBalanceStatus:accountUsdtSummary.marginBalanceStatus??"not_returned",
+      usdtCrossWalletBalanceStatus:accountUsdtSummary.crossWalletBalanceStatus??"not_returned"
     },
     balanceRead:{
       ok:balance.ok,
@@ -684,6 +702,8 @@ export async function runTabdealFapiReadOnlyAudit({
       usdtAssetStatus:balanceSummary.status,
       usdtAvailableBalanceStatus:balanceSummary.availableStatus,
       usdtWalletBalanceStatus:balanceSummary.walletStatus??"not_returned",
+      usdtMarginBalanceStatus:balanceSummary.marginBalanceStatus??"not_returned",
+      usdtCrossWalletBalanceStatus:balanceSummary.crossWalletBalanceStatus??"not_returned",
       exactAmountsUsedInProcess:balance.ok,
       exactAmountsLogged:false,
       exactAmountsPersisted:false
