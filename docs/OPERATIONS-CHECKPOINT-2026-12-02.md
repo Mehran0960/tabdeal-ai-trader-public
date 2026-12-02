@@ -47,6 +47,18 @@ The latest inspected production snapshot at 2026-12-02 05:05:20 UTC showed:
 
 The separate IRT Paper canary contains one completed virtual BTCIRT trade (+191.6169 Toman realized) and one rejected entry; a single virtual trade is not a profitability sample. The legacy USDT Paper ledger contains only two virtual trades and is not sufficient evidence for strategy promotion.
 
+## Prospective Tabdeal-local forward markout audit (05:18 UTC)
+
+A read-only D1 aggregate of the persisted dual-market opportunity signals provides an early forward check using subsequent closed local Tabdeal 1m trade candles. It is not a fill simulation: the reference entry is the observed best ask, the exit is a future trade-candle close, and net markout subtracts the engine's estimated round-trip friction.
+
+- 520 ranked signal records were stored: 387 USDT-quoted and 133 IRT-quoted.
+- 476 records had a completed 5-minute forward markout at the audit time: 346 USDT and 130 IRT; 44 were still unmarked.
+- USDT: average 5m gross markout -12.67 bps, average estimated friction 112.88 bps, average net markout -125.39 bps; 0 of 346 marked outcomes were net-positive.
+- IRT: average 5m gross markout -26.06 bps, average estimated friction 135.00 bps, average net markout -160.63 bps; 0 of 130 marked outcomes were net-positive.
+- No signal in this aggregate was Paper-eligible at capture time. The results are an adverse interim signal-quality/cost diagnostic, not realized PnL or a statistically mature strategy verdict.
+
+The observed move that generated a signal is not a forecast of the next five minutes. These forward markouts currently show that the short-horizon momentum, scalp and volatility-expansion candidates have not demonstrated post-signal edge after modeled friction. Do not promote or live-enable them from this dataset.
+
 ## Historical strategy validation
 
 The latest strategy-family tournament run [#46814057382](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46814057382) completed successfully but reported `no_family_passed_all_gates`.
