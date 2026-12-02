@@ -41,6 +41,7 @@ function safeInteger(value) {
 
 function decimalString(value, {allowZero = false} = {}) {
   if (typeof value !== "string" && typeof value !== "number") return null;
+  if (typeof value === "string" && value.trim() === "") return null;
   const number = Number(value);
   if (!Number.isFinite(number) || (allowZero ? number < 0 : number <= 0)) return null;
   return String(number);
