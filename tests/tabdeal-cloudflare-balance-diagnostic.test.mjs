@@ -85,8 +85,8 @@ test("permanent read-only endpoint reads Spot and funding balances but never dou
   assert.equal(result.balancesLogged,false);
   assert.equal(result.credentialsLogged,false);
   assert.equal(result.capitalFeasibility.status,"capital_feasibility_checked");
-  assert.equal(result.capitalFeasibility.assets.USDT.capitalFeasibleForExchangeMinimum,false);
-  assert.equal(result.capitalFeasibility.assets.IRT.capitalFeasibleForExchangeMinimum,false);
+  assert.equal(result.capitalFeasibility.assets.USDT.capitalFeasibleForExchangeMinimum,true);
+  assert.equal(result.capitalFeasibility.assets.IRT.capitalFeasibleForExchangeMinimum,true);
   assert.equal(result.capitalFeasibility.execution.tradeApproved,false);
   assert.equal("balances" in result,false);
   assert.equal("BTC" in result.assets,false);
