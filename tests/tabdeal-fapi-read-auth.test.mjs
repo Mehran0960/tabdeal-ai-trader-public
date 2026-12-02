@@ -282,7 +282,7 @@ test("selects the underscore symbol format only when the compact format is rejec
     }
   });
   assert.equal(report.leverageRead.symbolFormat,"UNDERSCORE");
-  assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorClass,"symbol_or_market_rejected");
+  assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorClass,"fapi_invalid_symbol_or_asset");
   assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorCode,1208);
   assert.equal(report.leverageRead.allCoreSymbolsVerified,true,JSON.stringify({
     selectedFormat:report.leverageRead.symbolFormat,
@@ -318,7 +318,7 @@ test("does not fan out symbol-specific private reads when neither FAPI symbol fo
   });
   assert.equal(symbolSpecificCalls,2);
   assert.equal(report.leverageRead.symbolFormat,"NOT_VERIFIED");
-  assert.equal(report.leverageRead.symbolFormatProbes.every(x=>x.apiErrorClass==="symbol_or_market_rejected"),true);
+  assert.equal(report.leverageRead.symbolFormatProbes.every(x=>x.apiErrorClass==="fapi_invalid_symbol_or_asset"),true);
   assert.equal(report.leverageRead.symbols.length,0);
   assert.ok(report.blockers.includes("private_fapi_symbol_format_not_verified"));
   assert.equal(report.executionReadiness.liveExecutionAllowed,false);
@@ -377,7 +377,9 @@ test("falls back per symbol when the preferred leverage alias returns a server e
     fallbackStatus:eth.fallbackStatus,
     primaryHttpStatus:eth.primaryHttpStatus,
     primaryApiErrorCode:eth.primaryApiErrorCode,
-    fallbackHttpStatus:eth.fallbackHttpStatus
+    primaryApiErrorClass:eth.primaryApiErrorClass,
+    fallbackHttpStatus:eth.fallbackHttpStatus,
+    fallbackApiErrorClass:eth.fallbackApiErrorClass
   },{
     status:"verified",
     symbolFormat:"COMPACT",
@@ -386,7 +388,9 @@ test("falls back per symbol when the preferred leverage alias returns a server e
     fallbackStatus:"verified",
     primaryHttpStatus:500,
     primaryApiErrorCode:1300,
-    fallbackHttpStatus:200
+    primaryApiErrorClass:"fapi_unknown_server_error",
+    fallbackHttpStatus:200,
+    fallbackApiErrorClass:null
   });
   assert.ok(leverageRequests.includes("ETH_USDT"));
   assert.ok(leverageRequests.includes("ETHUSDT"));
@@ -395,6 +399,92 @@ test("falls back per symbol when the preferred leverage alias returns a server e
   assert.equal(report.executionReadiness.liveExecutionAllowed,false);
   assert.equal(report.safety.ordersSubmitted,false);
   assert.equal(report.safety.leverageChanged,false);
+});
+
+test("diagnoses zero available USDT with positive wallet and no observed open exposure",async()=>{
+  const calls=[];
+  const report=await runTabdealFapiReadOnlyAudit({
+    apiKey:"test-key",apiSecret:"test-secret",nowMs:fixedTime,
+    fetchImpl:async(url,options)=>{
+      const parsed=new URL(url),path=parsed.pathname,symbol=parsed.searchParams.get("symbol");
+      calls.push({path,method:options.method,hasSignature:parsed.searchParams.has("signature")});
+      assert.equal(options.method,"GET");
+      let body;
+      if(path.endsWith("/v3/account")){
+        body={canTrade:true,canDeposit:true,canWithdraw:true,assets:[{
+          asset:"USDT",walletBalance:"12.5000",availableBalance:"0",
+          marginBalance:"12.5000",crossWalletBalance:"12.5000",
+          crossUnPnl:"0",unrealizedProfit:"0"
+        }],positions:[]};
+      }else if(path.endsWith("/v3/balance")){
+        body=[{asset:"USDT",walletBalance:"12.5000",availableBalance:"0",
+          crossWalletBalance:"12.5000",crossUnPnl:"0"}];
+      }else if(path.endsWith("/v3/positionRisk")){
+        body=[];
+      }else if(path.endsWith("/v1/income")){
+        body=[];
+      }else if(path.endsWith("/v1/transfer")){
+        body=[
+          {tranId:1,asset:"USDT",amount:"5.0",type:2,status:"CONFIRMED",timestamp:fixedTime},
+          {tranId:2,asset:"USDT",amount:"7.5",type:2,status:"CONFIRMED",timestamp:fixedTime-1000},
+          {tranId:3,asset:"USDT",amount:"2.0",type:1,status:"CONFIRMED",timestamp:fixedTime-2000}
+        ];
+      }else if(path.endsWith("/v1/exchangeInfo")){
+        body={symbols:TABDEAL_FAPI_AUDIT_SYMBOLS.map(item=>({
+          symbol:item,baseAsset:item.slice(0,-4),quoteAsset:"USDT",status:"TRADING"
+        }))};
+      }else if(path.endsWith("/v1/leverage")){
+        body={symbol,leverage:10};
+      }else if(path.endsWith("/v1/userTrades")){
+        body=[];
+      }else if(path.endsWith("/v1/openOrders")){
+        body=[];
+      }else{
+        throw new Error("unexpected_endpoint:"+path);
+      }
+      return {ok:true,status:200,text:async()=>JSON.stringify(body)};
+    }
+  });
+
+  assert.equal(report.accountRead.usdtAvailableBalanceStatus,"zero");
+  assert.equal(report.balanceRead.usdtAvailableBalanceStatus,"zero");
+  assert.equal(report.accountRead.usdtWalletBalanceStatus,"positive");
+  assert.equal(report.accountRead.usdtMarginBalanceStatus,"positive");
+  assert.equal(report.accountRead.usdtCrossWalletBalanceStatus,"positive");
+  assert.equal(report.positionsRead.openPositionCount,0);
+  assert.equal(report.openOrdersRead.status,"read");
+  assert.equal(report.openOrdersRead.openOrderCount,0);
+  assert.deepEqual(report.collateralDiagnostics,{
+    accountAndBalanceAvailableStatus:"match",
+    accountAvailableBalanceStatus:"zero",
+    balanceAvailableBalanceStatus:"zero",
+    accountWalletBalanceStatus:"positive",
+    balanceWalletBalanceStatus:"positive",
+    accountMarginBalanceStatus:"positive",
+    accountCrossWalletBalanceStatus:"positive",
+    balanceCrossWalletBalanceStatus:"positive",
+    openPositionCount:0,
+    openOrderCount:0,
+    noObservedOpenExposure:true,
+    diagnosis:"zero_available_with_positive_wallet_and_no_observed_open_exposure",
+    rootCause:"not_determined_by_read_only_account_balance_position_and_open_order_responses"
+  });
+  assert.ok(report.blockers.includes(
+    "usdt_available_balance_zero_despite_positive_wallet_and_no_observed_open_exposure"
+  ));
+  assert.equal(report.transferHistory.usdtInboundTransferCount,2);
+  assert.equal(report.transferHistory.confirmedUsdtInboundTransferCount,2);
+  assert.equal(report.executionReadiness.liveExecutionAllowed,false);
+  assert.equal(report.safety.ordersSubmitted,false);
+  assert.equal(report.safety.transfersMade,false);
+  assert.ok(calls.every(call=>call.method==="GET"));
+  assert.ok(calls.filter(call=>call.path.startsWith("/r/fapi/")&&!call.path.endsWith("/v1/exchangeInfo"))
+    .every(call=>call.hasSignature));
+  const serialized=JSON.stringify(report);
+  for(const secret of ["12.5000","5.0","7.5","2.0","test-secret"]) {
+    assert.equal(serialized.includes(secret),false,"sensitive value leaked: "+secret);
+  }
+  assert.equal(serialized.includes("signature"),false);
 });
 
 test("fails closed when any required private read returns an HTTP error",async()=>{
