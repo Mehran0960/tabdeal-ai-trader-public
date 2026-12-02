@@ -136,7 +136,7 @@ export function parseTabdealFapiBroadcastTrade(raw, expectedSymbol, receivedAtMs
 
 function normalizePositiveDecimal(value) {
   const [wholeRaw, fractionRaw = ""] = String(value).split(".");
-  const whole = wholeRaw.replace(/^0+(?=\\d)/, "") || "0";
+  const whole = wholeRaw.replace(/^0+(?=\d)/, "") || "0";
   const fraction = fractionRaw.replace(/0+$/, "");
   return fraction ? whole + "." + fraction : whole;
 }
