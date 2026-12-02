@@ -6,8 +6,6 @@ on:
     paths:
       - "scripts/probe-tabdeal-spot-trade-stream.mjs"
       - ".github/workflows/tabdeal-spot-trade-capability-probe.yml"
-  schedule:
-    - cron: "31 */6 * * *"
   workflow_dispatch:
 
 permissions:
