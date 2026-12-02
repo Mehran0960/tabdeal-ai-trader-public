@@ -208,3 +208,10 @@ Based on the measured window, replacing roughly 96 historical scans/day with one
 ### Operational fallback
 
 Do not disable or slow one-minute capture to save D1. Do not retry quota failures in a tight loop, bypass D1-backed leases or data-quality checks, or allow live orders when required state cannot be read. If usage approaches 70%, suppress historical repair and broad diagnostics first; preserve the real-time capture and fail closed for any action that cannot be safely reconciled. No paid upgrade is enabled by this policy.
+
+
+## Microcapital feasibility diagnostic — 2026-12-02
+
+The bearer-protected read-only balance diagnostic now also compares verified Spot free quote balances with the current active Tabdeal Spot `MIN_NOTIONAL` filters. This is a lower bound only: the symbol's minimum lot quantity multiplied by its live price can raise the actual order minimum. It keeps USDT and native IRT/Toman separate, does not add Funding-wallet readings, and applies the current 20% gross-exposure cap plus an explicitly labeled 40 bps/side fee assumption for the cash-affordability estimate. The assessment is capital-only: it does not authorize an order and does not replace strategy qualification, current order-book checks, durable order reconciliation, or execution-readiness gates.
+
+If the public `exchangeInfo` request fails, private balances can still be returned through the protected route while the capital-feasibility section is marked unavailable. This check is read-only and performs no D1 queries, orders, cancellations, transfers, or withdrawals. No personal balance values are written to repository files or logs.

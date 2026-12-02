@@ -45,6 +45,8 @@ import {
   shouldRunTabdealFourHourBackfill
 } from "../../src/tabdeal-local-four-hour-candles.js";
 
+import {assessTabdealMicroCapitalFeasibility} from "../../src/tabdeal-capital-feasibility.js";
+
 const KRAKEN_OHLC = "https://api.kraken.com/0/public/OHLC";
 const TABDEAL_API = "https://api1.tabdeal.org/r/api/v1";
 const SYMBOL = "BTCUSDT";
@@ -2736,6 +2738,18 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
     }
     const complete = Object.values(assets).every(item => item.status === "verified") &&
       Object.values(fundingAssets).every(item => item.status === "verified");
+    // Public market metadata supplies the current active Spot minimum-order
+    // filters. A failure here must not invalidate the private balance read;
+    // it only makes the capital-feasibility assessment unavailable.
+    let exchangeInfo = null;
+    try {
+      exchangeInfo = await getJson(TABDEAL_API + "/exchangeInfo", MAX_BOOK_FETCH_MS, fetchImpl);
+    } catch {
+      exchangeInfo = null;
+    }
+    const capitalFeasibility = assessTabdealMicroCapitalFeasibility({
+      spotBalances: assets, exchangeInfo, nowMs
+    });
     return {
       status: complete ? "signed_account_balances_confirmed" : "signed_account_balance_rows_incomplete",
       checkedAt: new Date(nowMs).toISOString(),
@@ -2745,6 +2759,7 @@ export async function runTabdealCloudflareReadOnlyBalanceDiagnostic(
       assets,
       fundingAssets,
       combined,
+      capitalFeasibility,
       quoteUnits: {USDT: "USDT", IRT: "TOMAN"},
       ...safety
     };
