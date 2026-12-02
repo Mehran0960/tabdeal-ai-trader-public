@@ -2,7 +2,7 @@ const DEFAULT_TABDEAL_API_BASE = "https://api1.tabdeal.org/r/api/v1";
 
 export const TABDEAL_DYNAMIC_WATCHLIST_POLICY = Object.freeze({
   maxSymbols: 20,
-  maxBookCandidates: 60,
+  maxBookCandidates: 100,
   maxBookAgeMs: 15 * 60_000,
   maxSpreadBps: 35,
   minTwoSidedTopFiveDepthUsdt: 1_000,
