@@ -124,11 +124,14 @@ test("symbol capture work is chunked into no more than six concurrent polls", ()
 test("refreshes and persists a validated dynamic list, then reuses the cached list during cooldown", async () => {
   const db = dynamicWatchlistDb();
   let fetchCount = 0;
-  const fetchImpl = async () => {
+  let fetchOptions = null;
+  const fetchImpl = async (_url, options) => {
     fetchCount++;
+    fetchOptions = options;
     return {ok: true, json: async () => validPayload()};
   };
   const first = await readTabdealDynamicWatchlist({DB: db.DB}, {nowMs: NOW, fetchImpl});
+  assert.equal(fetchOptions.cache, "no-store");
   assert.equal(first.status, "refreshed");
   assert.deepEqual(first.dynamicSymbols, ["SUIUSDT"]);
   assert.ok(first.symbols.includes("BTCUSDT"));
