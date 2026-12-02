@@ -1,5 +1,7 @@
 name: Public Research CI
 
+# This workflow also validates read-only multi-venue universe discovery and D1 schema changes.
+
 on:
   workflow_dispatch:
   push:
