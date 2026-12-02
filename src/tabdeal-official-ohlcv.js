@@ -310,6 +310,9 @@ export async function fetchTabdealOfficialOhlcv({
   const url = buildTabdealOfficialOhlcvUrl({
     chartSymbol, fromSeconds, toSeconds, resolution
   });
+  // Anchor candle-closure checks before the request. A bar that closes while
+  // the HTTP request is in flight must not be treated as present in its payload.
+  const capturedAtMs = clock();
   const response = await fetchImpl(url, {
     method: "GET",
     headers: {accept: "application/json"},
@@ -320,7 +323,6 @@ export async function fetchTabdealOfficialOhlcv({
     throw new Error("tabdeal_official_ohlcv_http_" + Number(response?.status || 0));
   }
   const payload = await response.json();
-  const capturedAtMs = clock();
   const normalized = normalizeTabdealOfficialOhlcvPayload(payload, {
     symbol,
     chartSymbol,
