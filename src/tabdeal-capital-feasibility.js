@@ -71,8 +71,8 @@ export function assessTabdealMicroCapitalFeasibility({
     const quoteUnit = quoteAsset === "IRT" ? "TOMAN" : "USDT";
     const balance = spotBalances[quoteAsset];
     const marketMinimum = minimumSpotNotional(exchangeInfo, quoteAsset);
-    if (!balance || balance.status !== "verified" || !positiveNumber(balance.free) ||
-        !marketMinimum) {
+    if (!balance || balance.status !== "verified" || !finiteNumber(balance.free) ||
+        Number(balance.free) < 0 || !marketMinimum) {
       assets[quoteAsset] = {
         status:"unavailable",
         quoteUnit,
@@ -106,7 +106,7 @@ export function assessTabdealMicroCapitalFeasibility({
       maximumPermittedNotional:round(maximumPermittedNotional),
       maximumGrossExposurePctEquity:Number(policy.maxGrossExposurePctEquity),
       assumedFeeBpsPerSide:Number(policy.assumedFeeBpsPerSide),
-      minimumActiveSpotOrder: {
+      lowestActiveSpotMinNotionalFilter: {
         notional:round(marketMinimum.minNotional),
         estimatedEntryFee:round(minimumOrderFee),
         estimatedCashRequired:round(minimumOrderCashRequired),
@@ -138,13 +138,13 @@ export function assessTabdealMicroCapitalFeasibility({
     status:availableCount===policy.quoteAssets.length ? "capital_feasibility_checked" : "partially_available",
     checkedAt:new Date(nowMs).toISOString(),
     methodology:{
-      scope:"capital_and_exchange_minimum_only",
+      scope:"capital_and_min_notional_filter_lower_bound_only",
       balanceSource:"signed_spot_account_free_quote",
       fundingBalancesAdded:false,
       quoteAssetsKeptSeparate:true,
       assumedFeeBpsPerSide:Number(policy.assumedFeeBpsPerSide),
       maxGrossExposurePctEquity:Number(policy.maxGrossExposurePctEquity),
-      note:"Passing this check is not strategy, liquidity, order-book, permission, or live-execution approval."
+      note:"MIN_NOTIONAL is only a lower bound; LOT_SIZE at the live price may raise the effective minimum. Passing this check is not strategy, liquidity, order-book, permission, or live-execution approval."
     },
     assets,
     execution:{capitalOnlyCheck:true,tradeApproved:false,ordersSubmitted:false,fundsMoved:false}
