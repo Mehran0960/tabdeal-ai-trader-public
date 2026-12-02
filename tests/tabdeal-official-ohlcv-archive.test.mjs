@@ -95,6 +95,7 @@ test("changed historical candles append explicit revisions without overwriting o
       capturedAtMs: original.capturedAtMs + 86_400_000
     });
     const state = await readArchiveState(historyDir);
+    const originalFingerprint = state.get("BTCUSDT|60|" + openTimeMs).fingerprint;
     const result = await appendArchive([revised], state, historyDir);
 
     assert.equal(result.revisionRecordCount, 1);
@@ -111,10 +112,7 @@ test("changed historical candles append explicit revisions without overwriting o
     assert.equal(lines[1].recordType, "candle_revision");
     assert.equal(lines[1].close, "60002.1");
     assert.equal(lines[1].revisionNumber, 1);
-    assert.equal(
-      lines[1].supersedesFingerprint,
-      state.get("BTCUSDT|60|" + openTimeMs).fingerprint
-    );
+    assert.equal(lines[1].supersedesFingerprint, originalFingerprint);
 
     const latest = await readArchiveState(historyDir);
     assert.equal(latest.get("BTCUSDT|60|" + openTimeMs).revisionNumber, 1);
