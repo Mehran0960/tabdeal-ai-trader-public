@@ -62,13 +62,13 @@ function fakeFetch() {
   return {fetchImpl, requests};
 }
 
-test("FAPI collector writes one durable snapshot and one latest pointer with 14-day TTL", async () => {
+test("FAPI collector writes one immutable snapshot with 14-day TTL", async () => {
   const FAPI_DATA = makeKV();
   const {fetchImpl, requests} = fakeFetch();
   const report = await runTabdealFapiCollection({FAPI_DATA}, {
     nowMs: 1796234400000,
     fetchImpl,
-    rotationIntervalMinutes: 5,
+    rotationIntervalMinutes: 2,
     maxDepthMarkets: 44,
     concurrency: 2
   });
@@ -77,21 +77,19 @@ test("FAPI collector writes one durable snapshot and one latest pointer with 14-
   assert.equal(report.activeMarketCount, 1);
   assert.equal(report.selectedForDepth, 1);
   assert.equal(report.validBooks, 1);
-  assert.equal(report.kvWrites, 2);
-  assert.equal(report.liveTradingEnabled, false);
-  assert.equal(FAPI_DATA.calls.puts.length, 2);
+  assert.equal(report.kvWrites, 1);
+  assert.equal(report.execution.ordersSubmitted, false);
+  assert.equal(FAPI_DATA.calls.puts.length, 1);
   assert.equal(requests.length, 3);
 
-  const snapshotWrite = FAPI_DATA.calls.puts.find(x => x.key.startsWith("fapi-snapshots/"));
-  const latestWrite = FAPI_DATA.calls.puts.find(x => x.key === "fapi/latest");
-  assert.ok(snapshotWrite);
-  assert.ok(latestWrite);
+  const snapshotWrite = FAPI_DATA.calls.puts[0];
+  assert.ok(snapshotWrite.key.startsWith("fapi-snapshots/"));
   assert.equal(snapshotWrite.options.expirationTtl, 14 * 24 * 60 * 60);
   const stored = JSON.parse(snapshotWrite.value);
   assert.equal(stored.books[0].symbol, "BTC_USDT");
   assert.equal(stored.books[0].bidLevels.length, 2);
   assert.equal(stored.books[0].askLevels.length, 2);
-  assert.equal(JSON.parse(latestWrite.value).liveTradingEnabled, false);
+  assert.equal(FAPI_DATA.values.has("fapi/latest"), false);
 });
 
 test("collector records failed books and persists the run without enabling execution", async () => {
@@ -108,8 +106,8 @@ test("collector records failed books and persists the run without enabling execu
   });
   assert.equal(report.status, "no_valid_books");
   assert.equal(report.failedBooks, 1);
-  assert.equal(FAPI_DATA.calls.puts.length, 2);
-  assert.equal(JSON.parse(FAPI_DATA.values.get("fapi/latest")).ordersSubmitted, false);
+  assert.equal(FAPI_DATA.calls.puts.length, 1);
+  assert.equal(JSON.parse(FAPI_DATA.calls.puts[0].value).execution.ordersSubmitted, false);
 });
 
 test("manual run route is authenticated and read-only routes reject writes", async () => {
@@ -124,26 +122,45 @@ test("manual run route is authenticated and read-only routes reject writes", asy
   assert.equal(FAPI_DATA.calls.puts.length, 0);
 });
 
-test("health and markets return latest stored data", async () => {
+test("health and markets derive latest data from the most recent snapshot key", async () => {
   const FAPI_DATA = makeKV();
-  const pointer = {
+  const older = {
     capturedAt:"2026-12-02T00:00:00.000Z",
-    snapshotKey:"fapi-snapshots/2026-12-02/1796234400000",
-    status:"snapshot_complete_for_sampled_markets",
-    liveTradingEnabled:false
+    marketUniverse:{symbols:[{symbol:"ETH_USDT"}],quoteAssets:["USDT"]},
+    books:[]
   };
-  FAPI_DATA.values.set("fapi/latest", JSON.stringify(pointer));
-  FAPI_DATA.values.set(pointer.snapshotKey, JSON.stringify({
-    capturedAt:pointer.capturedAt,
+  const newer = {
+    capturedAt:"2026-12-02T00:02:00.000Z",
+    status:"snapshot_complete_for_sampled_markets",
     marketUniverse:{symbols:[{symbol:"BTC_USDT"}],quoteAssets:["USDT"]},
     books:[]
-  }));
+  };
+  FAPI_DATA.values.set("fapi-snapshots/2026-12-02/0001796169600000",JSON.stringify(older));
+  FAPI_DATA.values.set("fapi-snapshots/2026-12-02/0001796169720000",JSON.stringify(newer));
 
   const health = await worker.fetch(new Request("https://fapi-shadow.test/health"), {FAPI_DATA});
-  assert.equal((await health.json()).status, "snapshot_complete_for_sampled_markets");
+  const healthBody=await health.json();
+  assert.equal(healthBody.status,"snapshot_complete_for_sampled_markets");
+  assert.equal(healthBody.lastRun.capturedAt,newer.capturedAt);
+  assert.equal(healthBody.kvWritesPerRun,1);
+  assert.equal(healthBody.dailyKvWriteBudgetAtTwoMinuteCadence,720);
 
   const markets = await worker.fetch(new Request("https://fapi-shadow.test/markets"), {FAPI_DATA});
-  assert.equal((await markets.json()).markets[0].symbol, "BTC_USDT");
+  const marketBody=await markets.json();
+  assert.equal(marketBody.markets[0].symbol, "BTC_USDT");
+});
+
+test("health exposes a recent scheduled failure when no snapshot has succeeded", async () => {
+  const FAPI_DATA=makeKV();
+  FAPI_DATA.values.set("fapi/last-error",JSON.stringify({
+    at:"2026-12-02T18:00:00.000Z",
+    code:"exchange_info_failed",
+    message:"upstream unavailable"
+  }));
+  const response=await worker.fetch(new Request("https://fapi-shadow.test/health"),{FAPI_DATA});
+  const result=await response.json();
+  assert.equal(result.status,"last_run_failed");
+  assert.equal(result.lastError.code,"exchange_info_failed");
 });
 
 test("daily summary and market history read only that day's bounded KV key set", async () => {
@@ -151,11 +168,14 @@ test("daily summary and market history read only that day's bounded KV key set",
   const date = "2026-12-02";
   for (let i=0;i<2;i++) {
     const report = {
-      capturedAt:new Date(Date.parse(date+"T00:00:00Z")+i*300000).toISOString(),
+      capturedAt:new Date(Date.parse(date+"T00:00:00Z")+i*120000).toISOString(),
       marketUniverse:{activeMarketCount:1,rotationSlot:i},
       books:[{symbol:"BTC_USDT",status:"valid",spreadBps:2+i}]
     };
-    FAPI_DATA.values.set("fapi-snapshots/"+date+"/"+String(i).padStart(4,"0"),JSON.stringify(report));
+    FAPI_DATA.values.set(
+      "fapi-snapshots/"+date+"/"+String(Date.parse(report.capturedAt)).padStart(16,"0"),
+      JSON.stringify(report)
+    );
   }
 
   const summary = await worker.fetch(new Request("https://fapi-shadow.test/summary?date="+date), {FAPI_DATA});
@@ -173,8 +193,7 @@ test("daily summary and market history read only that day's bounded KV key set",
   assert.equal(FAPI_DATA.calls.lists.length,2);
 });
 
-
-test("scheduled event awaits collection and persists a first snapshot", async () => {
+test("scheduled event awaits collection and persists exactly one KV key", async () => {
   const FAPI_DATA = makeKV();
   const {fetchImpl} = fakeFetch();
   const originalFetch = globalThis.fetch;
@@ -184,21 +203,8 @@ test("scheduled event awaits collection and persists a first snapshot", async ()
   } finally {
     globalThis.fetch = originalFetch;
   }
-  assert.equal(FAPI_DATA.calls.puts.length,2);
-  assert.ok(FAPI_DATA.values.has("fapi/latest"));
-  assert.equal(JSON.parse(FAPI_DATA.values.get("fapi/latest")).status,
+  assert.equal(FAPI_DATA.calls.puts.length,1);
+  assert.ok(FAPI_DATA.calls.puts[0].key.startsWith("fapi-snapshots/"));
+  assert.equal(JSON.parse(FAPI_DATA.calls.puts[0].value).status,
     "snapshot_complete_for_sampled_markets");
-});
-
-test("health exposes a recent scheduled failure when no snapshot has succeeded", async () => {
-  const FAPI_DATA=makeKV();
-  FAPI_DATA.values.set("fapi/last-error",JSON.stringify({
-    at:"2026-12-02T18:00:00.000Z",
-    code:"exchange_info_failed",
-    message:"upstream unavailable"
-  }));
-  const response=await worker.fetch(new Request("https://fapi-shadow.test/health"),{FAPI_DATA});
-  const result=await response.json();
-  assert.equal(result.status,"last_run_failed");
-  assert.equal(result.lastError.code,"exchange_info_failed");
 });
