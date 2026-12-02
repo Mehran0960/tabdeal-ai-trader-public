@@ -49,6 +49,16 @@ function timestampMs(value) {
   return Number.isSafeInteger(number) ? number : null;
 }
 
+function timestampFromUpdated(value) {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const milliseconds = (match[3] || "").slice(0, 3).padEnd(3, "0");
+  const iso = match[1] + "T" + match[2] + "." + milliseconds + match[4];
+  const parsed = Date.parse(iso);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 function rawMessageObject(raw) {
   try {
     if (typeof raw === "string") return JSON.parse(raw);
@@ -74,7 +84,7 @@ export async function decodeTabdealFapiBroadcastMessage(raw) {
 }
 
 /**
- * Parse only the documented FAPI Broadcast trade envelope.
+ * Parse the documented FAPI Broadcast trade envelope and the live schema observed on the endpoint.
  * The API's public commission field is retained as source metadata, but it
  * must never be treated as this user's actual fee schedule.
  */
@@ -89,28 +99,41 @@ export function parseTabdealFapiBroadcastTrade(raw, expectedSymbol, receivedAtMs
   if (typeof message.error === "string") {
     return {status: "server_error", error: message.error.slice(0, 160)};
   }
-  if (!isRecord(message.trade)) {
-    return {status: "ignored_message"};
-  }
+  if (!isRecord(message.trade)) return {status: "ignored_message"};
 
   const source = message.trade;
   const exchangeSymbol = String(source.symbol ?? "").trim().toUpperCase();
-  if (!/^[A-Z0-9]{4,40}$/.test(exchangeSymbol) ||
-      exchangeSymbol !== expected.replace("_", "")) {
+  const normalizedSourceSymbol = normalizeSymbol(exchangeSymbol);
+  const legacySourceSymbol = /^[A-Z0-9]{4,40}$/.test(exchangeSymbol) &&
+    exchangeSymbol === expected.replace("_", "");
+  if (normalizedSourceSymbol !== expected && !legacySourceSymbol) {
     return {status: "symbol_mismatch"};
   }
 
-  const id = integerString(source.id);
-  const orderId = integerString(source.orderId, {allowZero: true});
   const price = decimalString(source.price);
-  const qty = decimalString(source.qty);
-  const quoteQty = decimalString(source.quoteQty);
-  const timeMs = timestampMs(source.time);
-  if (id === null || price === null || qty === null ||
-      quoteQty === null || timeMs === null ||
-      typeof source.buyer !== "boolean" || typeof source.maker !== "boolean") {
+  const qty = decimalString(source.qty ?? source.amount);
+  const quoteQtySource = decimalString(source.quoteQty);
+  const timeMs = timestampMs(source.time) ?? timestampFromUpdated(source.updated);
+  const sequence = integerString(source.sequence);
+  const sourceId = integerString(source.id);
+  const orderId = integerString(source.orderId, {allowZero: true});
+  const sideName = String(source.side_name ?? "").trim().toUpperCase();
+  const reportedSide = sideName === "BUY" || sideName === "SELL" ? sideName : null;
+  const hasLegacyDirection = typeof source.buyer === "boolean" && typeof source.maker === "boolean";
+
+  if (price === null || qty === null || timeMs === null ||
+      (sourceId === null && sequence === null) ||
+      (!hasLegacyDirection && reportedSide === null)) {
     return {status: "invalid_trade_fields"};
   }
+
+  const quoteQty = quoteQtySource ?? multiplyPositiveDecimals(price, qty);
+  if (quoteQty === null) return {status: "invalid_trade_fields"};
+
+  const id = sourceId ?? [sequence, timeMs, price, qty, reportedSide || "UNKNOWN"].join(":");
+  const dedupeKey = sourceId !== null
+    ? sourceId
+    : [sequence, timeMs, price, qty, reportedSide || "UNKNOWN"].join("|");
 
   const commission = source.commission === undefined
     ? null
@@ -128,13 +151,16 @@ export function parseTabdealFapiBroadcastTrade(raw, expectedSymbol, receivedAtMs
       symbol: expected,
       exchangeSymbol,
       id,
+      dedupeKey,
+      sequence,
       orderId,
       price,
       qty,
       quoteQty,
       timeMs,
-      buyer: source.buyer,
-      maker: source.maker,
+      buyer: typeof source.buyer === "boolean" ? source.buyer : null,
+      maker: typeof source.maker === "boolean" ? source.maker : null,
+      reportedSide,
       commission,
       commissionAsset,
       receivedAtMs,
@@ -175,10 +201,22 @@ function addPositiveDecimals(left, right) {
   return normalizePositiveDecimal(total.slice(0, split) + "." + total.slice(split));
 }
 
+function multiplyPositiveDecimals(left, right) {
+  const [leftWhole, leftFraction = ""] = String(left).split(".");
+  const [rightWhole, rightFraction = ""] = String(right).split(".");
+  const scale = leftFraction.length + rightFraction.length;
+  const product = (BigInt(leftWhole + leftFraction) * BigInt(rightWhole + rightFraction))
+    .toString().padStart(scale + 1, "0");
+  if (scale === 0) return product;
+  const split = product.length - scale;
+  return normalizePositiveDecimal(product.slice(0, split) + "." + product.slice(split));
+}
+
 function compareTradeIds(left, right) {
-  const a = BigInt(left.id);
-  const b = BigInt(right.id);
-  return a < b ? -1 : a > b ? 1 : 0;
+  const a = left.sequence === null || left.sequence === undefined ? null : BigInt(left.sequence);
+  const b = right.sequence === null || right.sequence === undefined ? null : BigInt(right.sequence);
+  if (a !== null && b !== null && a !== b) return a < b ? -1 : 1;
+  return String(left.id).localeCompare(String(right.id));
 }
 
 /**
@@ -202,7 +240,8 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
         decimalString(trade.price) === null ||
         decimalString(trade.qty) === null ||
         decimalString(trade.quoteQty) === null ||
-        typeof trade.buyer !== "boolean" || typeof trade.maker !== "boolean") {
+        !((typeof trade.buyer === "boolean" && typeof trade.maker === "boolean") ||
+        trade.reportedSide === "BUY" || trade.reportedSide === "SELL")) {
       continue;
     }
     const openTime = Math.floor(trade.timeMs / intervalMs) * intervalMs;
@@ -224,6 +263,8 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
         takerBuyBaseVolume: "0",
         takerSellBaseVolume: "0",
         makerBaseVolume: "0",
+        reportedBuyBaseVolume: "0",
+        reportedSellBaseVolume: "0",
         tradeCount: 0,
         firstTradeId: trade.id,
         lastTradeId: trade.id,
@@ -241,13 +282,18 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
     bar.close = trade.price;
     bar.baseVolume = addPositiveDecimals(bar.baseVolume, trade.qty);
     bar.quoteVolume = addPositiveDecimals(bar.quoteVolume, trade.quoteQty);
-    if (trade.buyer && !trade.maker) {
+    if (trade.reportedSide === "BUY") {
+      bar.reportedBuyBaseVolume = addPositiveDecimals(bar.reportedBuyBaseVolume, trade.qty);
+    } else if (trade.reportedSide === "SELL") {
+      bar.reportedSellBaseVolume = addPositiveDecimals(bar.reportedSellBaseVolume, trade.qty);
+    }
+    if (trade.buyer === true && trade.maker === false) {
       bar.takerBuyBaseVolume = addPositiveDecimals(bar.takerBuyBaseVolume, trade.qty);
     }
-    if (!trade.buyer && !trade.maker) {
+    if (trade.buyer === false && trade.maker === false) {
       bar.takerSellBaseVolume = addPositiveDecimals(bar.takerSellBaseVolume, trade.qty);
     }
-    if (trade.maker) {
+    if (trade.maker === true) {
       bar.makerBaseVolume = addPositiveDecimals(bar.makerBaseVolume, trade.qty);
     }
     bar.tradeCount++;
@@ -269,7 +315,9 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
       quoteVolume: normalizePositiveDecimal(bar.quoteVolume),
       takerBuyBaseVolume: normalizePositiveDecimal(bar.takerBuyBaseVolume),
       takerSellBaseVolume: normalizePositiveDecimal(bar.takerSellBaseVolume),
-      makerBaseVolume: normalizePositiveDecimal(bar.makerBaseVolume)
+      makerBaseVolume: normalizePositiveDecimal(bar.makerBaseVolume),
+      reportedBuyBaseVolume: normalizePositiveDecimal(bar.reportedBuyBaseVolume),
+      reportedSellBaseVolume: normalizePositiveDecimal(bar.reportedSellBaseVolume)
     }));
 }
 
@@ -389,8 +437,9 @@ export async function collectTabdealFapiBroadcastTrades({
           state.parseStatusCounts[parsed.status] = (state.parseStatusCounts[parsed.status] || 0) + 1;
           if (state.messageSamples.length < 4) state.messageSamples.push({dataKind, decodedType:typeof decoded, status:parsed.status, preview});
           if (parsed.status === "trade") {
-            if (state.seenTradeIds.has(parsed.trade.id)) { state.duplicateTradeCount++; return; }
-            state.seenTradeIds.add(parsed.trade.id);
+            const dedupeKey = parsed.trade.dedupeKey ?? parsed.trade.id;
+            if (state.seenTradeIds.has(dedupeKey)) { state.duplicateTradeCount++; return; }
+            state.seenTradeIds.add(dedupeKey);
             if (state.trades.length < MAX_TRADES_PER_SYMBOL) state.trades.push(parsed.trade);
             else state.truncated = true;
           } else if (parsed.status === "malformed_json" || parsed.status === "invalid_trade_fields" ||
@@ -515,7 +564,11 @@ export async function collectTabdealFapiBroadcastTrades({
       subscriptionFormat: "plain text BASE_QUOTE per WebSocket connection",
       eventEnvelope: "{trade:{symbol,id,orderId,price,qty,quoteQty,time,buyer,maker,...}}",
       candleInterval: "1m",
-      aggregation: "trade-event OHLCV and aggressor-volume summaries; no interpolation",
+      aggregation: "trade-event OHLCV; legacy buyer/maker taker volumes and separately labelled reported-side volumes; no interpolation",
+      supportedTradeSchemas: [
+        "documented: id/orderId/qty/quoteQty/time/buyer/maker",
+        "observed: sequence/amount/updated/side_name with underscore symbol"
+      ],
       commissionUsage: "broadcast commission metadata is not assumed to be the account's fee schedule",
       coverage: "bounded capture windows; gaps between scheduled runs are not backfilled"
     },

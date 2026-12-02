@@ -97,6 +97,45 @@ test("parses the documented FAPI broadcast trade envelope and preserves decimal 
   assert.equal(result.trade.buyer, true);
 });
 
+test("parses the actual live FAPI trade shape with sequence, amount, updated, side_name and underscored symbol", () => {
+  const raw = {trade:{amount:"0.00005",price:"59450",updated:"2026-12-02 21:06:09.645000+00:00",sequence:59011324928,side_name:"Sell",symbol:"BTC_USDT"}};
+  const result = parseTabdealFapiBroadcastTrade(JSON.stringify(raw), "BTC_USDT", receivedAtMs);
+  assert.equal(result.status, "trade");
+  assert.equal(result.trade.sequence, "59011324928");
+  assert.equal(result.trade.qty, "0.00005");
+  assert.equal(result.trade.price, "59450");
+  assert.equal(result.trade.quoteQty, "2.9725");
+  assert.equal(result.trade.timeMs, Date.parse("2026-12-02T21:06:09.645Z"));
+  assert.equal(result.trade.reportedSide, "SELL");
+  assert.equal(result.trade.buyer, null);
+  assert.equal(result.trade.maker, null);
+  assert.equal(result.trade.orderId, null);
+});
+
+test("builds stable but non-colliding identities when live sequence numbers repeat", () => {
+  const base = {price:"100",updated:"2026-12-02 21:06:09.645000+00:00",sequence:59011324928,side_name:"Sell",symbol:"BTC_USDT"};
+  const first = parseTabdealFapiBroadcastTrade(JSON.stringify({trade:{...base,amount:"0.1"}}), "BTC_USDT", receivedAtMs);
+  const same = parseTabdealFapiBroadcastTrade(JSON.stringify({trade:{...base,amount:"0.1"}}), "BTC_USDT", receivedAtMs);
+  const second = parseTabdealFapiBroadcastTrade(JSON.stringify({trade:{...base,amount:"0.2"}}), "BTC_USDT", receivedAtMs);
+  assert.equal(first.status, "trade");
+  assert.equal(same.status, "trade");
+  assert.equal(second.status, "trade");
+  assert.equal(first.trade.dedupeKey, same.trade.dedupeKey);
+  assert.notEqual(first.trade.dedupeKey, second.trade.dedupeKey);
+});
+
+test("keeps live reported side separate from legacy taker-volume assumptions", () => {
+  const parsed = [
+    {symbol:"BTC_USDT",id:"100:1800000000100:100:0.1:BUY",sequence:"100",timeMs:1_800_000_000_100,price:"100",qty:"0.1",quoteQty:"10",buyer:null,maker:null,reportedSide:"BUY"},
+    {symbol:"BTC_USDT",id:"101:1800000000200:101:0.2:SELL",sequence:"101",timeMs:1_800_000_000_200,price:"101",qty:"0.2",quoteQty:"20.2",buyer:null,maker:null,reportedSide:"SELL"}
+  ];
+  const [bar] = aggregateTabdealFapiTrades(parsed);
+  assert.equal(bar.reportedBuyBaseVolume, "0.1");
+  assert.equal(bar.reportedSellBaseVolume, "0.2");
+  assert.equal(bar.takerBuyBaseVolume, "0");
+  assert.equal(bar.takerSellBaseVolume, "0");
+});
+
 test("rejects malformed, mismatched and incomplete public trade events", () => {
   assert.equal(parseTabdealFapiBroadcastTrade("{", "BTC_USDT", receivedAtMs).status, "malformed_json");
   assert.equal(parseTabdealFapiBroadcastTrade(
