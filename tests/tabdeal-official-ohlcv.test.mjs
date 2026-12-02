@@ -115,7 +115,7 @@ test("tests relative interval spacing without imposing Unix epoch alignment", ()
   }, {
     symbol: "BTCUSDT", chartSymbol: "BTC_USDT",
     baseAsset: "BTC", quoteAsset: "USDT", quoteUnit: "USDT",
-    resolution: "60", capturedAtMs: 1_240_000_000
+    resolution: "1", capturedAtMs: 1_240_000_000
   });
   assert.equal(result.quality.continuous, true);
   assert.equal(result.quality.gapCount, 0);
@@ -127,7 +127,7 @@ test("reports missing bars without filling or sorting timestamp gaps", () => {
   }, {
     symbol: "BTCUSDT", chartSymbol: "BTC_USDT",
     baseAsset: "BTC", quoteAsset: "USDT", quoteUnit: "USDT",
-    resolution: "60", capturedAtMs: 20_000_000
+    resolution: "1", capturedAtMs: 20_000_000
   });
   assert.equal(result.quality.continuous, false);
   assert.equal(result.quality.gapCount, 1);
