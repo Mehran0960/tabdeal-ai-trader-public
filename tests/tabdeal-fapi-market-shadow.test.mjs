@@ -172,3 +172,33 @@ test("daily summary and market history read only that day's bounded KV key set",
   assert.equal(historyBody.snapshots[1].book.spreadBps,3);
   assert.equal(FAPI_DATA.calls.lists.length,2);
 });
+
+
+test("scheduled event awaits collection and persists a first snapshot", async () => {
+  const FAPI_DATA = makeKV();
+  const {fetchImpl} = fakeFetch();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = fetchImpl;
+  try {
+    await worker.scheduled({scheduledTime:1796234400000},{FAPI_DATA});
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(FAPI_DATA.calls.puts.length,2);
+  assert.ok(FAPI_DATA.values.has("fapi/latest"));
+  assert.equal(JSON.parse(FAPI_DATA.values.get("fapi/latest")).status,
+    "snapshot_complete_for_sampled_markets");
+});
+
+test("health exposes a recent scheduled failure when no snapshot has succeeded", async () => {
+  const FAPI_DATA=makeKV();
+  FAPI_DATA.values.set("fapi/last-error",JSON.stringify({
+    at:"2026-12-02T18:00:00.000Z",
+    code:"exchange_info_failed",
+    message:"upstream unavailable"
+  }));
+  const response=await worker.fetch(new Request("https://fapi-shadow.test/health"),{FAPI_DATA});
+  const result=await response.json();
+  assert.equal(result.status,"last_run_failed");
+  assert.equal(result.lastError.code,"exchange_info_failed");
+});
