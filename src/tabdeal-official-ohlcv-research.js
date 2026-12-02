@@ -142,7 +142,7 @@ export function normalizeTabdealOfficialOhlcvResearchHistory(rows,{nowMs=Date.no
       Number.isSafeInteger(closeTimeMs)&&closeTimeMs===openTimeMs+interval.ms-1&&
       Number.isSafeInteger(capturedAtMs)&&capturedAtMs>0&&capturedAtMs<=nowMs&&
       [open,high,low,close].every(positive)&&finite(volume)&&volume>=0&&
-      high>=Math.max(open,close,low)&&low<=Math.min(open,low,close);
+      high>=Math.max(open,close,low)&&low<=Math.min(open,close,high);
     if(!valid){invalidRecordCount++;continue;}
     // A forming bar is valid source data but is not a closed research candle.
     // Exclude it before requiring capture time to be after its future close.
