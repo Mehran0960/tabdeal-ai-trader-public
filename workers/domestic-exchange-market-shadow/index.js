@@ -1036,7 +1036,8 @@ export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null
     const sourceMs=finiteNumber(row.source_timestamp_ms);
     const capturedMs=finiteNumber(row.captured_at_ms);
     const tradeMs=finiteNumber(row.latest_trade_time_ms);
-    const tradeAge=tradeMs===null?null:nowMs-tradeMs;
+    const tradeAgeAtCapture=capturedMs===null||tradeMs===null?null:capturedMs-tradeMs;
+    const tradeAgeAtResponse=tradeMs===null?null:nowMs-tradeMs;
     grouped.get(key).push({
       venue:row.venue,symbol:row.symbol,rawQuoteAsset:row.raw_quote_asset,
       marketStatus:row.market_status,bookStatus:row.book_status,
@@ -1054,8 +1055,9 @@ export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null
       sourceTimestampAgeSeconds:sourceMs===null?null:Math.max(0,Math.round((nowMs-sourceMs)/1000)),
       tradeCount:finiteNumber(row.trade_count),
       latestTradeAt:tradeMs?new Date(tradeMs).toISOString():null,
-      latestTradeAgeSeconds:tradeAge===null?null:Math.max(0,Math.round(tradeAge/1000)),
-      recentTradeFreshWithin180Seconds:tradeAge!==null&&tradeAge>=-30_000&&tradeAge<=180_000,
+      latestTradeAgeSeconds:tradeAgeAtResponse===null?null:Math.max(0,Math.round(tradeAgeAtResponse/1000)),
+      tradeAgeAtCaptureSeconds:tradeAgeAtCapture===null?null:Math.round(tradeAgeAtCapture/1000),
+      recentTradeFreshAtCapture:tradeAgeAtCapture!==null&&tradeAgeAtCapture>=-30_000&&tradeAgeAtCapture<=180_000,
       tradeRequestLatencyMs:finiteNumber(row.trade_request_latency_ms),
       tradeHttpStatus:finiteNumber(row.trade_http_status),
       tradeErrorCode:row.trade_error_code??null,
@@ -1067,7 +1069,7 @@ export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null
   }
   const groups=[...grouped.entries()].map(([market,listings])=>{
     const ready=listings.filter(row=>row.bookStatus==="ready");
-    const fresh=ready.filter(row=>row.recentTradeFreshWithin180Seconds);
+    const fresh=ready.filter(row=>row.recentTradeFreshAtCapture);
     return {
       market,
       baseAsset:market.split("/")[0],
@@ -1124,6 +1126,8 @@ export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null
       accountBalancesRead:false,
       recentTradeTapeCaptured:true,
       tradeFreshnessWindowSeconds:180,
+      tradeFreshnessAnchor:"book_sample_capture_time",
+      sampleAgeReportedSeparately:true,
       queuePositionAndPartialFillModelIncluded:false,
       bestVenueRankingProduced:false,
       liveRoutingAllowed:false,
