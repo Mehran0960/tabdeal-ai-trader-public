@@ -48,7 +48,7 @@ jobs:
         run: |
           node --check src/tabdeal-official-ohlcv.js
           node --check scripts/collect-tabdeal-official-ohlcv.mjs
-          node --test tests/tabdeal-official-ohlcv.test.mjs
+          node --test tests/tabdeal-official-ohlcv.test.mjs tests/tabdeal-official-ohlcv-archive.test.mjs
       - name: Collect public Tabdeal OHLCV and append research archive
         env:
           REQUESTED_MODE: ${{ inputs.mode || 'auto' }}
