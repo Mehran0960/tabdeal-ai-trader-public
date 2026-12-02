@@ -262,7 +262,12 @@ test("cross-venue book sampler balances Nobitex turnover priority with oldest-sa
     quote_asset:"USDT",quote_unit:"USDT",market_status:"active",
     comparable_quote_volume_24h:999999
   });
-  const lastSamples=samples.map(([base,quote,last])=>({base_asset:base,quote_unit:quote,last_sample_ms:last}));
+  const lastSamples=samples
+    .filter(([base])=>base==="BTC"||base==="ETH")
+    .flatMap(([base,quote,last])=>[
+      {base_asset:base,quote_unit:quote,last_sample_ms:last+5000},
+      {base_asset:base,quote_unit:"TOMAN",last_sample_ms:last+5000}
+    ]);
   const chosen=selectCrossVenueBookCandidates(latestRows,lastSamples,{
     maxVolumePerQuote:2,maxRotationPerQuote:2
   });
@@ -271,7 +276,7 @@ test("cross-venue book sampler balances Nobitex turnover priority with oldest-sa
   assert.equal(usdt.length,4);
   assert.equal(toman.length,4);
   assert.ok(usdt.some(x=>x.baseAsset==="BTC"&&x.selectionReason==="TURNOVER_AND_ROTATION"));
-  assert.ok(usdt.some(x=>x.baseAsset==="SOL"&&x.selectionReason==="OLDEST_SAMPLE_ROTATION"));
+  assert.ok(usdt.some(x=>x.baseAsset==="ZEC"&&x.selectionReason==="OLDEST_SAMPLE_ROTATION"));
   assert.ok(!chosen.some(x=>x.baseAsset==="ONE_SIDED"));
   assert.ok(chosen.every(x=>x.listings.length>=2));
   assert.equal(chosen.filter(x=>x.quoteUnit==="USDT").some(x=>x.baseAsset==="BTC"),true);
@@ -313,9 +318,10 @@ test("normalizes Nobitex Rial top-five book depth to Toman and preserves raw dat
   assert.equal(result[11],"ready");
   assert.equal(result[12],5039786630);
   assert.equal(result[14],503978663);
-  assert.equal(result[18],result[17]===null?null:result[18]);
-  assert.ok(Math.abs(result[18]-result[17]*0.1)<1e-6);
-  assert.ok(Math.abs(result[19]-result[18]*0.1)<1e-6);
+  assert.ok(Math.abs(result[17]-1108674395.6)<1e-6);
+  assert.ok(Math.abs(result[18]-1565290000)<1e-6);
+  assert.ok(Math.abs(result[19]-result[17]*0.1)<1e-6);
+  assert.ok(Math.abs(result[20]-result[18]*0.1)<1e-6);
   assert.equal(result[21],0.1);
   assert.equal(result[22],"TURNOVER_AND_ROTATION");
 });
