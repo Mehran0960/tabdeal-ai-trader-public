@@ -8,8 +8,12 @@ on:
       - "src/tabdeal-rotation-universe.js"
       - "scripts/collect-tabdeal-dynamic-rotation-history.mjs"
       - "tests/tabdeal-dynamic-rotation-history.test.mjs"
+      - ".github/workflows/tabdeal-dynamic-rotation-history.yml"
+  # The Worker accepts a dynamic list only while its 5m activity and book
+  # evidence remains within the 8h source-validity window. Refresh hourly so
+  # one missed schedule does not leave the runtime on core-only discovery.
   schedule:
-    - cron: "40 */2 * * *"
+    - cron: "13 * * * *"
   workflow_dispatch:
 
 permissions:
