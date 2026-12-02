@@ -186,12 +186,18 @@ function aggregateDailyReports(date, reports) {
 }
 
 async function health(env) {
-  const latest = await env.FAPI_DATA.get(LATEST_KEY, "json");
+  const [latest, lastError] = await Promise.all([
+    env.FAPI_DATA.get(LATEST_KEY, "json"),
+    env.FAPI_DATA.get("fapi/last-error", "json")
+  ]);
+  const errorIsNewer = lastError &&
+    (!latest || Date.parse(lastError.at) > Date.parse(latest.capturedAt));
   return {
     service: "tabdeal-fapi-market-shadow",
     mode: "PUBLIC_READ_ONLY",
-    status: latest?.status ?? "not_started",
+    status: latest?.status ?? (errorIsNewer ? "last_run_failed" : "not_started"),
     lastRun: latest,
+    lastError: errorIsNewer ? lastError : null,
     storage: "WORKERS_KV",
     retentionDays: 14,
     scanIntervalMinutes: SCAN_INTERVAL_MINUTES,
@@ -242,12 +248,37 @@ async function marketHistory(env, url) {
 }
 
 export default {
-  async scheduled(controller, env, ctx) {
-    const promise = runTabdealFapiCollection(env, {
-      nowMs: Number(controller?.scheduledTime) || Date.now()
-    });
-    if (ctx?.waitUntil) ctx.waitUntil(promise);
-    else await promise;
+  async scheduled(controller, env) {
+    const scheduledAt = Number(controller?.scheduledTime) || Date.now();
+    console.log("[fapi-shadow] scheduled_start", new Date(scheduledAt).toISOString());
+    try {
+      const result = await runTabdealFapiCollection(env, {nowMs: scheduledAt});
+      console.log("[fapi-shadow] scheduled_complete", JSON.stringify({
+        capturedAt: result.capturedAt,
+        status: result.status,
+        activeMarketCount: result.activeMarketCount,
+        selectedForDepth: result.selectedForDepth,
+        validBooks: result.validBooks,
+        failedBooks: result.failedBooks,
+        snapshotBytes: result.snapshotBytes
+      }));
+      return result;
+    } catch (error) {
+      const diagnostic = {
+        at: new Date().toISOString(),
+        code: safeCode(error),
+        message: String(error?.message ?? "unknown").slice(0, 240)
+      };
+      try {
+        await env.FAPI_DATA.put("fapi/last-error", JSON.stringify(diagnostic), {
+          expirationTtl: 600
+        });
+      } catch (storageError) {
+        console.error("[fapi-shadow] diagnostic_write_failed", safeCode(storageError));
+      }
+      console.error("[fapi-shadow] scheduled_error", JSON.stringify(diagnostic));
+      throw error;
+    }
   },
 
   async fetch(request, env) {
