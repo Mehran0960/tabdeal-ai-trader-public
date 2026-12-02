@@ -10,6 +10,11 @@ export const TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS = Object.freeze([
   "BTC_USDT"
 ]);
 
+const ALLOWED_FAPI_SYMBOLS = new Set([
+  ...TABDEAL_FAPI_AUDIT_SYMBOLS,
+  ...TABDEAL_FAPI_AUDIT_SYMBOLS.map(symbol => symbol.slice(0,-4) + "_USDT")
+]);
+
 const ALLOWED_PATHS = new Set([
   "/v3/account",
   "/v3/balance",
@@ -53,16 +58,14 @@ function pickParams(path, params) {
   }
   if (path === "/v1/leverage") {
     allow(["symbol"], ["symbol"]);
-    if (!TABDEAL_FAPI_AUDIT_SYMBOLS.includes(params.symbol) &&
-        !TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.includes(params.symbol)) {
+    if (!ALLOWED_FAPI_SYMBOLS.has(params.symbol)) {
       throw new Error("fapi_audit_symbol_not_allowlisted");
     }
     return {symbol: params.symbol};
   }
   if (path === "/v1/userTrades") {
     allow(["symbol"], ["symbol", "startTime", "endTime", "limit"]);
-    if (!TABDEAL_FAPI_AUDIT_SYMBOLS.includes(params.symbol) &&
-        !TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.includes(params.symbol)) {
+    if (!ALLOWED_FAPI_SYMBOLS.has(params.symbol)) {
       throw new Error("fapi_audit_symbol_not_allowlisted");
     }
     const result = {symbol: params.symbol};
