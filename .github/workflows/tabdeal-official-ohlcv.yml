@@ -40,7 +40,7 @@ jobs:
         with:
           ref: signal-history
           path: signal-history
-          token: \${{ github.token }}
+          token: ${{ github.token }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -51,17 +51,13 @@ jobs:
           node --test tests/tabdeal-official-ohlcv.test.mjs
       - name: Collect public Tabdeal OHLCV and append research archive
         env:
-          REQUESTED_MODE: \${{ inputs.mode || 'auto' }}
-        run: |
-          node scripts/collect-tabdeal-official-ohlcv.mjs \\
-            --mode "$REQUESTED_MODE" \\
-            --history-dir signal-history/data/tabdeal-official-ohlcv \\
-            --output artifacts/tabdeal-official-ohlcv/latest.json
+          REQUESTED_MODE: ${{ inputs.mode || 'auto' }}
+        run: node scripts/collect-tabdeal-official-ohlcv.mjs --mode "$REQUESTED_MODE" --history-dir signal-history/data/tabdeal-official-ohlcv --output artifacts/tabdeal-official-ohlcv/latest.json
       - name: Preserve sanitized collection report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tabdeal-official-ohlcv-\${{ github.run_id }}-\${{ github.run_attempt }}
+          name: tabdeal-official-ohlcv-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/tabdeal-official-ohlcv/latest.json
           if-no-files-found: warn
           retention-days: 14
