@@ -1,37 +1,80 @@
-# Tabdeal Spot historical market-data limits
+# Tabdeal Spot OHLCV history — official public endpoint
 
-Last verified: 2026-12-01
+**Last verified:** 2026-12-02  
+**Verification:** written response from Tabdeal support plus live, unauthenticated public GET requests.  
+**Scope:** Spot market data only. This document does not authorize private account access or orders.
 
-## Published official API surface
+## Verified official interface
 
-The public Tabdeal Spot API documentation lists these public market-data endpoints:
+Tabdeal support confirmed a public Spot chart-history endpoint:
 
-- `GET /r/api/v1/depth`
-- `GET /r/api/v1/trades`
-- `GET /r/api/v1/exchangeInfo`
-- `GET /r/api/v1/ping`
-- `GET /r/api/v1/time`
+- \`GET https://api-web.tabdeal.org/r/plots/history/\`
+- Query parameters:
+  - \`symbol\`: \`BASE_QUOTE\`, for example \`SOL_USDT\`
+  - \`from\`, \`to\`: UTC Unix timestamps in **seconds**
+  - \`resolution\`: \`1, 5, 15, 30, 60, 120, 180, 240, 360, 480, 720, 1D, 1W, 1M\`
+- Response shape: \`data[]\` with \`time, open, high, low, close, volume\`; the response also exposes \`no_data\`, \`chart_enabled\`, and \`chart_disable_reason\`.
 
-The published market section does not document a Spot `klines`, `candles`, or OHLCV-history endpoint.
+The endpoint is not the documented recent-trades route and must not be confused with market-wide executed-trade streaming.
 
-The public `trades` endpoint accepts `symbol` (or `tabdealSymbol`) and `limit`, with a documented maximum of 1,000. It does not document `startTime`, `endTime`, `fromId`, or a pagination cursor. It is therefore not a documented route to exhaustive historical market trades.
+### Live verification on 2026-12-02
 
-The authenticated `myTrades` endpoint supports `startTime` and `endTime`, but returns executions belonging to the authenticated user. It is not market-wide price history and must not be used to construct candles for the full market.
+Unauthenticated public GET calls returned HTTP 200 and JSON data for:
 
-The official Python SDK's Spot market wrapper similarly exposes `depth`, `trades(symbol, limit)`, and `exchange_info`; it does not expose a Spot Kline/history method.
+| Pair | Resolution | Requested range | Raw returned rows | Observed spacing |
+|---|---:|---:|---:|---|
+| BTC/USDT | 4h | 200 days | 1,200 | 14,400 seconds, no gaps |
+| BTC/IRT (Toman) | 4h | 200 days | 1,200 | 14,400 seconds, no gaps |
+| BTC/USDT | 1d | 400 days | 400 | 86,400 seconds, no gaps |
+| ETH/USDT | 1h | 200 days | 4,799 | 3,600 seconds between returned rows |
 
-## Engineering decision
+The ranges include the currently forming candle when the request ends during a bar. The collector filters any row for which \`time + interval > capture timestamp\`; therefore the raw counts above are **not** the final closed-candle counts. A stable offset in the returned bar timestamps was observed, so continuity is tested by relative spacing, not by requiring timestamps to align to the Unix epoch.
 
-1. Do not assume an undocumented endpoint or infer a Kline route from another exchange's API.
-2. Do not import OHLCV from another venue as if it were Tabdeal execution history.
-3. Continue building the native local archive from Tabdeal's own trade feed, with explicit gap/continuity checks and provenance.
-4. Ask Tabdeal support whether a documented historical Spot OHLCV endpoint or a paginated market-wide trade-history feed exists. Only integrate it after the endpoint, pagination semantics, retention window, symbol format, and response schema are independently verified.
-5. Keep historical archive bars separate from prospective validation data. Backfilled history must never count as future/untouched evidence.
+These samples verify endpoint accessibility and payload structure for those pairs/ranges only. They do not prove that every market has the same retention, history depth, or chart availability.
 
-## Official references
+## Other public market-data interfaces confirmed by support
 
-- [Tabdeal API documentation](https://docs.tabdeal.org/) — sections “بازار / لیست معاملات”, “بازار / لیست سفارشات”, and “معاملات من”.
-- [Official Tabdeal Python SDK — Spot client](https://github.com/Tabdeal-Exchange/tabdeal-python/blob/master/tabdeal/spot.py).
-- [Official Tabdeal Postman collection](https://github.com/Tabdeal-Exchange/tabdeal-api-postman).
+1. Recent executed-trades snapshot:
+   - \`GET https://api1.tabdeal.org/r/api/v1/trades?symbol=SOLUSDT&limit=1000\`
+   - \`symbol\` or \`tabdealSymbol\` and \`limit\` only; default 50, maximum 1,000.
+   - No documented \`startTime\`, \`endTime\`, or \`fromId\`; no pagination or complete older market-wide trade history.
+2. Public Spot order-book WebSocket:
+   - \`wss://api1.tabdeal.org/stream/\`
+   - Example depth topic: \`solusdt@depth@2000ms\`.
+   - It streams order-book updates, **not executed trades**.
+3. Support stated that no public documented Spot executed-trade WebSocket stream is currently available.
 
-This document records the published interface as checked on the date above. It is not a guarantee that Tabdeal has no private, undocumented, or newly introduced data service; verify with Tabdeal before adding a new ingestion source.
+Consequently:
+- OHLCV history is the long-range price-bar source.
+- The recent-trades REST endpoint remains a bounded recent snapshot / local capture input.
+- The depth WebSocket remains the order-book input.
+- Do not invent a trade WebSocket topic or treat order-book updates as fills.
+
+## Archive and quality policy
+
+The dedicated module \`src/tabdeal-official-ohlcv.js\` and scheduled workflow \`.github/workflows/tabdeal-official-ohlcv.yml\` maintain a separate append-only archive under \`signal-history:data/tabdeal-official-ohlcv/\`.
+
+Mandatory controls:
+
+- Resolve \`BASE_QUOTE\` only from exact active Spot \`exchangeInfo\` metadata; do not infer asset splits.
+- Preserve IRT as native Toman; never multiply or divide its prices by ten.
+- Treat Unix timestamps as seconds and validate every OHLCV field and high/low relationship.
+- Require ascending, unique timestamps; report gaps and never synthesize missing bars.
+- Exclude any current, incomplete candle.
+- Preserve raw \`volume\`, but label its denomination \`UNVERIFIED\` until Tabdeal confirms whether it is base or quote volume.
+- Append changed historical bars as explicit revision records; do not overwrite old evidence.
+- Keep this archive separate from trade-derived local 1m/4h candles and from the prospective Paper signal ledger.
+
+## Non-promotion boundary
+
+This archive is historical research data. All rows carry \`prospectiveValidationEligible: false\`; they are not exchange fills, trade-tape observations, or prospective live validation. Backfilled history may be used for exploratory research and candidate discovery, but cannot alone pass a strategy promotion gate.
+
+The existing live slow-trend requirement of 1,200 fresh, contiguous, locally observed 4h candles remains unchanged. Do not feed this archive into the live signal path, bypass local freshness checks, or relax the forward-validation/OOS requirements.
+
+No account endpoint, API key, API secret, order endpoint, cancellation, deposit, withdrawal, or transfer is needed for this collector.
+
+## References
+
+- Tabdeal API documentation: https://docs.tabdeal.org/
+- Official Spot exchange metadata / recent trades / depth API base: https://api1.tabdeal.org/r/api/v1
+- Official chart-history API: https://api-web.tabdeal.org/plots/history/
