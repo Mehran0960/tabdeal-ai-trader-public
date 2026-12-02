@@ -38,3 +38,24 @@ A narrow average spread is not a net-cost estimate. Do not route capital, open a
 ## Safety boundary
 
 The route makes no external exchange requests of its own; it reads the collector's D1 history only. The collector remains public GET-only. No API credentials, private endpoints, balances, order/cancel methods, transfers or withdrawals are introduced.
+
+
+## Production deployment and smoke test — 2026-12-02
+
+The read-only comparison endpoint was merged and deployed to the existing `domestic-exchange-market-shadow` Worker.
+
+- Repository merge commit: `7e9def3ff046e0b0f5cd4e8297f0a6e4160f8484` (PR #236).
+- Worker version: `d0aba59d-ad6d-4b15-be7e-83d9226c2d7b`.
+- Deployment: `3eb3cb35-7ce4-4ffe-ade3-35d3c89993f8`, serving 100% of traffic.
+- Existing D1 binding, compatibility date, standard usage model, observability settings and `*/5 * * * *` schedule were retained.
+- Read-only D1 validation query passed before deployment.
+- GitHub Actions CI run #692 passed syntax checks and the complete Node.js unit-test suite: https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46920559587
+
+Live smoke checks completed at approximately 16:03 UTC:
+- `/health`: HTTP response reported `status=ok`, 539 stored snapshots, and a completed collector run.
+- `/summary?hours=168`: returned seven configured BTC venue/pair rows, 77 snapshots per row at the time of the check.
+- `/comparison?hours=168`: returned separate `BTC/TOMAN` and `BTC/USDT` groups. Nobitex Rial depth was divided by 10 for the Toman comparison while raw Rial values remained available.
+- The observed sample window was 6.28 hours, far below the 166-hour / 1,815-snapshot research gate. Accordingly, zero venues qualified and the decision remained `WAIT_FOR_MORE_COMPARABLE_MARKET_EVIDENCE`.
+- Exir and Wallex still had zero valid books in this Worker egress at the time of the check; their market status remained unknown.
+
+No credentials or private endpoints were used. No account balances were read, and no order, cancellation, transfer, withdrawal or live-trading action occurred. This deployment only adds a read-only comparison route.
