@@ -1,0 +1,51 @@
+name: Tabdeal FAPI Signed Read-Only Account Audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/tabdeal-fapi-read-auth.js"
+      - "scripts/tabdeal-fapi-readonly-audit.mjs"
+      - "tests/tabdeal-fapi-read-auth.test.mjs"
+      - "package.json"
+      - ".github/workflows/tabdeal-fapi-readonly-audit.yml"
+  schedule:
+    - cron: "43 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tabdeal-fapi-read-only-account-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout application source
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate source and read-only safety tests
+        run: |
+          npm run check
+          npm run test:fapi:account
+      - name: Run signed FAPI GET-only account audit
+        env:
+          TABDEAL_API_KEY: ${{ secrets.TABDEAL_API_KEY }}
+          TABDEAL_API_SECRET: ${{ secrets.TABDEAL_API_SECRET }}
+        run: npm run fapi:audit -- --output artifacts/tabdeal-fapi-readonly-audit/latest.json
+      - name: Preserve sanitized FAPI audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tabdeal-fapi-readonly-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/tabdeal-fapi-readonly-audit/latest.json
+          if-no-files-found: warn
+          retention-days: 7

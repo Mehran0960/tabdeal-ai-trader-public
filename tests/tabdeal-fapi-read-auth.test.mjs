@@ -1,0 +1,188 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHmac} from "node:crypto";
+import {
+  buildTabdealSignedFapiReadRequest,
+  runTabdealFapiReadOnlyAudit,
+  TABDEAL_FAPI_AUDIT_SYMBOLS
+} from "../src/tabdeal-fapi-read-auth.js";
+
+const fixedTime = 1_800_000_000_000;
+
+test("builds a correctly signed read-only FAPI account request", () => {
+  const request = buildTabdealSignedFapiReadRequest({
+    apiKey:"test-key",
+    apiSecret:"test-secret",
+    path:"/v3/account",
+    timestamp:fixedTime
+  });
+  const url = new URL(request.url);
+  const signature = url.searchParams.get("signature");
+  url.searchParams.delete("signature");
+  assert.equal(request.method,"GET");
+  assert.equal(request.securityClass,"TRADE_READ_ONLY");
+  assert.equal(request.mutatingRequest,false);
+  assert.equal(url.origin,"https://api1.tabdeal.org");
+  assert.equal(url.pathname,"/r/fapi/v3/account");
+  assert.equal(url.searchParams.get("timestamp"),String(fixedTime));
+  assert.equal(url.searchParams.get("recvWindow"),"5000");
+  assert.equal(signature,createHmac("sha256","test-secret")
+    .update(url.searchParams.toString(),"utf8").digest("hex"));
+  assert.equal(request.headers["X-MBX-APIKEY"],"test-key");
+});
+
+test("supports only the explicit FAPI read endpoint and parameter allowlists", () => {
+  for (const path of [
+    "/v1/order","/v1/transfer","/v1/positionSlTp","/v1/position",
+    "/v1/leverage/change","/withdraw","/account","/api/v1/order"
+  ]) {
+    assert.throws(() => buildTabdealSignedFapiReadRequest({
+      apiKey:"key",apiSecret:"secret",path,timestamp:fixedTime
+    }),/path_not_allowlisted/);
+  }
+  assert.throws(() => buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
+    params:{symbol:"BTC_IRT"},timestamp:fixedTime
+  }),/symbol_not_allowlisted/);
+  assert.throws(() => buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
+    params:{symbol:"BTCUSDT",leverage:100},timestamp:fixedTime
+  }),/param_not_allowlisted/);
+  assert.throws(() => buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/userTrades",
+    params:{symbol:"BTCUSDT",limit:1001},timestamp:fixedTime
+  }),/limit_invalid/);
+  assert.throws(() => buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/income",
+    params:{incomeType:"TRANSFER"},timestamp:fixedTime
+  }),/param_not_allowlisted/);
+});
+
+test("does not call the network when credentials are missing",async()=>{
+  let calls=0;
+  const report=await runTabdealFapiReadOnlyAudit({
+    apiKey:"",apiSecret:"",
+    nowMs:fixedTime,
+    fetchImpl:async()=>{calls++;throw new Error("must not call");}
+  });
+  assert.equal(calls,0);
+  assert.equal(report.status,"CREDENTIAL_VARIABLES_MISSING");
+  assert.equal(report.safety.ordersSubmitted,false);
+  assert.equal(report.safety.liveExecutionAllowed,false);
+});
+
+test("performs only signed GET reads and returns no exact balance amounts or raw trade rows",async()=>{
+  const calls=[];
+  const tradeRows = [
+    {symbol:"BTCUSDT",id:1,price:"60000",qty:"0.001",quoteQty:"60",
+      commission:"0.06",commissionAsset:"USDT",maker:false},
+    {symbol:"BTCUSDT",id:2,price:"60100",qty:"0.002",quoteQty:"120",
+      commission:"0.024",commissionAsset:"USDT",maker:true},
+    {symbol:"BTCUSDT",id:3,price:"60200",qty:"0.003",quoteQty:"180",
+      commission:"0.05",commissionAsset:"BTC",maker:false}
+  ];
+  const fetchImpl=async(url,options)=>{
+    const parsed=new URL(url);
+    calls.push({url:parsed,options});
+    assert.equal(options.method,"GET");
+    assert.equal(options.redirect,"error");
+    assert.ok(options.headers["X-MBX-APIKEY"]);
+    let body;
+    if(parsed.pathname.endsWith("/v3/account")){
+      body={canTrade:true,canDeposit:true,canWithdraw:true,assets:[{asset:"USDT"}]};
+    } else if(parsed.pathname.endsWith("/v3/balance")){
+      body=[{asset:"USDT",walletBalance:"12.3456",availableBalance:"10.5"}];
+    } else if(parsed.pathname.endsWith("/v3/positionRisk")){
+      body=[{symbol:"BTCUSDT",positionAmt:"0",liquidationPrice:"0"}];
+    } else if(parsed.pathname.endsWith("/v1/income")){
+      body=[
+        {incomeType:"FUNDING_FEE",income:"-0.01",asset:"USDT"},
+        {incomeType:"COMMISSION",income:"-0.08",asset:"USDT"}
+      ];
+    } else if(parsed.pathname.endsWith("/v1/leverage")){
+      body={symbol:parsed.searchParams.get("symbol"),leverage:10};
+    } else if(parsed.pathname.endsWith("/v1/userTrades")){
+      body=parsed.searchParams.get("symbol")==="BTCUSDT"?tradeRows:[];
+    } else {
+      throw new Error("unexpected_endpoint:"+parsed.pathname);
+    }
+    return {ok:true,status:200,text:async()=>JSON.stringify(body)};
+  };
+
+  const report=await runTabdealFapiReadOnlyAudit({
+    apiKey:"test-key",apiSecret:"test-secret",fetchImpl,nowMs:fixedTime
+  });
+
+  assert.equal(calls.length,4+TABDEAL_FAPI_AUDIT_SYMBOLS.length*2);
+  assert.ok(calls.every(call=>call.options.method==="GET"));
+  assert.ok(calls.every(call=>call.url.pathname.startsWith("/r/fapi/")));
+  assert.ok(calls.every(call=>call.url.searchParams.has("signature")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/account")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/balance")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/positionRisk")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/income")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/userTrades")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/leverage")));
+
+  assert.equal(report.accountRead.ok,true);
+  assert.equal(report.accountRead.canTrade,true);
+  assert.equal(report.balanceRead.usdtAssetStatus,"present");
+  assert.equal(report.balanceRead.usdtAvailableBalanceStatus,"positive");
+  assert.equal(report.positionsRead.openPositionCount,0);
+  assert.equal(report.leverageRead.allCoreSymbolsVerified,true);
+  assert.equal(report.leverageRead.symbols.length,8);
+  assert.equal(report.recentTradeHistory.symbols[0].feeSamples,2);
+  assert.equal(report.recentTradeHistory.symbols[0].effectiveFeeBps,4.6667);
+  assert.equal(report.recentTradeHistory.symbols[0].effectiveMakerFeeBps,2);
+  assert.equal(report.recentTradeHistory.symbols[0].effectiveTakerFeeBps,10);
+  assert.equal(report.incomeHistory.incomeTypes.length,2);
+  assert.equal(report.executionReadiness.liveExecutionAllowed,false);
+  assert.equal(report.safety.ordersSubmitted,false);
+  assert.equal(report.safety.leverageChanged,false);
+
+  const serialized=JSON.stringify(report);
+  for(const secret of ["12.3456","10.5","60000","0.001","-0.01","-0.08","test-secret"]) {
+    assert.equal(serialized.includes(secret),false,"sensitive value leaked: "+secret);
+  }
+  assert.equal(serialized.includes("signature"),false);
+});
+
+test("fails closed when any required private read returns an HTTP error",async()=>{
+  const report=await runTabdealFapiReadOnlyAudit({
+    apiKey:"test-key",apiSecret:"test-secret",nowMs:fixedTime,
+    fetchImpl:async url=>{
+      const path=new URL(url).pathname;
+      if(path.endsWith("/v3/account")) return {
+        ok:true,status:200,text:async()=>JSON.stringify({canTrade:true})
+      };
+      return {ok:false,status:403,text:async()=>JSON.stringify({code:-2015,msg:"invalid key"})};
+    }
+  });
+  assert.equal(report.status,"FAPI_PRIVATE_READS_PARTIAL_OR_NOT_READY");
+  assert.ok(report.blockers.includes("fapi_balance_read_failed"));
+  assert.equal(report.executionReadiness.liveExecutionAllowed,false);
+  assert.equal(report.safety.ordersSubmitted,false);
+});
+
+test("does not promote Spot-only trade permission into FAPI permission",async()=>{
+  const report=await runTabdealFapiReadOnlyAudit({
+    apiKey:"test-key",apiSecret:"test-secret",nowMs:fixedTime,
+    fetchImpl:async url=>{
+      const path=new URL(url).pathname;
+      if(path.endsWith("/v3/account")) return {
+        ok:true,status:200,text:async()=>JSON.stringify({canTrade:true})
+      };
+      if(path.endsWith("/v3/balance")) return {
+        ok:true,status:200,text:async()=>JSON.stringify([{asset:"BTC",walletBalance:"1",availableBalance:"1"}])
+      };
+      if(path.endsWith("/v3/positionRisk")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/income")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/leverage")) return {ok:true,status:200,text:async()=>JSON.stringify({leverage:10})};
+      if(path.endsWith("/v1/userTrades")) return {ok:true,status:200,text:async()=>"[]"};
+      return {ok:false,status:404,text:async()=>"{}"};
+    }
+  });
+  assert.ok(report.blockers.includes("positive_usdt_collateral_not_verified"));
+  assert.equal(report.balanceRead.usdtAssetStatus,"absent");
+  assert.equal(report.executionReadiness.liveExecutionAllowed,false);
+});
