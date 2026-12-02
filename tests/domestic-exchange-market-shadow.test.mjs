@@ -458,7 +458,7 @@ test("book freshness alone is insufficient when fewer than two venue trade tapes
     spread_bps:99,bid_depth_5_quote_raw:1000,ask_depth_5_quote_raw:1000,
     bid_depth_5_quote_comparable:1000,ask_depth_5_quote_comparable:1000,
     quote_conversion_factor:1,selection_reason:"ROTATION",error_code:null,
-    trade_count:5,latest_trade_time_ms:index===0?now-181000:now-10000,
+    trade_count:5,latest_trade_time_ms:index===0?now-182000:now-10000,
     trade_request_latency_ms:100,trade_http_status:200,trade_error_code:null
   }));
   const view=buildCrossVenueBookView({
