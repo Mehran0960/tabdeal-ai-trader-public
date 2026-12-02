@@ -52,16 +52,25 @@ function timestampMs(value) {
 function rawMessageObject(raw) {
   try {
     if (typeof raw === "string") return JSON.parse(raw);
-    if (typeof Buffer !== "undefined" && Buffer.isBuffer(raw)) {
-      return JSON.parse(raw.toString("utf8"));
-    }
-    if (raw && typeof raw === "object" && typeof raw.text === "function") {
-      return null;
-    }
-  } catch {
-    return null;
-  }
+    if (typeof Buffer !== "undefined" && Buffer.isBuffer(raw)) return JSON.parse(raw.toString("utf8"));
+  } catch { return null; }
   return isRecord(raw) ? raw : null;
+}
+
+/** Normalize Node Buffer, browser Blob and WHATWG binary WebSocket frames. */
+export async function decodeTabdealFapiBroadcastMessage(raw) {
+  if (typeof raw === "string") return raw;
+  if (typeof Buffer !== "undefined" && Buffer.isBuffer(raw)) return raw.toString("utf8");
+  if (typeof ArrayBuffer !== "undefined" && raw instanceof ArrayBuffer) {
+    return new TextDecoder("utf-8", {fatal:false}).decode(raw);
+  }
+  if (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(raw)) {
+    return new TextDecoder("utf-8", {fatal:false}).decode(
+      new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+    );
+  }
+  if (raw && typeof raw.text === "function") return await raw.text();
+  return raw;
 }
 
 /**
@@ -321,6 +330,9 @@ export async function collectTabdealFapiBroadcastTrades({
     ignoredMessageCount: 0,
     serverErrorCount: 0,
     errors: [],
+    parseStatusCounts: {},
+    messageSamples: [],
+    pendingMessageTasks: new Set(),
     truncated: false
   }]));
 
@@ -366,27 +378,38 @@ export async function collectTabdealFapiBroadcastTrades({
     state.socket.addEventListener("message", event => {
       if (!capturing) return;
       state.messages++;
-      const parsed = parseTabdealFapiBroadcastTrade(event?.data, state.symbol, clock());
-      if (parsed.status === "trade") {
-        if (state.seenTradeIds.has(parsed.trade.id)) {
-          state.duplicateTradeCount++;
-          return;
+      const raw = event?.data;
+      const dataKind = raw === null ? "null" : raw === undefined ? "undefined"
+        : (raw?.constructor?.name || typeof raw);
+      const task = (async () => {
+        try {
+          const decoded = await decodeTabdealFapiBroadcastMessage(raw);
+          const preview = typeof decoded === "string" ? decoded.slice(0, 600) : String(decoded).slice(0, 200);
+          const parsed = parseTabdealFapiBroadcastTrade(decoded, state.symbol, clock());
+          state.parseStatusCounts[parsed.status] = (state.parseStatusCounts[parsed.status] || 0) + 1;
+          if (state.messageSamples.length < 4) state.messageSamples.push({dataKind, decodedType:typeof decoded, status:parsed.status, preview});
+          if (parsed.status === "trade") {
+            if (state.seenTradeIds.has(parsed.trade.id)) { state.duplicateTradeCount++; return; }
+            state.seenTradeIds.add(parsed.trade.id);
+            if (state.trades.length < MAX_TRADES_PER_SYMBOL) state.trades.push(parsed.trade);
+            else state.truncated = true;
+          } else if (parsed.status === "malformed_json" || parsed.status === "invalid_trade_fields" ||
+                     parsed.status === "symbol_mismatch" || parsed.status === "invalid_trade_commission") {
+            state.malformedMessageCount++;
+          } else if (parsed.status === "server_error") {
+            state.serverErrorCount++;
+            state.errors.push(parsed.error);
+          } else state.ignoredMessageCount++;
+        } catch (error) {
+          state.parseStatusCounts.decoder_error = (state.parseStatusCounts.decoder_error || 0) + 1;
+          if (state.messageSamples.length < 4) state.messageSamples.push({
+            dataKind, decodedType:"error", status:"decoder_error",
+            preview:String(error?.message || "decode_error").slice(0,160)
+          });
         }
-        state.seenTradeIds.add(parsed.trade.id);
-        if (state.trades.length < MAX_TRADES_PER_SYMBOL) {
-          state.trades.push(parsed.trade);
-        } else {
-          state.truncated = true;
-        }
-      } else if (parsed.status === "malformed_json" || parsed.status === "invalid_trade_fields" ||
-                 parsed.status === "symbol_mismatch" || parsed.status === "invalid_trade_commission") {
-        state.malformedMessageCount++;
-      } else if (parsed.status === "server_error") {
-        state.serverErrorCount++;
-        state.errors.push(parsed.error);
-      } else {
-        state.ignoredMessageCount++;
-      }
+      })();
+      state.pendingMessageTasks.add(task);
+      task.then(() => state.pendingMessageTasks.delete(task), () => state.pendingMessageTasks.delete(task));
     });
 
     state.socket.addEventListener("error", event => {
@@ -407,6 +430,7 @@ export async function collectTabdealFapiBroadcastTrades({
   await wait(durationMs);
   const endedAtMs = clock();
   capturing = false;
+  await Promise.all([...states.values()].flatMap(state => [...state.pendingMessageTasks]));
 
   for (const state of states.values()) {
     try {
@@ -437,6 +461,8 @@ export async function collectTabdealFapiBroadcastTrades({
       malformedMessageCount: state.malformedMessageCount,
       ignoredMessageCount: state.ignoredMessageCount,
       serverErrorCount: state.serverErrorCount,
+      parseStatusCounts: state.parseStatusCounts,
+      messageSamples: state.messageSamples,
       firstTradeAt: firstTrade ? new Date(firstTrade.timeMs).toISOString() : null,
       lastTradeAt: lastTrade ? new Date(lastTrade.timeMs).toISOString() : null,
       firstTradeId: firstTrade?.id ?? null,

@@ -70,7 +70,7 @@ export async function appendTabdealFapiBroadcastSnapshot({
     startedAt: snapshot.startedAt,
     endedAt: snapshot.endedAt,
     requestedSymbols: snapshot.requestedSymbols,
-    markets: snapshot.markets,
+    markets: snapshot.markets.map(({messageSamples, ...market}) => market),
     candles: snapshot.candles,
     quality: snapshot.quality,
     methodology: snapshot.methodology,

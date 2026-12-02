@@ -14,7 +14,7 @@ function snapshot() {
     startedAt: "2026-12-03T00:00:00.000Z",
     endedAt: "2026-12-03T00:02:30.000Z",
     requestedSymbols: ["BTC_USDT"],
-    markets: [{symbol:"BTC_USDT",connected:true,tradeCount:1}],
+    markets: [{symbol:"BTC_USDT",connected:true,tradeCount:1,messageSamples:[{preview:"public diagnostic only"}]}],
     candles: [{symbol:"BTC_USDT",interval:"1m",openTime:1_800_000_000_000,coverage:"partial_sampled_trade_tape"}],
     quality: {
       connectedSymbolCount: 1,
@@ -55,6 +55,7 @@ test("appends daily FAPI snapshots idempotently and stores aggregate candles onl
     assert.equal(record.candles.length, 1);
     assert.equal(Object.hasOwn(record, "trades"), false);
     assert.equal(record.safety.apiKeyUsed, false);
+    assert.equal(Object.hasOwn(record.markets[0], "messageSamples"), false);
   } finally {
     await rm(root, {recursive:true,force:true});
   }

@@ -4,7 +4,8 @@ import {
   TABDEAL_FAPI_BROADCAST_WS_URL,
   parseTabdealFapiBroadcastTrade,
   aggregateTabdealFapiTrades,
-  collectTabdealFapiBroadcastTrades
+  collectTabdealFapiBroadcastTrades,
+  decodeTabdealFapiBroadcastMessage
 } from "../src/tabdeal-fapi-broadcast.js";
 
 const receivedAtMs = 1_800_000_000_500;
@@ -65,6 +66,20 @@ class FakeWebSocket {
     this.emit("close", {code, reason});
   }
 }
+
+test("decodes text, Buffer, ArrayBuffer, Uint8Array and Blob WebSocket frames", async () => {
+  const text = JSON.stringify({trade:trade()});
+  assert.equal(await decodeTabdealFapiBroadcastMessage(text), text);
+  if (typeof Buffer !== "undefined") {
+    assert.equal(await decodeTabdealFapiBroadcastMessage(Buffer.from(text)), text);
+  }
+  const bytes = new TextEncoder().encode(text);
+  assert.equal(await decodeTabdealFapiBroadcastMessage(bytes.buffer), text);
+  assert.equal(await decodeTabdealFapiBroadcastMessage(bytes), text);
+  if (typeof Blob !== "undefined") {
+    assert.equal(await decodeTabdealFapiBroadcastMessage(new Blob([text])), text);
+  }
+});
 
 test("parses the documented FAPI broadcast trade envelope and preserves decimal strings", () => {
   const result = parseTabdealFapiBroadcastTrade(
