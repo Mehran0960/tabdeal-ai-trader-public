@@ -7,7 +7,12 @@ import {
   statusForMarket,
   nobitexStatsKey,
   buildUniverseSnapshot,
-  buildUniverseView
+  buildUniverseView,
+  selectCrossVenueBookCandidates,
+  crossVenueBookSymbol,
+  crossVenueBookUrl,
+  makeCrossVenueBookSnapshot,
+  buildCrossVenueBookView
 } from "../workers/domestic-exchange-market-shadow/index.js";
 
 test("normalizes numeric, seconds, millisecond and ISO timestamps",()=>{
@@ -221,4 +226,160 @@ test("market-universe capture never fabricates market coverage when a public sou
   assert.equal(result.runs.find(row=>row.venue==="BITPIN").errorCode,"http_403");
   assert.equal(result.runs.find(row=>row.venue==="NOBITEX").errorCode,"http_503");
   assert.equal(result.runs.find(row=>row.venue==="TABDEAL").marketCount,0);
+});
+
+
+test("cross-venue book sampler balances Nobitex turnover priority with oldest-sample rotation",()=>{
+  const latestRows=[];
+  const samples=[
+    ["BTC","USDT",100],["ETH","USDT",200],["ZEC","USDT",300],
+    ["XRP","USDT",400],["SOL","USDT",500]
+  ];
+  const volumes={BTC:1000,ETH:900,ZEC:800,XRP:700,SOL:600,ADA:500};
+  for(const [base,quote,last] of samples) {
+    for(const venue of ["BITPIN","NOBITEX","TABDEAL"]) {
+      latestRows.push({
+        venue,symbol:base+(quote==="USDT"?"_USDT":"_IRT"),
+        base_asset:base,quote_asset:venue==="NOBITEX"?(quote==="USDT"?"USDT":"RIAL"):(quote==="USDT"?"USDT":"IRT"),
+        quote_unit:quote==="USDT"?"USDT":"TOMAN",market_status:"active",
+        quote_conversion_factor:venue==="NOBITEX"&&quote==="TOMAN"?0.1:1,
+        comparable_quote_volume_24h:venue==="NOBITEX"?volumes[base]:null
+      });
+    }
+  }
+  for(const base of ["BTC","ETH","ZEC","XRP","SOL","ADA"]) {
+    for(const venue of ["BITPIN","NOBITEX"]) {
+      latestRows.push({
+        venue,symbol:base+(venue==="NOBITEX"?"IRT":"_IRT"),
+        base_asset:base,quote_asset:venue==="NOBITEX"?"RIAL":"IRT",
+        quote_unit:"TOMAN",market_status:"active",quote_conversion_factor:venue==="NOBITEX"?0.1:1,
+        comparable_quote_volume_24h:venue==="NOBITEX"?volumes[base]:null
+      });
+    }
+  }
+  latestRows.push({
+    venue:"BITPIN",symbol:"ONE_SIDED_USDT",base_asset:"ONE_SIDED",
+    quote_asset:"USDT",quote_unit:"USDT",market_status:"active",
+    comparable_quote_volume_24h:999999
+  });
+  const lastSamples=samples
+    .filter(([base])=>base==="BTC"||base==="ETH")
+    .flatMap(([base,quote,last])=>[
+      {base_asset:base,quote_unit:quote,last_sample_ms:last+5000},
+      {base_asset:base,quote_unit:"TOMAN",last_sample_ms:last+5000}
+    ]);
+  const chosen=selectCrossVenueBookCandidates(latestRows,lastSamples,{
+    maxVolumePerQuote:2,maxRotationPerQuote:2
+  });
+  const usdt=chosen.filter(x=>x.quoteUnit==="USDT");
+  const toman=chosen.filter(x=>x.quoteUnit==="TOMAN");
+  assert.equal(usdt.length,4);
+  assert.equal(toman.length,4);
+  assert.ok(usdt.some(x=>x.baseAsset==="BTC"&&x.selectionReason==="TURNOVER_REFERENCE_PRIORITY"));
+  assert.ok(usdt.some(x=>x.baseAsset==="ZEC"&&x.selectionReason==="OLDEST_SAMPLE_ROTATION"));
+  const overlap=selectCrossVenueBookCandidates(latestRows,[],{
+    maxVolumePerQuote:2,maxRotationPerQuote:1
+  });
+  assert.ok(overlap.some(x=>x.quoteUnit==="USDT"&&x.baseAsset==="BTC"&&
+    x.selectionReason==="TURNOVER_AND_ROTATION"));
+  assert.ok(!chosen.some(x=>x.baseAsset==="ONE_SIDED"));
+  assert.ok(chosen.every(x=>x.listings.length>=2));
+  assert.equal(chosen.filter(x=>x.quoteUnit==="USDT").some(x=>x.baseAsset==="BTC"),true);
+  assert.equal(chosen.filter(x=>x.quoteUnit==="TOMAN").some(x=>x.baseAsset==="BTC"),true);
+});
+
+test("book sampler maps venue-specific order-book symbols without confusing Rial and Toman",()=>{
+  assert.equal(crossVenueBookSymbol({
+    venue:"NOBITEX",baseAsset:"ETH",rawQuoteAsset:"RIAL",symbol:"ETHRLS"
+  }),"ETHIRT");
+  assert.equal(crossVenueBookSymbol({
+    venue:"NOBITEX",baseAsset:"ETH",rawQuoteAsset:"USDT",symbol:"ETHUSDT"
+  }),"ETHUSDT");
+  assert.equal(crossVenueBookSymbol({
+    venue:"BITPIN",baseAsset:"ETH",rawQuoteAsset:"IRT",symbol:"ETH_IRT"
+  }),"ETH_IRT");
+  assert.match(crossVenueBookUrl({
+    venue:"TABDEAL",baseAsset:"ETH",rawQuoteAsset:"IRT",symbol:"ETHIRT"
+  }),/symbol=ETHIRT/);
+});
+
+test("normalizes Nobitex Rial top-five book depth to Toman and preserves raw data",()=>{
+  const capturedAt=1796230000000;
+  const result=makeCrossVenueBookSnapshot({
+    venue:"NOBITEX",baseAsset:"ETH",symbol:"ETHRLS",quoteUnit:"TOMAN",
+    rawQuoteAsset:"RIAL",quoteConversionFactor:0.1,marketStatus:"active"
+  },{
+    ok:true,status:200,latencyMs:180,payload:{
+      status:"ok",lastUpdate:capturedAt-1000,
+      bids:[["5039786630","0.12"],["5039000000","0.1"]],
+      asks:[["5049000000","0.21"],["5050000000","0.1"]]
+    }
+  },capturedAt,capturedAt-5000,"TURNOVER_AND_ROTATION");
+  assert.equal(result[0],"NOBITEX");
+  assert.equal(result[2],"ETHIRT");
+  assert.equal(result[3],"TOMAN");
+  assert.equal(result[4],"RIAL");
+  assert.equal(result[7],capturedAt-1000);
+  assert.equal(result[11],"ready");
+  assert.equal(result[12],5039786630);
+  assert.equal(result[14],503978663);
+  assert.ok(Math.abs(result[17]-1108674395.6)<1e-6);
+  assert.ok(Math.abs(result[18]-1565290000)<1e-6);
+  assert.ok(Math.abs(result[19]-result[17]*0.1)<1e-6);
+  assert.ok(Math.abs(result[20]-result[18]*0.1)<1e-6);
+  assert.equal(result[21],0.1);
+  assert.equal(result[22],"TURNOVER_AND_ROTATION");
+});
+
+test("book sampler records outages and crossed books without substituting prices",()=>{
+  const listing={venue:"BITPIN",baseAsset:"ZEC",symbol:"ZEC_USDT",
+    quoteUnit:"USDT",rawQuoteAsset:"USDT",quoteConversionFactor:1,marketStatus:"active"};
+  const failed=makeCrossVenueBookSnapshot(listing,{
+    ok:false,status:403,latencyMs:30,errorCode:"http_403"
+  },1796230000000,1796229000000,"OLDEST_SAMPLE_ROTATION");
+  assert.equal(failed[11],"unavailable");
+  assert.equal(failed[12],null);
+  assert.equal(failed[16],null);
+  assert.equal(failed[23],"http_403");
+  const crossed=makeCrossVenueBookSnapshot(listing,{
+    ok:true,status:200,latencyMs:40,payload:{
+      bids:[["790","1"]],asks:[["789","1"]]
+    }
+  },1796230001000,1796229000000,"OLDEST_SAMPLE_ROTATION");
+  assert.equal(crossed[11],"crossed_book");
+  assert.equal(crossed[16],null);
+  assert.equal(crossed[23],"book_crossed_book");
+});
+
+test("book view groups valid cross-venue snapshots but never marks them execution eligible",()=>{
+  const capturedAt=1796230000000;
+  const now=capturedAt+2000;
+  const rows=[
+    ["BITPIN","BTC","BTC_USDT","USDT","USDT",capturedAt,capturedAt-500,1796230000,100,200,"active","ready",60000,60010,60000,60010,1.666,1000,1000,1000,1000,1,"TURNOVER_REFERENCE_PRIORITY",null],
+    ["NOBITEX","BTC","BTCUSDT","USDT","USDT",capturedAt,capturedAt-500,1796230000,120,200,"active","ready",59990,60020,59990,60020,5,1200,1100,1200,1100,1,"TURNOVER_REFERENCE_PRIORITY",null],
+    ["TABDEAL","BTC","BTCUSDT","USDT","USDT",capturedAt,capturedAt-500,null,130,200,"active","unavailable",null,null,null,null,null,null,null,null,null,1,"TURNOVER_REFERENCE_PRIORITY","book_unavailable"]
+  ].map(row=>({
+    venue:row[0],base_asset:row[1],symbol:row[2],quote_unit:row[3],raw_quote_asset:row[4],
+    captured_at_ms:row[5],universe_capture_ms:row[6],source_timestamp_ms:row[7],
+    request_latency_ms:row[8],http_status:row[9],market_status:row[10],book_status:row[11],
+    best_bid_raw:row[12],best_ask_raw:row[13],best_bid_comparable:row[14],best_ask_comparable:row[15],
+    spread_bps:row[16],bid_depth_5_quote_raw:row[17],ask_depth_5_quote_raw:row[18],
+    bid_depth_5_quote_comparable:row[19],ask_depth_5_quote_comparable:row[20],
+    quote_conversion_factor:row[21],selection_reason:row[22],error_code:row[23]
+  }));
+  const view=buildCrossVenueBookView({
+    latestRows:rows,
+    history:[{venue:"BITPIN",base_asset:"BTC",quote_unit:"USDT",capture_count:3,latest_capture_ms:capturedAt}],
+    latestRun:{selected_group_count:1,venue_request_count:3,valid_book_count:2,failed_book_count:1,error_code:null},
+    latestCaptureMs:capturedAt,lookbackHours:168,nowMs:now
+  });
+  assert.equal(view.groups.length,1);
+  assert.equal(view.groups[0].market,"BTC/USDT");
+  assert.equal(view.groups[0].validBookVenueCount,2);
+  assert.equal(view.groups[0].crossVenueBookReady,true);
+  assert.equal(view.summary.executionEligibleMarkets,0);
+  assert.equal(view.limitations.bestVenueRankingProduced,false);
+  assert.equal(view.limitations.liveRoutingAllowed,false);
+  assert.equal(view.safety.ordersPlaced,0);
+  assert.equal(view.safety.fundsMoved,false);
 });

@@ -826,6 +826,389 @@ async function readUniverse(env,hours=168) {
   });
 }
 
+
+const BOOK_SAMPLER_COOLDOWN_MS = 25 * 60_000;
+const BOOK_SAMPLER_RETENTION_DAYS = 30;
+const BOOK_SAMPLER_MAX_VOLUME_PER_QUOTE = 3;
+const BOOK_SAMPLER_MAX_ROTATION_PER_QUOTE = 3;
+const BOOK_SAMPLER_FETCH_CONCURRENCY = 8;
+
+const BOOK_SAMPLER_RUN_INSERT_SQL = [
+  "INSERT INTO domestic_exchange_book_sampling_runs (",
+  "captured_at_ms,universe_capture_ms,selected_group_count,venue_request_count,",
+  "valid_book_count,failed_book_count,error_code",
+  ") VALUES (?,?,?,?,?,?,?)",
+  "ON CONFLICT(captured_at_ms) DO NOTHING"
+].join(" ");
+
+const CROSS_VENUE_BOOK_INSERT_SQL = [
+  "INSERT INTO domestic_exchange_cross_venue_book_snapshots (",
+  "venue,base_asset,symbol,quote_unit,raw_quote_asset,captured_at_ms,",
+  "universe_capture_ms,source_timestamp_ms,request_latency_ms,http_status,",
+  "market_status,book_status,best_bid_raw,best_ask_raw,best_bid_comparable,",
+  "best_ask_comparable,spread_bps,bid_depth_5_quote_raw,ask_depth_5_quote_raw,",
+  "bid_depth_5_quote_comparable,ask_depth_5_quote_comparable,",
+  "quote_conversion_factor,selection_reason,error_code",
+  ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+  "ON CONFLICT(venue,symbol,captured_at_ms) DO NOTHING"
+].join(" ");
+
+export function selectCrossVenueBookCandidates(latestRows,lastSamples=[],options={}) {
+  const maxVolume=Number.isInteger(options.maxVolumePerQuote)
+    ? Math.max(0,options.maxVolumePerQuote)
+    : BOOK_SAMPLER_MAX_VOLUME_PER_QUOTE;
+  const maxRotation=Number.isInteger(options.maxRotationPerQuote)
+    ? Math.max(0,options.maxRotationPerQuote)
+    : BOOK_SAMPLER_MAX_ROTATION_PER_QUOTE;
+  const grouped=new Map();
+  for(const row of Array.isArray(latestRows)?latestRows:[]) {
+    if(String(row.market_status??"").toLowerCase()!=="active") continue;
+    const base=String(row.base_asset??"").toUpperCase();
+    const quoteUnit=String(row.quote_unit??"").toUpperCase();
+    const venue=String(row.venue??"").toUpperCase();
+    const symbol=String(row.symbol??"").toUpperCase();
+    if(!base||!quoteUnit||!venue||!symbol) continue;
+    const key=base+"/"+quoteUnit;
+    if(!grouped.has(key)) grouped.set(key,{
+      key,baseAsset:base,quoteUnit,listings:[],turnoverReference:null,
+      lastSampleMs:0,selectionReasons:new Set()
+    });
+    const group=grouped.get(key);
+    group.listings.push({
+      venue,symbol,
+      rawQuoteAsset:String(row.quote_asset??"").toUpperCase(),
+      quoteConversionFactor:finiteNumber(row.quote_conversion_factor)??1,
+      marketStatus:"active"
+    });
+    const turnover=finiteNumber(row.comparable_quote_volume_24h);
+    if(venue==="NOBITEX"&&turnover!==null&&turnover>=0) group.turnoverReference=turnover;
+  }
+  const lastByMarket=new Map();
+  for(const row of Array.isArray(lastSamples)?lastSamples:[]) {
+    const key=String(row.base_asset??"").toUpperCase()+"/"+String(row.quote_unit??"").toUpperCase();
+    lastByMarket.set(key,finiteNumber(row.last_sample_ms)??0);
+  }
+  const groups=[...grouped.values()].filter(group=>{
+    group.lastSampleMs=lastByMarket.get(group.key)??0;
+    const venues=new Set(group.listings.map(row=>row.venue));
+    group.listings.sort((a,b)=>a.venue.localeCompare(b.venue));
+    return venues.size>=2;
+  });
+  const selected=new Map();
+  for(const quoteUnit of ["TOMAN","USDT"]) {
+    const quoteGroups=groups.filter(group=>group.quoteUnit===quoteUnit);
+    const volumeSorted=quoteGroups
+      .filter(group=>group.turnoverReference!==null)
+      .sort((a,b)=>(b.turnoverReference-a.turnoverReference)||a.baseAsset.localeCompare(b.baseAsset));
+    for(const group of volumeSorted.slice(0,maxVolume)) {
+      group.selectionReasons.add("TURNOVER_REFERENCE_PRIORITY");
+      selected.set(group.key,group);
+    }
+    const rotationSorted=[...quoteGroups].sort((a,b)=>
+      (a.lastSampleMs-b.lastSampleMs) ||
+      ((b.turnoverReference??-1)-(a.turnoverReference??-1)) ||
+      a.baseAsset.localeCompare(b.baseAsset)
+    );
+    for(const group of rotationSorted.slice(0,maxRotation)) {
+      group.selectionReasons.add("OLDEST_SAMPLE_ROTATION");
+      selected.set(group.key,group);
+    }
+  }
+  return [...selected.values()]
+    .sort((a,b)=>a.quoteUnit.localeCompare(b.quoteUnit)||a.baseAsset.localeCompare(b.baseAsset))
+    .map(group=>({
+      baseAsset:group.baseAsset,
+      quoteUnit:group.quoteUnit,
+      turnoverReference:group.turnoverReference,
+      lastSampleMs:group.lastSampleMs,
+      selectionReason:group.selectionReasons.size===2
+        ? "TURNOVER_AND_ROTATION"
+        : [...group.selectionReasons][0]??"OLDEST_SAMPLE_ROTATION",
+      listings:group.listings
+    }));
+}
+
+export function crossVenueBookSymbol(listing) {
+  const base=String(listing.baseAsset??"").toUpperCase();
+  if(String(listing.venue??"").toUpperCase()==="NOBITEX") {
+    return base+(String(listing.rawQuoteAsset??"").toUpperCase()==="RIAL"?"IRT":"USDT");
+  }
+  return String(listing.symbol??"").toUpperCase();
+}
+
+export function crossVenueBookUrl(listing) {
+  const venue=String(listing.venue??"").toUpperCase();
+  const symbol=crossVenueBookSymbol(listing);
+  if(venue==="BITPIN") return "https://api.bitpin.org/api/v1/mth/orderbook/"+encodeURIComponent(symbol)+"/?limit=50";
+  if(venue==="NOBITEX") return "https://apiv2.nobitex.ir/v3/orderbook/"+encodeURIComponent(symbol);
+  if(venue==="TABDEAL") return "https://api1.tabdeal.org/r/api/v1/depth?symbol="+encodeURIComponent(symbol)+"&limit=5";
+  throw new Error("unsupported_book_venue");
+}
+
+export function makeCrossVenueBookSnapshot(listing,result,capturedAtMs,universeCaptureMs,selectionReason) {
+  const venue=String(listing.venue??"").toUpperCase();
+  const request=result??{ok:false,errorCode:"book_request_missing"};
+  const book=request.ok?unwrapBook(venue,request.payload):null;
+  const metrics=calculateBookMetrics(book?.bids,book?.asks);
+  const factor=finiteNumber(listing.quoteConversionFactor)??1;
+  const rawBid=finiteNumber(metrics.bestBid);
+  const rawAsk=finiteNumber(metrics.bestAsk);
+  const bidDepth=finiteNumber(metrics.bidDepth5Quote);
+  const askDepth=finiteNumber(metrics.askDepth5Quote);
+  let errorCode=request.errorCode??null;
+  if(!request.ok&&!errorCode) errorCode="book_request_failed";
+  if(request.ok&&metrics.status!=="ready") errorCode="book_"+metrics.status;
+  return [
+    venue,String(listing.baseAsset??"").toUpperCase(),
+    crossVenueBookSymbol(listing),String(listing.quoteUnit??"").toUpperCase(),
+    String(listing.rawQuoteAsset??"").toUpperCase(),
+    capturedAtMs,universeCaptureMs,
+    request.ok?sourceTimestamp(venue,request.payload):null,
+    finiteNumber(request.latencyMs),finiteNumber(request.status),
+    String(listing.marketStatus??"unknown"),request.ok?metrics.status:"unavailable",
+    rawBid,rawAsk,
+    rawBid===null?null:rawBid*factor,
+    rawAsk===null?null:rawAsk*factor,
+    finiteNumber(metrics.spreadBps),
+    bidDepth,askDepth,
+    bidDepth===null?null:bidDepth*factor,
+    askDepth===null?null:askDepth*factor,
+    factor,selectionReason,errorCode
+  ];
+}
+
+async function mapWithConcurrency(items,concurrency,mapper) {
+  const results=new Array(items.length);
+  let cursor=0;
+  const workerCount=Math.min(Math.max(1,concurrency),items.length);
+  const workers=Array.from({length:workerCount},async()=>{
+    while(true) {
+      const index=cursor++;
+      if(index>=items.length) break;
+      try { results[index]=await mapper(items[index],index); }
+      catch(error) {
+        results[index]={ok:false,status:null,latencyMs:null,payload:null,
+          errorCode:String(error?.message||"book_fetch_failed").slice(0,80)};
+      }
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null,latestCaptureMs=null,lookbackHours=168,nowMs=Date.now()}) {
+  const grouped=new Map();
+  for(const row of Array.isArray(latestRows)?latestRows:[]) {
+    const base=String(row.base_asset??"").toUpperCase();
+    const quoteUnit=String(row.quote_unit??"").toUpperCase();
+    if(!base||!quoteUnit) continue;
+    const key=base+"/"+quoteUnit;
+    if(!grouped.has(key)) grouped.set(key,[]);
+    const sourceMs=finiteNumber(row.source_timestamp_ms);
+    const capturedMs=finiteNumber(row.captured_at_ms);
+    grouped.get(key).push({
+      venue:row.venue,symbol:row.symbol,rawQuoteAsset:row.raw_quote_asset,
+      marketStatus:row.market_status,bookStatus:row.book_status,
+      bestBidRaw:finiteNumber(row.best_bid_raw),bestAskRaw:finiteNumber(row.best_ask_raw),
+      bestBidComparable:finiteNumber(row.best_bid_comparable),bestAskComparable:finiteNumber(row.best_ask_comparable),
+      spreadBps:finiteNumber(row.spread_bps),
+      bidDepth5QuoteRaw:finiteNumber(row.bid_depth_5_quote_raw),
+      askDepth5QuoteRaw:finiteNumber(row.ask_depth_5_quote_raw),
+      bidDepth5QuoteComparable:finiteNumber(row.bid_depth_5_quote_comparable),
+      askDepth5QuoteComparable:finiteNumber(row.ask_depth_5_quote_comparable),
+      quoteConversionFactor:finiteNumber(row.quote_conversion_factor),
+      capturedAt:capturedMs?new Date(capturedMs).toISOString():null,
+      sampleAgeSeconds:capturedMs===null?null:Math.max(0,Math.round((nowMs-capturedMs)/1000)),
+      sourceTimestampAt:sourceMs?new Date(sourceMs).toISOString():null,
+      sourceTimestampAgeSeconds:sourceMs===null?null:Math.max(0,Math.round((nowMs-sourceMs)/1000)),
+      requestLatencyMs:finiteNumber(row.request_latency_ms),
+      httpStatus:finiteNumber(row.http_status),
+      selectionReason:row.selection_reason,
+      errorCode:row.error_code??null
+    });
+  }
+  const groups=[...grouped.entries()].map(([market,listings])=>{
+    const ready=listings.filter(row=>row.bookStatus==="ready");
+    return {
+      market,
+      baseAsset:market.split("/")[0],
+      quoteUnit:market.split("/")[1],
+      sampledVenueCount:listings.length,
+      validBookVenueCount:ready.length,
+      crossVenueBookReady:ready.length>=2,
+      status:ready.length>=2?"multiple_valid_books":ready.length===1?"one_valid_book":"no_valid_books",
+      listings:listings.sort((a,b)=>a.venue.localeCompare(b.venue))
+    };
+  }).sort((a,b)=>a.quoteUnit.localeCompare(b.quoteUnit)||a.baseAsset.localeCompare(b.baseAsset));
+  return {
+    status:"read_only_cross_venue_book_sampling",
+    generatedAt:new Date(nowMs).toISOString(),
+    requestedLookbackHours:lookbackHours,
+    latestCaptureAt:latestCaptureMs?new Date(latestCaptureMs).toISOString():null,
+    latestRun:latestRun?{
+      selectedMarketGroups:Number(latestRun.selected_group_count)||0,
+      venueRequests:Number(latestRun.venue_request_count)||0,
+      validBooks:Number(latestRun.valid_book_count)||0,
+      failedBooks:Number(latestRun.failed_book_count)||0,
+      errorCode:latestRun.error_code??null
+    }:null,
+    historyCoverage:(history??[]).map(row=>({
+      venue:row.venue,baseAsset:row.base_asset,quoteUnit:row.quote_unit,
+      captureCount:Number(row.capture_count)||0,
+      latestCaptureAt:row.latest_capture_ms?new Date(row.latest_capture_ms).toISOString():null
+    })),
+    groups,
+    summary:{
+      sampledMarketGroups:groups.length,
+      groupsWithAtLeastTwoValidBooks:groups.filter(group=>group.crossVenueBookReady).length,
+      venueBookSnapshots:groups.reduce((sum,group)=>sum+group.sampledVenueCount,0),
+      validVenueBooks:groups.reduce((sum,group)=>sum+group.validBookVenueCount,0),
+      executionEligibleMarkets:0
+    },
+    limitations:{
+      bookDepthIsTopFiveOnly:true,
+      fullBookWalkAtConfiguredNotional:false,
+      userSpecificFeesVerified:false,
+      accountBalancesRead:false,
+      recentTradeTapeVerified:false,
+      queuePositionAndPartialFillModelIncluded:false,
+      bestVenueRankingProduced:false,
+      liveRoutingAllowed:false,
+      note:"Top-five public order-book snapshots support research and data-quality checks only. They are not a synchronized executable-price guarantee or proof of arbitrage."
+    },
+    safety:{
+      publicGetOnly:true,credentialsUsed:false,privateEndpointsUsed:false,
+      ordersPlaced:0,cancellationsSent:0,fundsMoved:false
+    }
+  };
+}
+
+async function captureCrossVenueBooksOnce(env,trigger="cron") {
+  const startedAtMs=Date.now();
+  const lock=await env.DB.prepare(
+    "INSERT INTO domestic_exchange_book_sampling_control (singleton_id,last_started_at_ms,last_status) "+
+    "VALUES (1,?,'running') ON CONFLICT(singleton_id) DO UPDATE SET "+
+    "last_started_at_ms=excluded.last_started_at_ms,last_finished_at_ms=NULL,"+
+    "last_status='running',last_error_code=NULL "+
+    "WHERE domestic_exchange_book_sampling_control.last_started_at_ms<=?"
+  ).bind(startedAtMs,startedAtMs-BOOK_SAMPLER_COOLDOWN_MS).run();
+  if(Number(lock.meta?.changes||0)!==1) return {status:"cooldown",trigger,startedAtMs};
+  try {
+    const latest=await env.DB.prepare(
+      "SELECT MAX(captured_at_ms) AS captured_at_ms FROM domestic_exchange_universe_runs"
+    ).first();
+    const universeCaptureMs=Number(latest?.captured_at_ms)||null;
+    if(!universeCaptureMs) {
+      await env.DB.prepare(
+        "UPDATE domestic_exchange_book_sampling_control SET last_finished_at_ms=?,last_status='no_universe_snapshot',"+
+        "last_error_code=NULL WHERE singleton_id=1 AND last_started_at_ms=?"
+      ).bind(Date.now(),startedAtMs).run();
+      return {status:"no_universe_snapshot",trigger};
+    }
+    const [universeRows,lastSamples]=await Promise.all([
+      env.DB.prepare(
+        "SELECT venue,symbol,base_asset,quote_asset,quote_unit,market_status,"+
+        "comparable_quote_volume_24h,quote_conversion_factor "+
+        "FROM domestic_exchange_universe_snapshots WHERE captured_at_ms=?"
+      ).bind(universeCaptureMs).all(),
+      env.DB.prepare(
+        "SELECT base_asset,quote_unit,MAX(captured_at_ms) AS last_sample_ms "+
+        "FROM domestic_exchange_cross_venue_book_snapshots GROUP BY base_asset,quote_unit"
+      ).all()
+    ]);
+    const candidates=selectCrossVenueBookCandidates(
+      universeRows.results??[],lastSamples.results??[]
+    );
+    const tasks=candidates.flatMap(group=>group.listings.map(listing=>({
+      ...listing,baseAsset:group.baseAsset,quoteUnit:group.quoteUnit,
+      selectionReason:group.selectionReason,universeCaptureMs
+    })));
+    const fetched=await mapWithConcurrency(tasks,BOOK_SAMPLER_FETCH_CONCURRENCY,async listing=>{
+      const url=crossVenueBookUrl(listing);
+      const result=await fetchPublicJson(url);
+      return result;
+    });
+    const capturedAtMs=Date.now();
+    const rows=tasks.map((listing,index)=>makeCrossVenueBookSnapshot(
+      listing,fetched[index],capturedAtMs,universeCaptureMs,listing.selectionReason
+    ));
+    const validBookCount=rows.filter(row=>row[11]==="ready").length;
+    const failedBookCount=rows.length-validBookCount;
+    const statements=[
+      env.DB.prepare(BOOK_SAMPLER_RUN_INSERT_SQL).bind(
+        capturedAtMs,universeCaptureMs,candidates.length,tasks.length,
+        validBookCount,failedBookCount,null
+      ),
+      ...rows.map(row=>env.DB.prepare(CROSS_VENUE_BOOK_INSERT_SQL).bind(...row))
+    ];
+    await env.DB.batch(statements);
+    if(new Date(capturedAtMs).getUTCHours()===3&&new Date(capturedAtMs).getUTCMinutes()===0) {
+      const cutoff=capturedAtMs-BOOK_SAMPLER_RETENTION_DAYS*86_400_000;
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM domestic_exchange_cross_venue_book_snapshots WHERE captured_at_ms<?").bind(cutoff),
+        env.DB.prepare("DELETE FROM domestic_exchange_book_sampling_runs WHERE captured_at_ms<?").bind(cutoff)
+      ]);
+    }
+    await env.DB.prepare(
+      "UPDATE domestic_exchange_book_sampling_control SET last_finished_at_ms=?,last_status='complete',"+
+      "last_error_code=NULL WHERE singleton_id=1 AND last_started_at_ms=?"
+    ).bind(Date.now(),startedAtMs).run();
+    console.info("DOMESTIC_EXCHANGE_CROSS_VENUE_BOOK_CAPTURE",JSON.stringify({
+      trigger,capturedAt:new Date(capturedAtMs).toISOString(),
+      universeCaptureAt:new Date(universeCaptureMs).toISOString(),
+      selectedMarketGroups:candidates.length,venueRequests:tasks.length,
+      validBooks:validBookCount,failedBooks:failedBookCount,liveOrders:0
+    }));
+    return {status:"complete",trigger,capturedAtMs,selectedMarketGroups:candidates.length,
+      venueRequests:tasks.length,validBooks:validBookCount,failedBooks:failedBookCount};
+  } catch(error) {
+    const raw=String(error?.message||"");
+    const errorCode=/^[a-z0-9_]+$/i.test(raw)?raw:"book_sampling_failed";
+    try {
+      await env.DB.prepare(
+        "UPDATE domestic_exchange_book_sampling_control SET last_finished_at_ms=?,last_status='error',"+
+        "last_error_code=? WHERE singleton_id=1 AND last_started_at_ms=?"
+      ).bind(Date.now(),errorCode,startedAtMs).run();
+    } catch {}
+    console.error("DOMESTIC_EXCHANGE_CROSS_VENUE_BOOK_CAPTURE_FAILED",JSON.stringify({trigger,errorCode,liveOrders:0}));
+    return {status:"error",trigger,errorCode};
+  }
+}
+
+async function readCrossVenueBooks(env,hours=168) {
+  const lookbackHours=Math.max(1,Math.min(168,Math.trunc(Number(hours)||168)));
+  const cutoff=Date.now()-lookbackHours*3_600_000;
+  const latest=await env.DB.prepare(
+    "SELECT MAX(captured_at_ms) AS captured_at_ms FROM domestic_exchange_book_sampling_runs"
+  ).first();
+  const latestCaptureMs=Number(latest?.captured_at_ms)||null;
+  if(!latestCaptureMs) return buildCrossVenueBookView({lookbackHours});
+  const [latestRun,latestRows,history]=await Promise.all([
+    env.DB.prepare(
+      "SELECT captured_at_ms,universe_capture_ms,selected_group_count,venue_request_count,"+
+      "valid_book_count,failed_book_count,error_code FROM domestic_exchange_book_sampling_runs "+
+      "WHERE captured_at_ms=? LIMIT 1"
+    ).bind(latestCaptureMs).first(),
+    env.DB.prepare(
+      "SELECT venue,base_asset,symbol,quote_unit,raw_quote_asset,captured_at_ms,"+
+      "universe_capture_ms,source_timestamp_ms,request_latency_ms,http_status,market_status,book_status,"+
+      "best_bid_raw,best_ask_raw,best_bid_comparable,best_ask_comparable,spread_bps,"+
+      "bid_depth_5_quote_raw,ask_depth_5_quote_raw,bid_depth_5_quote_comparable,"+
+      "ask_depth_5_quote_comparable,quote_conversion_factor,selection_reason,error_code "+
+      "FROM domestic_exchange_cross_venue_book_snapshots WHERE captured_at_ms=? ORDER BY quote_unit,base_asset,venue"
+    ).bind(latestCaptureMs).all(),
+    env.DB.prepare(
+      "SELECT venue,base_asset,quote_unit,COUNT(DISTINCT captured_at_ms) AS capture_count,"+
+      "MAX(captured_at_ms) AS latest_capture_ms FROM domestic_exchange_cross_venue_book_snapshots "+
+      "WHERE captured_at_ms>=? GROUP BY venue,base_asset,quote_unit ORDER BY quote_unit,base_asset,venue"
+    ).bind(cutoff).all()
+  ]);
+  return buildCrossVenueBookView({
+    latestRows:latestRows.results??[],history:history.results??[],
+    latestRun,latestCaptureMs,lookbackHours
+  });
+}
+
 function json(data,status=200) {
   return new Response(JSON.stringify(data),{
     status,
@@ -889,7 +1272,8 @@ export default {
     if (url.pathname==="/collect") {
       ctx.waitUntil(Promise.all([
         captureOnce(env,"http"),
-        captureUniverseOnce(env,"http")
+        captureUniverseOnce(env,"http"),
+        captureCrossVenueBooksOnce(env,"http")
       ]));
       return json({status:"accepted",mode:"public_market_shadow_only",
         note:"Collection runs asynchronously; the database cooldown prevents duplicate runs.",
@@ -930,12 +1314,17 @@ export default {
       try { return json(await readUniverse(env,url.searchParams.get("hours")??168)); }
       catch { return json({status:"unavailable",error:"universe_read_failed"},503); }
     }
+    if (url.pathname==="/books") {
+      try { return json(await readCrossVenueBooks(env,url.searchParams.get("hours")??168)); }
+      catch { return json({status:"unavailable",error:"book_sampling_read_failed"},503); }
+    }
     return json({error:"not_found"},404);
   },
   async scheduled(_event,env,ctx) {
     ctx.waitUntil(Promise.all([
       captureOnce(env,"cron"),
-      captureUniverseOnce(env,"cron")
+      captureUniverseOnce(env,"cron"),
+      captureCrossVenueBooksOnce(env,"cron")
     ]));
   }
 };
