@@ -61,10 +61,16 @@ Public references:
 
 The opportunity engine has stored 636 signals: 473 USDT-quoted and 163 Toman-quoted. A total of 572 have a resolved 5-minute markout. These are price markouts under the configured friction model, **not actual exchange fills or realized trading PnL**.
 
+The `observedMoveBps` field is a measured move at signal formation, not a calibrated forecast or success probability. The markout uses the best ask recorded at signal time as its reference entry and the first qualifying complete local minute-candle close at or after the 5/15/60-minute target as its reference exit. Net markout is gross price change minus estimated friction; it is not an order-book replay or a simulated fill.
+
+The current friction formula is:
+`2 × 40 bps configured fee-per-side + observed spread + estimated entry slippage + estimated exit slippage + 2 × 5 bps slippage reserve-per-side + 5 bps latency reserve`.
+That 40 bps-per-side setting is a fixed Tabdeal-oriented research assumption. It is applied by the current opportunity engine to both quote units and is **not** a verified fee schedule for Nobitex, Exir, Bitpin, Wallex, or another account. Venue evaluation must replace it with each account's actual market-specific fee and execution behavior before comparing net edge.
+
 | Quote unit | Signals | Paper-eligible | Resolved 5m | Mean expected move | Mean estimated friction | Mean gross 5m markout | Mean net 5m markout |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| USDT | 473 | 0 | 410 | 32.75 bps | 113.41 bps | -12.22 bps | -125.61 bps |
-| Toman | 163 | 2 | 162 | 34.93 bps | 134.80 bps | -25.52 bps | -160.25 bps |
+| USDT | 473 | 0 | 410 | 32.75 bps observed signal move | 113.41 bps | -12.22 bps | -125.61 bps |
+| Toman | 163 | 2 | 162 | 34.93 bps observed signal move | 134.80 bps | -25.52 bps | -160.25 bps |
 
 By strategy family (net 5-minute markout):
 
