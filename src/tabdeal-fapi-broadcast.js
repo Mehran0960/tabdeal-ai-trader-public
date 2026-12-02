@@ -51,7 +51,7 @@ function timestampMs(value) {
 
 function timestampFromUpdated(value) {
   if (typeof value !== "string") return null;
-  const match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(value.trim());
+  const match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(value.trim());
   if (!match) return null;
   const milliseconds = (match[3] || "").slice(0, 3).padEnd(3, "0");
   const iso = match[1] + "T" + match[2] + "." + milliseconds + match[4];
