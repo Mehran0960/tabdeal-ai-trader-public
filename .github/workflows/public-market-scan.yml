@@ -2,8 +2,6 @@ name: Tabdeal Public Market Scan
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "13 */6 * * *"
   push:
     branches: [main]
     paths:
