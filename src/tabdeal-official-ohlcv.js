@@ -36,25 +36,45 @@ function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function safeInteger(value) {
+function expandDecimalString(value) {
   const raw = typeof value === "string"
     ? value.trim()
     : typeof value === "number" && Number.isFinite(value)
       ? String(value)
       : "";
-  if (!/^\d+$/.test(raw)) return null;
+  const match = raw.match(/^(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/);
+  if (!match) return null;
+  const exponent = Number(match[3] || 0);
+  if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 1_000) return null;
+
+  const integer = match[1];
+  const fraction = match[2] || "";
+  const digits = integer + fraction;
+  const decimalPosition = integer.length + exponent;
+  let expanded;
+  if (decimalPosition <= 0) {
+    expanded = "0." + "0".repeat(-decimalPosition) + digits;
+  } else if (decimalPosition >= digits.length) {
+    expanded = digits + "0".repeat(decimalPosition - digits.length);
+  } else {
+    expanded = digits.slice(0, decimalPosition) + "." + digits.slice(decimalPosition);
+  }
+
+  const [whole, fractional = ""] = expanded.split(".");
+  const normalizedWhole = whole.replace(/^0+(?=\d)/, "") || "0";
+  return fractional ? normalizedWhole + "." + fractional : normalizedWhole;
+}
+
+function safeInteger(value) {
+  const raw = expandDecimalString(value);
+  if (raw === null || !/^\d+$/.test(raw)) return null;
   const number = Number(raw);
   return Number.isSafeInteger(number) ? number : null;
 }
 
 function decimalString(value, {allowZero = false} = {}) {
-  const raw = typeof value === "string"
-    ? value.trim()
-    : typeof value === "number" && Number.isFinite(value)
-      ? String(value)
-      : "";
-  if (!/^\d+(?:\.\d+)?$/.test(raw)) return null;
-  if (!allowZero && !/[1-9]/.test(raw)) return null;
+  const raw = expandDecimalString(value);
+  if (raw === null || (!allowZero && compareDecimal(raw, "0") <= 0)) return null;
   return raw;
 }
 
