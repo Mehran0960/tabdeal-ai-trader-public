@@ -572,6 +572,7 @@ export async function readDualMarketPaperPortfolioSummary(env){
     provider:"TABDEAL",market:"SPOT",
     portfolioId:DUAL_MARKET_PAPER_PORTFOLIO_POLICY.portfolioId,
     status:!state?"not_started":state.halted?"halted":state.executionBlockedReason?"blocked":"running",
+    updatedAt:stored?.updated_at_ms?new Date(Number(stored.updated_at_ms)).toISOString():null,
     virtualCapital:true,
     initialCashByQuoteAsset:state?.initialCashByQuoteAsset??DUAL_MARKET_PAPER_PORTFOLIO_POLICY.initialCashByQuoteAsset,
     cashByQuoteAsset:state?.cashByQuoteAsset??null,
