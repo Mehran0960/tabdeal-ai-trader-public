@@ -8,8 +8,6 @@ on:
       - "scripts/collect-tabdeal-official-ohlcv.mjs"
       - "tests/tabdeal-official-ohlcv.test.mjs"
       - ".github/workflows/tabdeal-official-ohlcv.yml"
-  schedule:
-    - cron: "37 2 * * *"
   workflow_dispatch:
     inputs:
       mode:
