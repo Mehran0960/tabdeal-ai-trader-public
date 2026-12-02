@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   capture:
-    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main'
+    if: (github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main') && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
