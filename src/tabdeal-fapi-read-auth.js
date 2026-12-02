@@ -22,7 +22,8 @@ const ALLOWED_PATHS = new Set([
   "/v1/leverage",
   "/v1/userTrades",
   "/v1/income",
-  "/v1/transfer"
+  "/v1/transfer",
+  "/v1/openOrders"
 ]);
 
 function isRecord(value) {
@@ -108,6 +109,23 @@ function pickParams(path, params) {
     if (params.limit !== undefined) {
       if (!Number.isInteger(params.limit) || params.limit < 1 || params.limit > 1000) {
         throw new Error("fapi_audit_limit_invalid");
+      }
+      result.limit = params.limit;
+    }
+    return result;
+  }
+  if (path === "/v1/openOrders") {
+    allow([], ["symbol", "limit"]);
+    const result = {};
+    if (params.symbol !== undefined) {
+      if (!ALLOWED_FAPI_SYMBOLS.has(params.symbol)) {
+        throw new Error("fapi_audit_symbol_not_allowlisted");
+      }
+      result.symbol = params.symbol;
+    }
+    if (params.limit !== undefined) {
+      if (!Number.isInteger(params.limit) || params.limit < 1 || params.limit > 100) {
+        throw new Error("fapi_audit_open_orders_limit_invalid");
       }
       result.limit = params.limit;
     }
@@ -376,6 +394,26 @@ function summarizeIncome(data) {
   };
 }
 
+function summarizeOpenOrders(data) {
+  const rows = Array.isArray(data) ? data :
+    Array.isArray(data?.orders) ? data.orders : null;
+  if (!rows) {
+    return {status:"not_returned",openOrderCount:null,statusCounts:[]};
+  }
+  const counts = new Map();
+  for (const row of rows) {
+    const status = String(row?.status ?? "UNKNOWN").slice(0,32);
+    counts.set(status,(counts.get(status) ?? 0) + 1);
+  }
+  return {
+    status:"read",
+    openOrderCount:rows.length,
+    statusCounts:[...counts.entries()]
+      .map(([status,count])=>({status,count}))
+      .sort((a,b)=>a.status.localeCompare(b.status))
+  };
+}
+
 function summarizeTransfers(data) {
   const rows = Array.isArray(data) ? data :
     Array.isArray(data?.transfers) ? data.transfers : null;
@@ -484,7 +522,7 @@ export async function runTabdealFapiReadOnlyAudit({
     : symbols;
 
   const startTime = nowMs - 30 * 24 * 60 * 60 * 1000;
-  const [account, balance, positionRisk, income, transfers] = await Promise.all([
+  const [account, balance, positionRisk, income, transfers, openOrders] = await Promise.all([
     readFapiGet({apiKey, apiSecret, path: "/v3/account", fetchImpl}),
     readFapiGet({apiKey, apiSecret, path: "/v3/balance", fetchImpl}),
     readFapiGet({apiKey, apiSecret, path: "/v3/positionRisk", fetchImpl}),
@@ -493,6 +531,9 @@ export async function runTabdealFapiReadOnlyAudit({
       apiKey, apiSecret, path: "/v1/transfer",
       params: {startTime: nowMs - 24 * 60 * 60 * 1000, endTime: nowMs, limit: 100},
       fetchImpl
+    }),
+    readFapiGet({
+      apiKey, apiSecret, path: "/v1/openOrders", params: {limit: 100}, fetchImpl
     })
   ]);
 
@@ -559,6 +600,9 @@ export async function runTabdealFapiReadOnlyAudit({
     ? summarizeTransfers(transfers.data)
     : {status:"not_verified",recordCount:null,usdtInboundTransferCount:0,
        confirmedUsdtInboundTransferCount:0,latestConfirmedUsdtInboundTransferAt:null};
+  const openOrdersSummary = openOrders.ok
+    ? summarizeOpenOrders(openOrders.data)
+    : {status:"not_verified",openOrderCount:null,statusCounts:[]};
   const blockers=[];
   if(!account.ok) blockers.push("fapi_account_read_failed");
   if(!balance.ok) blockers.push("fapi_balance_read_failed");
@@ -648,6 +692,12 @@ export async function runTabdealFapiReadOnlyAudit({
       apiErrorCode:transfers.apiErrorCode??null,
       apiErrorClass:transfers.apiErrorClass??null,
       ...transferSummary
+    },
+    openOrdersRead:{
+      httpStatus:openOrders.httpStatus??null,
+      apiErrorCode:openOrders.apiErrorCode??null,
+      apiErrorClass:openOrders.apiErrorClass??null,
+      ...openOrdersSummary
     },
     exchangeMinimumOrder:{
       verified:false,
