@@ -171,9 +171,6 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
     }
     const openTime = Math.floor(trade.timeMs / intervalMs) * intervalMs;
     const key = trade.symbol + ":" + openTime;
-    const price = Number(trade.price);
-    const qty = Number(trade.qty);
-    const quoteQty = Number(trade.quoteQty);
     let bar = bars.get(key);
 
     if (!bar) {
@@ -203,14 +200,20 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
       bars.set(key, bar);
     }
 
-    if (price > Number(bar.high)) bar.high = trade.price;
-    if (price < Number(bar.low)) bar.low = trade.price;
+    if (comparePositiveDecimals(trade.price, bar.high) > 0) bar.high = trade.price;
+    if (comparePositiveDecimals(trade.price, bar.low) < 0) bar.low = trade.price;
     bar.close = trade.price;
-    bar.baseVolume += qty;
-    bar.quoteVolume += quoteQty;
-    if (trade.buyer && !trade.maker) bar.takerBuyBaseVolume += qty;
-    if (!trade.buyer && !trade.maker) bar.takerSellBaseVolume += qty;
-    if (trade.maker) bar.makerBaseVolume += qty;
+    bar.baseVolume = addPositiveDecimals(bar.baseVolume, trade.qty);
+    bar.quoteVolume = addPositiveDecimals(bar.quoteVolume, trade.quoteQty);
+    if (trade.buyer && !trade.maker) {
+      bar.takerBuyBaseVolume = addPositiveDecimals(bar.takerBuyBaseVolume, trade.qty);
+    }
+    if (!trade.buyer && !trade.maker) {
+      bar.takerSellBaseVolume = addPositiveDecimals(bar.takerSellBaseVolume, trade.qty);
+    }
+    if (trade.maker) {
+      bar.makerBaseVolume = addPositiveDecimals(bar.makerBaseVolume, trade.qty);
+    }
     bar.tradeCount++;
     bar.lastTradeId = trade.id;
     bar.lastTradeAt = new Date(trade.timeMs).toISOString();
@@ -226,11 +229,11 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
     .sort((a, b) => a.openTime - b.openTime || a.symbol.localeCompare(b.symbol))
     .map(bar => ({
       ...bar,
-      baseVolume: roundedDecimal(bar.baseVolume),
-      quoteVolume: roundedDecimal(bar.quoteVolume),
-      takerBuyBaseVolume: roundedDecimal(bar.takerBuyBaseVolume),
-      takerSellBaseVolume: roundedDecimal(bar.takerSellBaseVolume),
-      makerBaseVolume: roundedDecimal(bar.makerBaseVolume)
+      baseVolume: normalizePositiveDecimal(bar.baseVolume),
+      quoteVolume: normalizePositiveDecimal(bar.quoteVolume),
+      takerBuyBaseVolume: normalizePositiveDecimal(bar.takerBuyBaseVolume),
+      takerSellBaseVolume: normalizePositiveDecimal(bar.takerSellBaseVolume),
+      makerBaseVolume: normalizePositiveDecimal(bar.makerBaseVolume)
     }));
 }
 
