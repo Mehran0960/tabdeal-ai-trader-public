@@ -8,13 +8,22 @@ const nowMs = 1_798_000_000_000;
 function response(payload,status=200) {
   return new Response(JSON.stringify(payload),{status,headers:{"content-type":"application/json"}});
 }
+const defaultExchangeInfo = [
+  {symbol:"BTCUSDT",status:"TRADING",quoteAsset:"USDT",isSpotTradingAllowed:true,
+    permissions:["SPOT"],filters:[{filterType:"MIN_NOTIONAL",minNotional:"1"}]},
+  {symbol:"BTCIRT",status:"TRADING",quoteAsset:"IRT",isSpotTradingAllowed:true,
+    permissions:["SPOT"],filters:[{filterType:"MIN_NOTIONAL",minNotional:"50000"}]}
+];
+
 function mockFetch(accountPayload,{
   accountStatus=200,
   funding={
     USDT:{asset:"USDT",free:"0",freeze:"0"},
     IRT:{asset:"IRT",free:"0",freeze:"0"}
   },
-  fundingStatus=200
+  fundingStatus=200,
+  exchangeInfo=defaultExchangeInfo,
+  exchangeInfoStatus=200
 }={}) {
   const calls=[];
   const fetchImpl=async(input,options)=>{
@@ -25,6 +34,7 @@ function mockFetch(accountPayload,{
       const asset=url.searchParams.get("asset");
       return response(funding[asset]??{asset,free:"0",freeze:"0"},fundingStatus);
     }
+    if(url.pathname.endsWith("/exchangeInfo"))return response(exchangeInfo,exchangeInfoStatus);
     throw new Error("unexpected_test_endpoint");
   };
   return {fetchImpl,calls};
@@ -56,14 +66,16 @@ test("permanent read-only endpoint reads Spot and funding balances but never dou
   assert.equal(result.combined.IRT.status,"verified_same_balance");
   assert.equal(result.combined.IRT.total,"2535000");
   assert.equal(result.accountRead.accountType,"SPOT");
-  assert.equal(calls.length,3);
+  assert.equal(calls.length,4);
   assert.equal(calls.filter(c=>new URL(c.url).pathname.endsWith("/account")).length,1);
   assert.equal(calls.filter(c=>new URL(c.url).pathname.endsWith("/asset/get-funding-asset")).length,2);
-  for(const call of calls){
+  for(const call of calls.filter(item=>new URL(item.url).pathname.endsWith("/account") ||
+      new URL(item.url).pathname.endsWith("/asset/get-funding-asset"))){
     assert.equal(call.options.method,"GET");
     assert.equal(call.options.headers["X-MBX-APIKEY"],env.TABDEAL_API_KEY);
     assert.match(new URL(call.url).searchParams.get("signature"),/^[a-f0-9]{64}$/);
   }
+  assert.equal(calls.filter(item=>new URL(item.url).pathname.endsWith("/exchangeInfo")).length,1);
   assert.equal(Object.keys(result.assets).length,2);
   assert.equal(Object.keys(result.fundingAssets).length,2);
   assert.equal(result.ordersSubmitted,false);
@@ -72,6 +84,10 @@ test("permanent read-only endpoint reads Spot and funding balances but never dou
   assert.equal(result.rawBalancesReturned,false);
   assert.equal(result.balancesLogged,false);
   assert.equal(result.credentialsLogged,false);
+  assert.equal(result.capitalFeasibility.status,"capital_feasibility_checked");
+  assert.equal(result.capitalFeasibility.assets.USDT.capitalFeasibleForExchangeMinimum,false);
+  assert.equal(result.capitalFeasibility.assets.IRT.capitalFeasibleForExchangeMinimum,false);
+  assert.equal(result.capitalFeasibility.execution.tradeApproved,false);
   assert.equal("balances" in result,false);
   assert.equal("BTC" in result.assets,false);
 });
@@ -146,5 +162,19 @@ test("non-successful account reads disclose no balance values",async()=>{
   assert.equal(result.status,"signed_account_read_failed");
   assert.equal(result.accountRead.httpStatus,401);
   assert.equal("assets" in result,false);
+  assert.equal(result.fundsMoved,false);
+});
+
+
+test("public exchange metadata failure does not invalidate verified private balances",async()=>{
+  const {fetchImpl}=mockFetch({balances:[
+    {asset:"USDT",free:"2",freeze:"0",locked:"0"},
+    {asset:"IRT",free:"100000",freeze:"0",locked:"0"}
+  ]},{exchangeInfoStatus:503});
+  const result=await runTabdealCloudflareReadOnlyBalanceDiagnostic(env,fetchImpl,nowMs);
+  assert.equal(result.status,"signed_account_balances_confirmed");
+  assert.equal(result.assets.USDT.status,"verified");
+  assert.equal(result.capitalFeasibility.status,"unavailable");
+  assert.equal(result.ordersSubmitted,false);
   assert.equal(result.fundsMoved,false);
 });
