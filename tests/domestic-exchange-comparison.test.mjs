@@ -136,3 +136,36 @@ test("maps Nobitex stats keys by quote asset",()=>{
   assert.equal(nobitexStatsKey("RIAL"),"btc-rls");
   assert.equal(nobitexStatsKey("USDT"),"btc-usdt");
 });
+
+test("missing depth and trade timestamps remain null instead of becoming zero", () => {
+  const result = buildVenueComparison({
+    lookbackHours: 168,
+    summary: [
+      summaryRow({
+        avg_bid_depth_5_quote: null,
+        avg_ask_depth_5_quote: null,
+        latest_trade_time_ms: null
+      })
+    ]
+  }, now);
+  const row = result.groups[0].venues[0];
+  assert.equal(row.averageBidDepth5QuoteRaw, null);
+  assert.equal(row.averageAskDepth5QuoteRaw, null);
+  assert.equal(row.latestTradeAt, null);
+  assert.equal(row.latestTradeAgeSeconds, null);
+  assert.equal(row.latestTradeFreshWithin180s, false);
+});
+
+test("short requested lookback cannot pass the seven-day evidence gate", () => {
+  const result = buildVenueComparison({
+    lookbackHours: 24,
+    summary: [
+      summaryRow(),
+      summaryRow({venue:"NOBITEX",quote_unit:"RIAL",quote_asset:"RIAL"})
+    ]
+  }, now);
+  assert.equal(result.groups[0].comparisonReady, false);
+  assert.ok(result.groups[0].venues.every(row =>
+    row.researchScreeningBlockers.includes("requested_lookback_below_seven_days")
+  ));
+});
