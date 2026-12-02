@@ -446,3 +446,48 @@ test("book remains valid when recent-trade endpoint fails, but trade freshness s
   assert.equal(result[27],403);
   assert.equal(result[28],"http_403");
 });
+
+
+test("book freshness alone is insufficient when fewer than two venue trade tapes are fresh",()=>{
+  const now=1796229700000;
+  const rows=["BITPIN","NOBITEX"].map((venue,index)=>({
+    venue,base_asset:"MEME",symbol:"MEME_IRT",quote_unit:"TOMAN",raw_quote_asset:"RIAL",
+    captured_at_ms:now-1000,source_timestamp_ms:null,market_status:"active",book_status:"ready",
+    best_bid_raw:100,best_ask_raw:101,best_bid_comparable:100,best_ask_comparable:101,
+    spread_bps:99,bid_depth_5_quote_raw:1000,ask_depth_5_quote_raw:1000,
+    bid_depth_5_quote_comparable:1000,ask_depth_5_quote_comparable:1000,
+    quote_conversion_factor:1,selection_reason:"ROTATION",error_code:null,
+    trade_count:5,latest_trade_time_ms:index===0?now-181000:now-10000,
+    trade_request_latency_ms:100,trade_http_status:200,trade_error_code:null
+  }));
+  const view=buildCrossVenueBookView({
+    latestRows:rows,latestCaptureMs:now-1000,
+    latestRun:{selected_group_count:1,venue_request_count:2,valid_book_count:2,
+      failed_book_count:0,trade_tape_count:2,fresh_trade_count:1,failed_trade_count:0},
+    nowMs:now
+  });
+  assert.equal(view.groups[0].crossVenueBookReady,true);
+  assert.equal(view.groups[0].freshTradeVenueCount,1);
+  assert.equal(view.groups[0].crossVenueResearchReady,false);
+  assert.equal(view.summary.groupsWithAtLeastTwoFreshBooks,0);
+  assert.equal(view.latestRun.freshTradeTapes,1);
+});
+
+test("rejects trade timestamps beyond the allowed future clock-skew tolerance",()=>{
+  const now=1796229700000;
+  const view=buildCrossVenueBookView({
+    latestRows:[{
+      venue:"BITPIN",base_asset:"BTC",symbol:"BTC_USDT",quote_unit:"USDT",
+      captured_at_ms:now,market_status:"active",book_status:"ready",
+      latest_trade_time_ms:now+30001,trade_count:10,quote_conversion_factor:1
+    },{
+      venue:"NOBITEX",base_asset:"BTC",symbol:"BTCUSDT",quote_unit:"USDT",
+      captured_at_ms:now,market_status:"active",book_status:"ready",
+      latest_trade_time_ms:now+30001,trade_count:10,quote_conversion_factor:1
+    }],
+    latestCaptureMs:now,nowMs:now
+  });
+  assert.equal(view.groups[0].validBookVenueCount,2);
+  assert.equal(view.groups[0].freshTradeVenueCount,0);
+  assert.equal(view.groups[0].crossVenueResearchReady,false);
+});
