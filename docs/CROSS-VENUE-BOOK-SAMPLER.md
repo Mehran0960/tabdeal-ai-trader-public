@@ -28,7 +28,7 @@ The `/books?hours=168` endpoint groups the latest observations by base asset and
 
 ## Limits and safety
 
-- At most 12 market groups per run (6 TOMAN, 6 USDT) and at most 36 venue order-book requests when every selected group is listed at three venues.
+- At most 12 market groups per run (6 TOMAN, 6 USDT). With three venues per group, that is at most 36 book GETs plus 36 recent-trades GETs (72 public GETs total).
 - A separate 25-minute D1 lock limits run frequency despite the Worker Cron running every five minutes.
 - Book snapshots and run data are retained for 30 days.
 - No private API, account balance, API key, order, cancellation, transfer, withdrawal or live-trading switch is used.
