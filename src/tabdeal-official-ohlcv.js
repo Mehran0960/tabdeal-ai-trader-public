@@ -42,7 +42,7 @@ function safeInteger(value) {
     : typeof value === "number" && Number.isFinite(value)
       ? String(value)
       : "";
-  if (!/^\\d+$/.test(raw)) return null;
+  if (!/^\d+$/.test(raw)) return null;
   const number = Number(raw);
   return Number.isSafeInteger(number) ? number : null;
 }
@@ -53,7 +53,7 @@ function decimalString(value, {allowZero = false} = {}) {
     : typeof value === "number" && Number.isFinite(value)
       ? String(value)
       : "";
-  if (!/^\\d+(?:\\.\\d+)?$/.test(raw)) return null;
+  if (!/^\d+(?:\.\d+)?$/.test(raw)) return null;
   if (!allowZero && !/[1-9]/.test(raw)) return null;
   return raw;
 }
@@ -61,8 +61,8 @@ function decimalString(value, {allowZero = false} = {}) {
 function compareDecimal(left, right) {
   const [leftInteger, leftFraction = ""] = left.split(".");
   const [rightInteger, rightFraction = ""] = right.split(".");
-  const normalizedLeftInteger = leftInteger.replace(/^0+(?=\\d)/, "");
-  const normalizedRightInteger = rightInteger.replace(/^0+(?=\\d)/, "");
+  const normalizedLeftInteger = leftInteger.replace(/^0+(?=\d)/, "");
+  const normalizedRightInteger = rightInteger.replace(/^0+(?=\d)/, "");
   if (normalizedLeftInteger.length !== normalizedRightInteger.length) {
     return normalizedLeftInteger.length < normalizedRightInteger.length ? -1 : 1;
   }
@@ -94,7 +94,7 @@ export function parseTabdealOfficialOhlcvJson(text) {
     if (inString) {
       output += character;
       if (escaped) escaped = false;
-      else if (character === "\\\\") escaped = true;
+      else if (character === "\\") escaped = true;
       else if (character === '"') inString = false;
       index++;
       continue;
@@ -106,7 +106,7 @@ export function parseTabdealOfficialOhlcvJson(text) {
       continue;
     }
     if (character === "-" || (character >= "0" && character <= "9")) {
-      const match = text.slice(index).match(/^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?/);
+      const match = text.slice(index).match(/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/);
       if (match) {
         output += JSON.stringify(match[0]);
         index += match[0].length;
