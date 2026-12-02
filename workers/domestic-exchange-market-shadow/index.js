@@ -5,15 +5,6 @@ const MAX_TRADE_ROWS = 100;
 const USER_AGENT = "domestic-exchange-market-shadow/1.0";
 
 const ENDPOINTS = Object.freeze({
-  exirBook: "https://api.exir.io/v2/orderbook?symbol=btc-usdt",
-  exirTrades: "https://api.exir.io/v2/trades?symbol=btc-usdt",
-  exirTicker: "https://api.exir.io/v2/ticker?symbol=btc-usdt",
-  exirConstants: "https://api.exir.io/v2/constants",
-
-  wallexMarkets: "https://api.wallex.ir/v1/markets",
-  wallexBook: "https://api.wallex.ir/v1/depth?symbol=BTCUSDT",
-  wallexTrades: "https://api.wallex.ir/v1/trades?symbol=BTCUSDT",
-
   tabdealMarkets: "https://api1.tabdeal.org/r/api/v1/exchangeInfo",
   tabdealBook: "https://api1.tabdeal.org/r/api/v1/depth?symbol=BTCUSDT&limit=100",
   tabdealTrades: "https://api1.tabdeal.org/r/api/v1/trades?symbol=BTCUSDT&limit=100",
@@ -36,10 +27,6 @@ const ENDPOINTS = Object.freeze({
 const REQUEST_KEYS = Object.keys(ENDPOINTS);
 
 const MARKETS = Object.freeze([
-  {venue:"EXIR",symbol:"BTCUSDT",base:"BTC",quote:"USDT",unit:"USDT",
-    bookKey:"exirBook",tradesKey:"exirTrades",tickerKey:"exirTicker",marketKey:"exirConstants"},
-  {venue:"WALLEX",symbol:"BTCUSDT",base:"BTC",quote:"USDT",unit:"USDT",
-    bookKey:"wallexBook",tradesKey:"wallexTrades",tickerKey:null,marketKey:"wallexMarkets"},
   {venue:"TABDEAL",symbol:"BTCUSDT",base:"BTC",quote:"USDT",unit:"USDT",
     bookKey:"tabdealBook",tradesKey:"tabdealTrades",tickerKey:null,marketKey:"tabdealMarkets"},
   {venue:"BITPIN",symbol:"BTC_USDT",base:"BTC",quote:"USDT",unit:"USDT",
@@ -829,9 +816,35 @@ async function readUniverse(env,hours=168) {
 
 const BOOK_SAMPLER_COOLDOWN_MS = 25 * 60_000;
 const BOOK_SAMPLER_RETENTION_DAYS = 30;
-const BOOK_SAMPLER_MAX_VOLUME_PER_QUOTE = 3;
-const BOOK_SAMPLER_MAX_ROTATION_PER_QUOTE = 3;
-const BOOK_SAMPLER_FETCH_CONCURRENCY = 8;
+const BOOK_SAMPLER_MAX_VOLUME_PER_QUOTE = 1;
+const BOOK_SAMPLER_MAX_ROTATION_PER_QUOTE = 1;
+const BOOK_SAMPLER_MAX_ACTIVE_VENUES_PER_GROUP = 3;
+const BOOK_SAMPLER_REQUESTS_PER_VENUE = 2;
+const BOOK_SAMPLER_FETCH_CONCURRENCY = 4;
+
+export function publicSubrequestBudget() {
+  const baseCaptureRequests = REQUEST_KEYS.length;
+  const universeDiscoveryRequests = Object.keys(UNIVERSE_ENDPOINTS).length;
+  const maxMarketGroups = 2 * (
+    BOOK_SAMPLER_MAX_VOLUME_PER_QUOTE + BOOK_SAMPLER_MAX_ROTATION_PER_QUOTE
+  );
+  const maxSamplerRequests = maxMarketGroups *
+    BOOK_SAMPLER_MAX_ACTIVE_VENUES_PER_GROUP *
+    BOOK_SAMPLER_REQUESTS_PER_VENUE;
+  const maxExternalSubrequests = baseCaptureRequests +
+    universeDiscoveryRequests + maxSamplerRequests;
+  return {
+    baseMarketCaptureRequests: baseCaptureRequests,
+    universeDiscoveryRequests,
+    maxSamplerMarketGroups: maxMarketGroups,
+    maxActiveVenuesPerGroup: BOOK_SAMPLER_MAX_ACTIVE_VENUES_PER_GROUP,
+    bookAndTradeRequestsPerVenue: BOOK_SAMPLER_REQUESTS_PER_VENUE,
+    maxSamplerRequests,
+    maxExternalSubrequestsPerInvocation: maxExternalSubrequests,
+    maxSimultaneousOutgoingConnections: BOOK_SAMPLER_FETCH_CONCURRENCY,
+    safetyMarginAgainst50ExternalSubrequests: 50 - maxExternalSubrequests
+  };
+}
 
 const BOOK_SAMPLER_RUN_INSERT_SQL = [
   "INSERT INTO domestic_exchange_book_sampling_runs (",
@@ -1103,6 +1116,7 @@ export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null
       freshTradeTapes:groups.reduce((sum,group)=>sum+group.freshTradeVenueCount,0),
       executionEligibleMarkets:0
     },
+    requestBudget:publicSubrequestBudget(),
     limitations:{
       bookDepthIsTopFiveOnly:true,
       fullBookWalkAtConfiguredNotional:false,
@@ -1204,7 +1218,8 @@ async function captureCrossVenueBooksOnce(env,trigger="cron") {
       universeCaptureAt:new Date(universeCaptureMs).toISOString(),
       selectedMarketGroups:candidates.length,venueRequests:tasks.length,
       validBooks:validBookCount,failedBooks:failedBookCount,
-      tradeTapes:tradeTapeCount,freshTradeTapes:freshTradeTapeCount,failedTradeTapes:failedTradeTapeCount,liveOrders:0
+      tradeTapes:tradeTapeCount,freshTradeTapes:freshTradeTapeCount,failedTradeTapes:failedTradeTapeCount,
+      subrequestBudget:publicSubrequestBudget(),liveOrders:0
     }));
     return {status:"complete",trigger,capturedAtMs,selectedMarketGroups:candidates.length,
       venueRequests:tasks.length,validBooks:validBookCount,failedBooks:failedBookCount};
