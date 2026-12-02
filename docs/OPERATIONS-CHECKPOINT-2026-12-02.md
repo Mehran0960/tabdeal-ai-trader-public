@@ -213,3 +213,18 @@ The latest opportunity snapshot available at 06:00:23 UTC preceded this repair a
 ### Execution boundary
 
 The dual-market Paper portfolio remained at zero completed trades, zero realized/unrealized PnL and no open position at the last inspected snapshot. No exchange order, cancellation, transfer, withdrawal or fund movement occurred. Keep live execution disabled and all entry-quality thresholds unchanged.
+
+
+## Spot fee and maker-only execution feasibility (06:03 UTC)
+
+The official Tabdeal Spot API documentation currently lists Spot order types as LIMIT, MARKET and STOP_LOSS_LIMIT. The Spot order parameter table documents side, type, quantity, timestamp, signature, symbol/tabdealSymbol, client order ID, price and stopPrice; it does not document postOnly or Spot timeInForce. The timeInForce parameter shown elsewhere in the documentation belongs to the separate FAPI endpoint, not Spot.
+
+The most recent read-only account audit recorded Maker and Taker commissions at 40 bps per side. Therefore:
+- A Spot LIMIT order does not reduce the account's modeled commission rate by itself.
+- A passive-looking LIMIT order cannot be assumed to be maker-only or guaranteed not to cross the book from the documented Spot contract.
+- Any future execution-cost model must include the same 40 bps fee per side unless a fresh signed account audit proves a changed commission.
+- Do not implement or backtest a maker-only edge based on undocumented postOnly behavior. Any maker experiment requires explicit exchange confirmation or a safe, separately reviewed capability test, plus measured local fills and cancellation/partial-fill behavior.
+
+References: official Tabdeal API documentation, Spot order submission / parameter schema and Spot account information example. The account audit result is specific to this account and is separate from the documentation's illustrative account response.
+
+This finding does not change order code, order permissions, risk limits, or the live-trading kill switch.
