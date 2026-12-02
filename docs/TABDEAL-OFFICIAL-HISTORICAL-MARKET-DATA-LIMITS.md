@@ -52,7 +52,7 @@ Consequently:
 
 ## Archive and quality policy
 
-The dedicated module `src/tabdeal-official-ohlcv.js` and scheduled workflow `.github/workflows/tabdeal-official-ohlcv.yml` maintain a separate append-only archive under `signal-history:data/tabdeal-official-ohlcv/`.
+The dedicated module `src/tabdeal-official-ohlcv.js` and scheduled workflow `.github/workflows/tabdeal-official-ohlcv.yml` maintain a separate append-only archive under `signal-history:data/tabdeal-official-ohlcv/`. The current research profiles cover 5m (30 days), 15m (90 days), 1h (202 days), 4h (202 days), and 1d (402 days) across the 11-symbol shortlist; unsupported/inactive markets are recorded as unavailable rather than silently omitted.
 
 Mandatory controls:
 
