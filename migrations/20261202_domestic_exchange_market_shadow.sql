@@ -30,3 +30,11 @@ CREATE INDEX IF NOT EXISTS idx_domestic_exchange_snapshots_symbol_time
 
 CREATE INDEX IF NOT EXISTS idx_domestic_exchange_snapshots_venue_symbol_time
   ON domestic_exchange_book_snapshots(venue, symbol, captured_at_ms);
+
+CREATE TABLE IF NOT EXISTS domestic_exchange_shadow_control (
+  singleton_id INTEGER PRIMARY KEY CHECK(singleton_id=1),
+  last_started_at_ms INTEGER NOT NULL,
+  last_finished_at_ms INTEGER,
+  last_status TEXT NOT NULL,
+  last_error_code TEXT
+);
