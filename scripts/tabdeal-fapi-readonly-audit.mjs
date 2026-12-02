@@ -28,8 +28,14 @@ export async function runCli({
     accountCanTrade:report.accountRead?.canTrade??null,
     usdtCollateralStatus:report.balanceRead?.usdtAvailableBalanceStatus??"not_verified",
     openPositionCount:report.positionsRead?.openPositionCount??null,
+    symbolFormat:report.leverageRead?.symbolFormat??"not_verified",
+    symbolFormatProbes:report.leverageRead?.symbolFormatProbes?.map(x=>({
+      symbol:x.symbol,status:x.status,httpStatus:x.httpStatus,
+      apiErrorCode:x.apiErrorCode,apiErrorClass:x.apiErrorClass
+    }))??[],
     allCoreLeverageVerified:report.leverageRead?.allCoreSymbolsVerified===true,
     symbolsWithUsdtFeeSamples:report.recentTradeHistory?.symbols?.filter(x=>x.feeSamples>0).length??0,
+    incomeHistoryStatus:report.incomeHistory?.status??"not_verified",
     blockers:report.blockers??[],
     liveExecutionAllowed:report.executionReadiness?.liveExecutionAllowed??false,
     ordersSubmitted:report.safety?.ordersSubmitted??false,

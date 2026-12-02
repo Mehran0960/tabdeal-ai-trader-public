@@ -5,6 +5,15 @@ export const TABDEAL_FAPI_AUDIT_SYMBOLS = Object.freeze([
   "BTCUSDT", "ETHUSDT", "XRPUSDT", "BNBUSDT",
   "SOLUSDT", "TRXUSDT", "ADAUSDT", "DOGEUSDT"
 ]);
+export const TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS = Object.freeze([
+  "BTCUSDT",
+  "BTC_USDT"
+]);
+
+const ALLOWED_FAPI_SYMBOLS = new Set([
+  ...TABDEAL_FAPI_AUDIT_SYMBOLS,
+  ...TABDEAL_FAPI_AUDIT_SYMBOLS.map(symbol => symbol.slice(0,-4) + "_USDT")
+]);
 
 const ALLOWED_PATHS = new Set([
   "/v3/account",
@@ -49,14 +58,14 @@ function pickParams(path, params) {
   }
   if (path === "/v1/leverage") {
     allow(["symbol"], ["symbol"]);
-    if (!TABDEAL_FAPI_AUDIT_SYMBOLS.includes(params.symbol)) {
+    if (!ALLOWED_FAPI_SYMBOLS.has(params.symbol)) {
       throw new Error("fapi_audit_symbol_not_allowlisted");
     }
     return {symbol: params.symbol};
   }
   if (path === "/v1/userTrades") {
     allow(["symbol"], ["symbol", "startTime", "endTime", "limit"]);
-    if (!TABDEAL_FAPI_AUDIT_SYMBOLS.includes(params.symbol)) {
+    if (!ALLOWED_FAPI_SYMBOLS.has(params.symbol)) {
       throw new Error("fapi_audit_symbol_not_allowlisted");
     }
     const result = {symbol: params.symbol};
@@ -151,6 +160,43 @@ export function buildTabdealSignedFapiReadRequest({
   });
 }
 
+function safeApiErrorClass(data) {
+  const message = String(data?.msg ?? data?.message ?? data?.detail ?? "").toLowerCase();
+  if (/symbol|market|instrument/.test(message)) return "symbol_or_market_rejected";
+  if (/permission|forbidden|unauthori[sz]ed|access denied/.test(message)) return "permission_denied";
+  if (/signature|timestamp|api.?key|recv.?window/.test(message)) return "authentication_or_signature_error";
+  if (/balance|margin|collateral|account/.test(message)) return "account_or_collateral_issue";
+  if (/not found|does not exist|unknown resource/.test(message)) return "resource_not_found";
+  if (/parameter|invalid|required|missing/.test(message)) return "parameter_rejected";
+  if (/internal|server|unexpected/.test(message)) return "server_internal_error";
+  return "unclassified_api_error";
+}
+
+function safeSchemaSummary(data) {
+  if (Array.isArray(data)) {
+    const rowFields = [...new Set(data.slice(0,20).flatMap(row =>
+      isRecord(row) ? Object.keys(row) : []
+    ))].sort();
+    return {rootType:"array",rowCount:data.length,rowFieldNames:rowFields};
+  }
+  if (!isRecord(data)) {
+    return {rootType:data===null?"null":typeof data,rootFieldNames:[],arrayFields:[]};
+  }
+  const rootFieldNames = Object.keys(data).sort();
+  const arrayFields = rootFieldNames.flatMap(key => {
+    const value = data[key];
+    if (!Array.isArray(value)) return [];
+    return [{
+      fieldName:key,
+      rowCount:value.length,
+      rowFieldNames:[...new Set(value.slice(0,20).flatMap(row =>
+        isRecord(row) ? Object.keys(row) : []
+      ))].sort()
+    }];
+  });
+  return {rootType:"object",rootFieldNames,arrayFields};
+}
+
 function positiveStatus(value) {
   if ((typeof value !== "string" && typeof value !== "number") ||
       String(value).trim() === "" || !Number.isFinite(Number(value)) || Number(value) < 0) {
@@ -162,7 +208,10 @@ function positiveStatus(value) {
 function findUsdtRow(data) {
   const rows = Array.isArray(data) ? data :
     Array.isArray(data?.balances) ? data.balances :
-      Array.isArray(data?.assets) ? data.assets : null;
+      Array.isArray(data?.assets) ? data.assets :
+        Array.isArray(data?.data) ? data.data :
+          Array.isArray(data?.result) ? data.result :
+            Array.isArray(data?.rows) ? data.rows : null;
   if (!rows) return {rowCount: null, status: "not_returned", availableStatus: "not_returned"};
   const matches = rows.filter(row => isRecord(row) &&
     String(row.asset ?? "").trim().toUpperCase() === "USDT");
@@ -224,6 +273,7 @@ async function readFapiGet({apiKey, apiSecret, path, params = {}, fetchImpl}) {
         ok: false,
         httpStatus: response.status,
         apiErrorCode: safeCode(data),
+        apiErrorClass: safeApiErrorClass(data),
         result: "http_error"
       };
     }
@@ -313,6 +363,7 @@ export async function runTabdealFapiReadOnlyAudit({
     apiKey: typeof apiKey === "string" && apiKey.trim() !== "",
     apiSecret: typeof apiSecret === "string" && apiSecret.trim() !== ""
   };
+  if (!safeTimestamp(nowMs)) throw new Error("fapi_audit_clock_invalid");
   const checkedAt = new Date(nowMs).toISOString();
   const baseSafety = {
     securityClass: "TRADE_READ_ONLY",
@@ -339,137 +390,193 @@ export async function runTabdealFapiReadOnlyAudit({
       safety: baseSafety
     };
   }
-  if (!safeTimestamp(nowMs) || !Array.isArray(symbols) ||
+  if (!Array.isArray(symbols) ||
       symbols.some(s => !TABDEAL_FAPI_AUDIT_SYMBOLS.includes(s)) ||
       new Set(symbols).size !== symbols.length) {
     throw new Error("fapi_audit_input_invalid");
   }
+
+  // The official SDK docs use BTCUSDT, while live public-market metadata and
+  // broadcast samples have also exposed BTC_USDT. Probe both read-only forms
+  // for a single market before fanning out to the core universe.
+  const symbolFormatProbes = await Promise.all(TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.map(async symbol => {
+    const result = await readFapiGet({
+      apiKey, apiSecret, path: "/v1/leverage", params: {symbol}, fetchImpl
+    });
+    const leverage = result.ok ? Number(result.data?.leverage) : NaN;
+    const verified = Number.isInteger(leverage) && leverage > 0;
+    return {
+      symbol,
+      status: verified ? "verified" : "not_verified",
+      currentLeverage: verified ? leverage : null,
+      httpStatus: result.httpStatus ?? null,
+      apiErrorCode: result.apiErrorCode ?? null,
+      apiErrorClass: result.apiErrorClass ?? null,
+      _raw: result
+    };
+  }));
+  const selectedFormatProbe = symbolFormatProbes.find(row => row.status === "verified") ?? null;
+  const symbolFormat = selectedFormatProbe
+    ? selectedFormatProbe.symbol.includes("_") ? "UNDERSCORE" : "COMPACT"
+    : "NOT_VERIFIED";
+  const selectedSymbols = symbolFormat === "UNDERSCORE"
+    ? symbols.map(symbol => symbol.slice(0,-4) + "_USDT")
+    : symbols;
+
   const startTime = nowMs - 30 * 24 * 60 * 60 * 1000;
   const [account, balance, positionRisk, income] = await Promise.all([
     readFapiGet({apiKey, apiSecret, path: "/v3/account", fetchImpl}),
     readFapiGet({apiKey, apiSecret, path: "/v3/balance", fetchImpl}),
     readFapiGet({apiKey, apiSecret, path: "/v3/positionRisk", fetchImpl}),
-    readFapiGet({
-      apiKey, apiSecret, path: "/v1/income",
-      params: {startTime, endTime: nowMs, limit: 1000}, fetchImpl
-    })
+    readFapiGet({apiKey, apiSecret, path: "/v1/income", fetchImpl})
   ]);
 
-  const leverageResults = await Promise.all(symbols.map(symbol =>
-    readFapiGet({apiKey, apiSecret, path: "/v1/leverage", params: {symbol}, fetchImpl})
-  ));
-  const tradeResults = await Promise.all(symbols.map(symbol =>
-    readFapiGet({
-      apiKey, apiSecret, path: "/v1/userTrades",
-      params: {symbol, startTime, endTime: nowMs, limit: 1000}, fetchImpl
-    })
-  ));
+  let leverageResults = [];
+  let tradeResults = [];
+  if (selectedFormatProbe) {
+    leverageResults = selectedSymbols.map(symbol => {
+      if (symbol === selectedFormatProbe.symbol) return selectedFormatProbe._raw;
+      return null;
+    });
+    const missingLeverageIndexes = leverageResults
+      .map((result,index)=>result?null:index).filter(index=>index!==null);
+    const fetchedLeverages = await Promise.all(missingLeverageIndexes.map(index =>
+      readFapiGet({apiKey,apiSecret,path:"/v1/leverage",params:{symbol:selectedSymbols[index]},fetchImpl})
+    ));
+    for(let i=0;i<missingLeverageIndexes.length;i++) leverageResults[missingLeverageIndexes[i]]=fetchedLeverages[i];
+    tradeResults = await Promise.all(selectedSymbols.map(symbol =>
+      readFapiGet({
+        apiKey,apiSecret,path:"/v1/userTrades",
+        params:{symbol},fetchImpl
+      })
+    ));
+  }
 
   const accountData = account.ok ? account.data : null;
   const balanceSummary = balance.ok ? findUsdtRow(balance.data) :
-    {rowCount: null, status: "not_verified", availableStatus: "not_verified"};
+    {rowCount:null,status:"not_verified",availableStatus:"not_verified"};
   const positionSummary = positionRisk.ok ? summarizePositions(positionRisk.data) :
-    {status: "not_verified", openPositionCount: null, liquidationPriceCoverage: null};
-  const leverages = leverageResults.map((result, index) => {
-    const leverage = result.ok ? Number(result.data?.leverage) : NaN;
-    return {
-      symbol: symbols[index],
-      status: Number.isInteger(leverage) && leverage > 0 ? "verified" : "not_verified",
-      currentLeverage: Number.isInteger(leverage) && leverage > 0 ? leverage : null,
-      httpStatus: result.httpStatus ?? null,
-      apiErrorCode: result.apiErrorCode ?? null
-    };
-  });
-  const userTrades = tradeResults.map((result, index) => ({
-    symbol: symbols[index],
-    ...(result.ok ? summarizeTrades(result.data) :
-      {status: "not_verified", tradeCount: null, feeSamples: 0, effectiveFeeBps: null}),
-    httpStatus: result.httpStatus ?? null,
-    apiErrorCode: result.apiErrorCode ?? null
-  }));
+    {status:"not_verified",openPositionCount:null,liquidationPriceCoverage:null};
+  const leverages = selectedFormatProbe
+    ? leverageResults.map((result,index) => {
+        const leverage = result?.ok ? Number(result.data?.leverage) : NaN;
+        return {
+          symbol:selectedSymbols[index],
+          status:Number.isInteger(leverage)&&leverage>0?"verified":"not_verified",
+          currentLeverage:Number.isInteger(leverage)&&leverage>0?leverage:null,
+          httpStatus:result?.httpStatus??null,
+          apiErrorCode:result?.apiErrorCode??null,
+          apiErrorClass:result?.apiErrorClass??null
+        };
+      })
+    : [];
+  const userTrades = selectedFormatProbe
+    ? tradeResults.map((result,index) => ({
+        symbol:selectedSymbols[index],
+        ...(result.ok?summarizeTrades(result.data):
+          {status:"not_verified",tradeCount:null,feeSamples:0,effectiveFeeBps:null}),
+        httpStatus:result.httpStatus??null,
+        apiErrorCode:result.apiErrorCode??null,
+        apiErrorClass:result.apiErrorClass??null
+      }))
+    : [];
   const incomeSummary = income.ok ? summarizeIncome(income.data) :
-    {status: "not_verified", recordCount: null, incomeTypes: []};
+    {status:"not_verified",recordCount:null,incomeTypes:[]};
 
-  const accountAssets = Array.isArray(accountData?.assets) ? accountData.assets : [];
-  const accountUsdt = accountAssets.filter(row =>
-    String(row?.asset ?? "").trim().toUpperCase() === "USDT"
+  const accountAssets = Array.isArray(accountData?.assets)?accountData.assets:[];
+  const accountUsdt=accountAssets.filter(row=>
+    String(row?.asset??"").trim().toUpperCase()==="USDT"
   );
-  const blockers = [];
-  if (!account.ok) blockers.push("fapi_account_read_failed");
-  if (!balance.ok) blockers.push("fapi_balance_read_failed");
-  if (!positionRisk.ok) blockers.push("fapi_position_risk_read_failed");
-  if (accountData?.canTrade === false) blockers.push("fapi_account_can_trade_false");
-  if (accountData?.canTrade !== true) blockers.push("fapi_account_can_trade_not_verified");
-  if (balanceSummary.status !== "present" || balanceSummary.availableStatus !== "positive") {
+  const blockers=[];
+  if(!account.ok) blockers.push("fapi_account_read_failed");
+  if(!balance.ok) blockers.push("fapi_balance_read_failed");
+  if(!positionRisk.ok) blockers.push("fapi_position_risk_read_failed");
+  if(accountData?.canTrade===false) blockers.push("fapi_account_can_trade_false");
+  if(accountData?.canTrade!==true) blockers.push("fapi_account_can_trade_not_verified");
+  if(balanceSummary.status!=="present"||balanceSummary.availableStatus!=="positive") {
     blockers.push("positive_usdt_collateral_not_verified");
   }
-  if (positionSummary.status !== "read") blockers.push("position_risk_not_verified");
-  if (leverages.some(item => item.status !== "verified")) blockers.push("one_or_more_symbol_leverages_not_verified");
-  if (!userTrades.some(item => item.feeSamples > 0)) blockers.push("no_account_specific_usdt_trade_fee_sample");
-  const allCoreLeverageVerified = leverages.every(item => item.status === "verified");
-  const status = blockers.length === 0
-    ? "FAPI_PRIVATE_READS_AND_CORE_LEVERAGE_VERIFIED"
-    : "FAPI_PRIVATE_READS_PARTIAL_OR_NOT_READY";
+  if(positionSummary.status!=="read") blockers.push("position_risk_not_verified");
+  if(!selectedFormatProbe) blockers.push("private_fapi_symbol_format_not_verified");
+  if(selectedFormatProbe&&leverages.some(item=>item.status!=="verified")) {
+    blockers.push("one_or_more_symbol_leverages_not_verified");
+  }
+  if(!userTrades.some(item=>item.feeSamples>0)) blockers.push("no_account_specific_usdt_trade_fee_sample");
 
-  const report = {
-    schemaVersion: 1,
+  const allCoreLeverageVerified = selectedFormatProbe!==null &&
+    leverages.length===selectedSymbols.length &&
+    leverages.every(item=>item.status==="verified");
+  const status=blockers.length===0
+    ?"FAPI_PRIVATE_READS_AND_CORE_LEVERAGE_VERIFIED"
+    :"FAPI_PRIVATE_READS_PARTIAL_OR_NOT_READY";
+
+  return {
+    schemaVersion:1,
     status,
     checkedAt,
     credentialsPresent,
-    accountRead: {
-      ok: account.ok,
-      httpStatus: account.httpStatus ?? null,
-      apiErrorCode: account.apiErrorCode ?? null,
-      canTrade: typeof accountData?.canTrade === "boolean" ? accountData.canTrade : null,
-      canDeposit: typeof accountData?.canDeposit === "boolean" ? accountData.canDeposit : null,
-      canWithdraw: typeof accountData?.canWithdraw === "boolean" ? accountData.canWithdraw : null,
-      accountUsdtAssetRows: accountUsdt.length
+    accountRead:{
+      ok:account.ok,
+      httpStatus:account.httpStatus??null,
+      apiErrorCode:account.apiErrorCode??null,
+      apiErrorClass:account.apiErrorClass??null,
+      schema:safeSchemaSummary(accountData),
+      canTrade:typeof accountData?.canTrade==="boolean"?accountData.canTrade:null,
+      canDeposit:typeof accountData?.canDeposit==="boolean"?accountData.canDeposit:null,
+      canWithdraw:typeof accountData?.canWithdraw==="boolean"?accountData.canWithdraw:null,
+      accountUsdtAssetRows:accountUsdt.length
     },
-    balanceRead: {
-      ok: balance.ok,
-      httpStatus: balance.httpStatus ?? null,
-      apiErrorCode: balance.apiErrorCode ?? null,
-      usdtAssetRows: balanceSummary.rowCount,
-      usdtAssetStatus: balanceSummary.status,
-      usdtAvailableBalanceStatus: balanceSummary.availableStatus,
-      usdtWalletBalanceStatus: balanceSummary.walletStatus ?? "not_returned",
-      // These assertions document that raw quote amounts remain in-memory only.
-      exactAmountsUsedInProcess: balance.ok,
-      exactAmountsLogged: false,
-      exactAmountsPersisted: false
+    balanceRead:{
+      ok:balance.ok,
+      httpStatus:balance.httpStatus??null,
+      apiErrorCode:balance.apiErrorCode??null,
+      apiErrorClass:balance.apiErrorClass??null,
+      schema:balance.ok?safeSchemaSummary(balance.data):null,
+      usdtAssetRows:balanceSummary.rowCount,
+      usdtAssetStatus:balanceSummary.status,
+      usdtAvailableBalanceStatus:balanceSummary.availableStatus,
+      usdtWalletBalanceStatus:balanceSummary.walletStatus??"not_returned",
+      exactAmountsUsedInProcess:balance.ok,
+      exactAmountsLogged:false,
+      exactAmountsPersisted:false
     },
-    positionsRead: {
-      ok: positionRisk.ok,
-      httpStatus: positionRisk.httpStatus ?? null,
-      apiErrorCode: positionRisk.apiErrorCode ?? null,
+    positionsRead:{
+      ok:positionRisk.ok,
+      httpStatus:positionRisk.httpStatus??null,
+      apiErrorCode:positionRisk.apiErrorCode??null,
+      apiErrorClass:positionRisk.apiErrorClass??null,
       ...positionSummary
     },
-    leverageRead: {
-      allCoreSymbolsVerified: allCoreLeverageVerified,
-      symbols: leverages
+    leverageRead:{
+      symbolFormat,
+      symbolFormatProbes:symbolFormatProbes.map(({_raw,...row})=>row),
+      allCoreSymbolsVerified:allCoreLeverageVerified,
+      symbols:leverages
     },
-    recentTradeHistory: {
-      lookbackDays: 30,
-      symbols: userTrades
+    recentTradeHistory:{
+      queryWindow:"exchange_default",
+      symbols:userTrades
     },
-    incomeHistory: {
-      lookbackDays: 30,
+    incomeHistory:{
+      queryWindow:"exchange_default",
+      httpStatus:income.httpStatus??null,
+      apiErrorCode:income.apiErrorCode??null,
+      apiErrorClass:income.apiErrorClass??null,
       ...incomeSummary
     },
-    exchangeMinimumOrder: {
-      verified: false,
-      reason: "Public FAPI exchangeInfo returned precision fields but no minimum quantity/notional filters."
+    exchangeMinimumOrder:{
+      verified:false,
+      reason:"Public FAPI exchangeInfo returned precision fields but no minimum quantity/notional filters."
     },
-    executionReadiness: {
-      paperModeOnly: true,
-      liveExecutionAllowed: false,
-      apiPostPermissionVerified: false,
-      serverSideStopVerified: false,
-      liquidationMaintenanceScheduleVerified: false,
-      allInFapiFeeScheduleVerified: userTrades.some(item => item.feeSamples > 0)
+    executionReadiness:{
+      paperModeOnly:true,
+      liveExecutionAllowed:false,
+      apiPostPermissionVerified:false,
+      serverSideStopVerified:false,
+      liquidationMaintenanceScheduleVerified:false,
+      allInFapiFeeScheduleVerified:userTrades.some(item=>item.feeSamples>0)
     },
     blockers,
-    safety: baseSafety
+    safety:baseSafety
   };
-  return report;
 }
