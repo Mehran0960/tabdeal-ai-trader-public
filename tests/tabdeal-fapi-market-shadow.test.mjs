@@ -105,7 +105,7 @@ test("collector records failed books without dropping the scan run", async () =>
   assert.equal(report.failedBooks, 1);
   assert.ok(DB.calls.some(x => x.sql.includes("INSERT OR REPLACE INTO tabdeal_fapi_market_snapshots")));
   assert.ok(DB.calls.some(x => x.sql.includes("INSERT OR REPLACE INTO tabdeal_fapi_probe_runs")));
-  assert.equal(report.execution.liveTradingApproved, undefined);
+  assert.equal(report.execution.liveTradingApproved, false);
 });
 
 test("HTTP endpoints are read-only and expose only market observations", async () => {
