@@ -206,6 +206,9 @@ export function buildTabdealSignedFapiReadRequest({
 }
 
 function safeApiErrorClass(data) {
+  const code = Number(data?.code);
+  if (code === 1208) return "fapi_invalid_symbol_or_asset";
+  if (code === 1300) return "fapi_unknown_server_error";
   const message = String(data?.msg ?? data?.message ?? data?.detail ?? "").toLowerCase();
   if (/symbol|market|instrument/.test(message)) return "symbol_or_market_rejected";
   if (/permission|forbidden|unauthori[sz]ed|access denied/.test(message)) return "permission_denied";
@@ -482,6 +485,8 @@ function summarizeOpenOrders(data) {
   };
 }
 
+// Tabdeal FAPI transfer-history type 2 is Spot -> professional leverage;
+// type 1 is professional leverage -> Spot (per docs.tabdeal.org).
 function summarizeTransfers(data) {
   const rows = Array.isArray(data) ? data :
     Array.isArray(data?.transfers) ? data.transfers : null;
@@ -807,6 +812,46 @@ export async function runTabdealFapiReadOnlyAudit({
       apiErrorCode:row.apiErrorCode,apiErrorClass:row.apiErrorClass
     }))
   };
+  const availableStatusesMatch =
+    accountUsdtSummary.status==="present" &&
+    balanceSummary.status==="present" &&
+    accountUsdtSummary.availableStatus===balanceSummary.availableStatus;
+  const noObservedOpenExposure =
+    positionSummary.status==="read" &&
+    positionSummary.openPositionCount===0 &&
+    openOrdersSummary.status==="read" &&
+    openOrdersSummary.openOrderCount===0;
+  const zeroAvailableWithPositiveWallet =
+    accountUsdtSummary.availableStatus==="zero" &&
+    balanceSummary.availableStatus==="zero" &&
+    accountUsdtSummary.walletStatus==="positive" &&
+    balanceSummary.walletStatus==="positive" &&
+    accountUsdtSummary.marginBalanceStatus==="positive" &&
+    accountUsdtSummary.crossWalletBalanceStatus==="positive" &&
+    balanceSummary.crossWalletBalanceStatus==="positive" &&
+    noObservedOpenExposure;
+  const collateralDiagnostics = {
+    accountAndBalanceAvailableStatus:
+      availableStatusesMatch ? "match" : "not_matching_or_not_comparable",
+    accountAvailableBalanceStatus:accountUsdtSummary.availableStatus,
+    balanceAvailableBalanceStatus:balanceSummary.availableStatus,
+    accountWalletBalanceStatus:accountUsdtSummary.walletStatus,
+    balanceWalletBalanceStatus:balanceSummary.walletStatus,
+    accountMarginBalanceStatus:accountUsdtSummary.marginBalanceStatus,
+    accountCrossWalletBalanceStatus:accountUsdtSummary.crossWalletBalanceStatus,
+    balanceCrossWalletBalanceStatus:balanceSummary.crossWalletBalanceStatus,
+    openPositionCount:positionSummary.status==="read"
+      ?positionSummary.openPositionCount:null,
+    openOrderCount:openOrdersSummary.status==="read"
+      ?openOrdersSummary.openOrderCount:null,
+    noObservedOpenExposure,
+    diagnosis:zeroAvailableWithPositiveWallet
+      ?"zero_available_with_positive_wallet_and_no_observed_open_exposure"
+      :accountUsdtSummary.availableStatus==="positive"&&balanceSummary.availableStatus==="positive"
+        ?"positive_available_balance_verified"
+        :"available_balance_state_requires_review",
+    rootCause:"not_determined_by_read_only_account_balance_position_and_open_order_responses"
+  };
   const blockers=[];
   if(!account.ok) blockers.push("fapi_account_read_failed");
   if(!balance.ok) blockers.push("fapi_balance_read_failed");
@@ -818,6 +863,9 @@ export async function runTabdealFapiReadOnlyAudit({
   }
   if(accountUsdtSummary.status!=="present"||accountUsdtSummary.availableStatus!=="positive") {
     blockers.push("positive_usdt_collateral_not_verified_in_account_assets");
+  }
+  if(zeroAvailableWithPositiveWallet) {
+    blockers.push("usdt_available_balance_zero_despite_positive_wallet_and_no_observed_open_exposure");
   }
   if(positionSummary.status!=="read") blockers.push("position_risk_not_verified");
   if(!allOpenOrdersVerified) blockers.push("all_market_open_orders_not_verified");
@@ -906,6 +954,7 @@ export async function runTabdealFapiReadOnlyAudit({
     openOrdersRead:{
       ...openOrdersSummary
     },
+    collateralDiagnostics,
     exchangeMinimumOrder:{
       verified:false,
       reason:"Public FAPI exchangeInfo returned precision fields but no minimum quantity/notional filters."
