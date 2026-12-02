@@ -3,6 +3,7 @@ const finite = value => Number.isFinite(Number(value));
 
 export const TABDEAL_MVP_READINESS_POLICY = Object.freeze({
   strategyEvidenceMaxAgeMs: 7 * 24 * 60 * 60 * 1000,
+  dualMarketPaperMaxAgeMs: 5 * 60 * 1000,
   localFourHourMaxAgeMs: 12 * 60 * 60 * 1000,
   slowTrendRequiredBars: 1_200
 });
@@ -43,6 +44,21 @@ export function buildTabdealMvpReadinessReport(input = {}) {
 
   const irtPaper = record(input.paper?.irtLedger) ? input.paper.irtLedger : {};
   const irtLifecycleVerified = irtPaper.lifecycleVerified === true;
+
+  const dualPaper = record(input.paper?.dualMarketLedger) ? input.paper.dualMarketLedger : {};
+  const dualUpdatedAt = timestamp(dualPaper.updatedAt);
+  const dualAgeMs = dualUpdatedAt === null ? null : nowMs - dualUpdatedAt;
+  const dualQuoteUnits = record(dualPaper.quoteUnits) ? dualPaper.quoteUnits : {};
+  const dualExecution = record(dualPaper.execution) ? dualPaper.execution : {};
+  const dualPaperOperational = dualPaper.portfolioId === "tabdeal-dual-market-paper-v1" &&
+    dualPaper.status === "running" &&
+    dualUpdatedAt !== null && dualAgeMs !== null && dualAgeMs >= 0 &&
+    dualAgeMs <= TABDEAL_MVP_READINESS_POLICY.dualMarketPaperMaxAgeMs &&
+    dualPaper.virtualCapital === true &&
+    dualQuoteUnits.USDT === "USDT" && dualQuoteUnits.IRT === "TOMAN" &&
+    dualPaper.halted === false && dualPaper.executionBlockedReason == null &&
+    dualExecution.paperOnly === true && dualExecution.liveTradingEnabled === false &&
+    dualExecution.exchangeOrdersCreated === 0 && dualExecution.fundsMoved === false;
 
   const history = record(input.localHistory) ? input.localHistory : {};
   const historyAge = Number(history.latestAgeMs);
@@ -99,6 +115,33 @@ export function buildTabdealMvpReadinessReport(input = {}) {
         symbols: Array.isArray(irtPaper.symbols) ? irtPaper.symbols : []
       }
     ),
+    dualMarketPaperLedger: gate(
+      dualPaperOperational ? "passed" : "blocked",
+      dualPaperOperational ? "fresh_dual_market_virtual_paper_ledger_available" :
+        dualPaper.status === "halted" ? "dual_market_paper_ledger_halted" :
+          dualAgeMs === null || dualAgeMs < 0 ||
+          dualAgeMs > TABDEAL_MVP_READINESS_POLICY.dualMarketPaperMaxAgeMs
+            ? "dual_market_paper_ledger_missing_or_stale" :
+              "dual_market_paper_ledger_identity_units_or_paper_safety_invalid",
+      {
+        portfolioId: typeof dualPaper.portfolioId === "string" ? dualPaper.portfolioId : null,
+        status: dualPaper.status ?? "unavailable",
+        updatedAt: dualUpdatedAt === null ? null : new Date(dualUpdatedAt).toISOString(),
+        ageMs: dualAgeMs,
+        maximumAgeMs: TABDEAL_MVP_READINESS_POLICY.dualMarketPaperMaxAgeMs,
+        virtualCapital: dualPaper.virtualCapital === true,
+        quoteUnits: {
+          USDT: typeof dualQuoteUnits.USDT === "string" ? dualQuoteUnits.USDT : null,
+          IRT: typeof dualQuoteUnits.IRT === "string" ? dualQuoteUnits.IRT : null
+        },
+        completedTrades: finite(dualPaper.performance?.completedTrades)
+          ? Number(dualPaper.performance.completedTrades) : null,
+        hasOpenPosition: record(dualPaper.position),
+        halted: dualPaper.halted === true,
+        executionBlockedReason: typeof dualPaper.executionBlockedReason === "string"
+          ? dualPaper.executionBlockedReason : null
+      }
+    ),
     slowTrendLocalHistory: gate(
       !slowTrendRequired ? "not_required" : slowTrendHistoryReady ? "passed" : "blocked",
       !slowTrendRequired ? "not_required_for_selected_strategy" :
@@ -153,6 +196,18 @@ export function buildTabdealMvpReadinessReport(input = {}) {
         quoteUnit: "TOMAN",
         status: irtPaper.status ?? "signal_markout_only",
         lifecycleVerified: irtLifecycleVerified
+      },
+      DUAL_MARKET: {
+        portfolioId: typeof dualPaper.portfolioId === "string" ? dualPaper.portfolioId : null,
+        status: dualPaper.status ?? "unavailable",
+        virtualCapital: dualPaper.virtualCapital === true,
+        quoteUnits: {
+          USDT: typeof dualQuoteUnits.USDT === "string" ? dualQuoteUnits.USDT : null,
+          IRT: typeof dualQuoteUnits.IRT === "string" ? dualQuoteUnits.IRT : null
+        },
+        completedTrades: finite(dualPaper.performance?.completedTrades)
+          ? Number(dualPaper.performance.completedTrades) : null,
+        hasOpenPosition: record(dualPaper.position)
       }
     },
     execution: {

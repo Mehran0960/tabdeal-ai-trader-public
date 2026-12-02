@@ -19,7 +19,22 @@ function completeEvidence() {
         status: "running", updatedAt: new Date(nowMs - 30_000).toISOString(),
         tradeEvents: 24, hasOpenPosition: false
       },
-      irtLedger: {status: "running", lifecycleVerified: true, symbols: ["BTCIRT"]}
+      irtLedger: {status: "running", lifecycleVerified: true, symbols: ["BTCIRT"]},
+      dualMarketLedger: {
+        portfolioId: "tabdeal-dual-market-paper-v1",
+        status: "running",
+        updatedAt: new Date(nowMs - 30_000).toISOString(),
+        virtualCapital: true,
+        quoteUnits: {USDT: "USDT", IRT: "TOMAN"},
+        position: null,
+        halted: false,
+        executionBlockedReason: null,
+        performance: {completedTrades: 3, wins: 1, losses: 2},
+        execution: {
+          paperOnly: true, liveTradingEnabled: false,
+          exchangeOrdersCreated: 0, fundsMoved: false
+        }
+      }
     },
     localHistory: {
       candleCount: 1_200, consecutiveBars: 1_200, fresh: true,
@@ -50,6 +65,7 @@ test("fails closed when evidence is missing or strategy qualification failed", (
   assert.equal(report.execution.automaticLiveTradingEnabled, false);
   assert.ok(report.blockers.some(row => row.gate === "strategyQualification"));
   assert.ok(report.blockers.some(row => row.gate === "irtPaperLedger"));
+  assert.ok(report.blockers.some(row => row.gate === "dualMarketPaperLedger"));
   assert.ok(report.blockers.some(row => row.gate === "durableOrderLifecycle"));
 });
 
@@ -61,6 +77,7 @@ test("reports readiness for review but never enables order submission", () => {
   assert.equal(report.execution.automaticLiveTradingEnabled, false);
   assert.equal(report.execution.exchangeOrdersAllowed, false);
   assert.equal(report.execution.requiresSeparateReviewedRelease, true);
+  assert.equal(report.gates.dualMarketPaperLedger.status, "passed");
 });
 
 test("stale strategy evidence and slow local history remain blocked", () => {
@@ -80,8 +97,34 @@ test("keeps USDT and native-Toman IRT portfolio evidence separate", () => {
   assert.equal(report.portfolios.IRT.quoteUnit, "TOMAN");
   assert.equal(report.portfolios.USDT.tradeEvents, 24);
   assert.equal(report.portfolios.IRT.lifecycleVerified, true);
+  assert.equal(report.portfolios.DUAL_MARKET.status, "running");
+  assert.equal(report.portfolios.DUAL_MARKET.quoteUnits.USDT, "USDT");
+  assert.equal(report.portfolios.DUAL_MARKET.quoteUnits.IRT, "TOMAN");
   assert.equal("balance" in report.portfolios.USDT, false);
   assert.equal("balance" in report.portfolios.IRT, false);
+});
+
+test("blocks a stale, halted, or non-Paper dual-market ledger", () => {
+  const stale = completeEvidence();
+  stale.paper.dualMarketLedger.updatedAt =
+    new Date(nowMs - TABDEAL_MVP_READINESS_POLICY.dualMarketPaperMaxAgeMs - 1).toISOString();
+  let report = buildTabdealMvpReadinessReport(stale);
+  assert.equal(report.gates.dualMarketPaperLedger.status, "blocked");
+  assert.equal(report.gates.dualMarketPaperLedger.reason, "dual_market_paper_ledger_missing_or_stale");
+
+  const halted = completeEvidence();
+  halted.paper.dualMarketLedger.halted = true;
+  halted.paper.dualMarketLedger.status = "halted";
+  report = buildTabdealMvpReadinessReport(halted);
+  assert.equal(report.gates.dualMarketPaperLedger.status, "blocked");
+  assert.equal(report.gates.dualMarketPaperLedger.reason, "dual_market_paper_ledger_halted");
+
+  const unsafe = completeEvidence();
+  unsafe.paper.dualMarketLedger.execution.liveTradingEnabled = true;
+  report = buildTabdealMvpReadinessReport(unsafe);
+  assert.equal(report.gates.dualMarketPaperLedger.status, "blocked");
+  assert.equal(report.gates.dualMarketPaperLedger.reason,
+    "dual_market_paper_ledger_identity_units_or_paper_safety_invalid");
 });
 
 test("rejects an invalid readiness clock", () => {

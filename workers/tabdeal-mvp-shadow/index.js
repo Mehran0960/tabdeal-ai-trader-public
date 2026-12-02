@@ -21,6 +21,7 @@ import {
 } from "../../src/tabdeal-dynamic-watchlist.js";
 
 import {buildTabdealMvpReadinessReport} from "../../src/tabdeal-mvp-readiness.js";
+import {readDualMarketPaperPortfolioSummary} from "../../src/dual-market-paper-portfolio.js";
 
 import {
   runTabdealDualMarketOpportunityScan,
@@ -2254,14 +2255,15 @@ async function readTabdealMvpReadiness(env, nowMs = Date.now()) {
   const safeRead = async operation => {
     try { return await operation(); } catch { return null; }
   };
-  const [usdt, btcIrt, ethIrt, irtPortfolio, localHistory] = await Promise.all([
+  const [usdt, btcIrt, ethIrt, irtPortfolio, localHistory, dualMarketPortfolio] = await Promise.all([
     safeRead(() => readTabdealPaperBotSummary(env)),
     safeRead(() => readTabdealIrtLocalPaperSummary(env, "BTCIRT")),
     safeRead(() => readTabdealIrtLocalPaperSummary(env, "ETHIRT")),
     safeRead(() => readTabdealIrtPaperPortfolioSummary(env)),
-    safeRead(() => readTabdealLocalFourHourHistory(env, {symbol: "BTCUSDT", nowMs, limit: 1}))
+    safeRead(() => readTabdealLocalFourHourHistory(env, {symbol: "BTCUSDT", nowMs, limit: 1})),
+    safeRead(() => readDualMarketPaperPortfolioSummary(env))
   ]);
-  const strategyEvidenceAtMs = Date.parse("2026-12-01T00:18:54.000Z");
+  const strategyEvidenceAtMs = Date.parse("2026-12-02T11:04:11.744Z");
   const summarizeIrt = (symbol, report) => ({
     symbol,
     evaluations: Number(report?.performance?.evaluation_count || 0),
@@ -2276,7 +2278,7 @@ async function readTabdealMvpReadiness(env, nowMs = Date.now()) {
       qualifiedFamilies: 0,
       testedHypotheses: 18,
       observedAtMs: strategyEvidenceAtMs,
-      source: "docs/MVP-READINESS-2026-12-01.md"
+      source: "strategy-family-tournament workflow run 46867440143 (no_family_passed_all_gates)"
     },
     paper: {
       usdtLedger: {
@@ -2300,7 +2302,19 @@ async function readTabdealMvpReadiness(env, nowMs = Date.now()) {
           ? Number(irtPortfolio.realizedPnlToman) : null,
         executionBlockedReason: irtPortfolio?.executionBlockedReason ?? null,
         haltReason: irtPortfolio?.haltReason ?? null
-      }
+      },
+      dualMarketLedger: dualMarketPortfolio ? {
+        portfolioId: dualMarketPortfolio.portfolioId,
+        status: dualMarketPortfolio.status,
+        updatedAt: dualMarketPortfolio.updatedAt,
+        virtualCapital: dualMarketPortfolio.virtualCapital === true,
+        quoteUnits: dualMarketPortfolio.quoteUnits,
+        position: dualMarketPortfolio.position,
+        halted: dualMarketPortfolio.halted === true,
+        executionBlockedReason: dualMarketPortfolio.executionBlockedReason,
+        performance: dualMarketPortfolio.performance,
+        execution: dualMarketPortfolio.execution
+      } : {status: "unavailable"}
     },
     localHistory: localHistory ?? {},
     requiresSlowTrendHistory: true,
