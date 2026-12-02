@@ -833,25 +833,25 @@ const BOOK_SAMPLER_MAX_VOLUME_PER_QUOTE = 3;
 const BOOK_SAMPLER_MAX_ROTATION_PER_QUOTE = 3;
 const BOOK_SAMPLER_FETCH_CONCURRENCY = 8;
 
-const BOOK_SAMPLER_RUN_INSERT_SQL = "
-INSERT INTO domestic_exchange_book_sampling_runs (
-  captured_at_ms,universe_capture_ms,selected_group_count,venue_request_count,
-  valid_book_count,failed_book_count,error_code
-) VALUES (?,?,?,?,?,?,?)
-ON CONFLICT(captured_at_ms) DO NOTHING
-";
+const BOOK_SAMPLER_RUN_INSERT_SQL = [
+  "INSERT INTO domestic_exchange_book_sampling_runs (",
+  "captured_at_ms,universe_capture_ms,selected_group_count,venue_request_count,",
+  "valid_book_count,failed_book_count,error_code",
+  ") VALUES (?,?,?,?,?,?,?)",
+  "ON CONFLICT(captured_at_ms) DO NOTHING"
+].join(" ");
 
-const CROSS_VENUE_BOOK_INSERT_SQL = "
-INSERT INTO domestic_exchange_cross_venue_book_snapshots (
-  venue,base_asset,symbol,quote_unit,raw_quote_asset,captured_at_ms,
-  universe_capture_ms,source_timestamp_ms,request_latency_ms,http_status,
-  market_status,book_status,best_bid_raw,best_ask_raw,best_bid_comparable,
-  best_ask_comparable,spread_bps,bid_depth_5_quote_raw,ask_depth_5_quote_raw,
-  bid_depth_5_quote_comparable,ask_depth_5_quote_comparable,
-  quote_conversion_factor,selection_reason,error_code
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-ON CONFLICT(venue,symbol,captured_at_ms) DO NOTHING
-";
+const CROSS_VENUE_BOOK_INSERT_SQL = [
+  "INSERT INTO domestic_exchange_cross_venue_book_snapshots (",
+  "venue,base_asset,symbol,quote_unit,raw_quote_asset,captured_at_ms,",
+  "universe_capture_ms,source_timestamp_ms,request_latency_ms,http_status,",
+  "market_status,book_status,best_bid_raw,best_ask_raw,best_bid_comparable,",
+  "best_ask_comparable,spread_bps,bid_depth_5_quote_raw,ask_depth_5_quote_raw,",
+  "bid_depth_5_quote_comparable,ask_depth_5_quote_comparable,",
+  "quote_conversion_factor,selection_reason,error_code",
+  ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+  "ON CONFLICT(venue,symbol,captured_at_ms) DO NOTHING"
+].join(" ");
 
 export function selectCrossVenueBookCandidates(latestRows,lastSamples=[],options={}) {
   const maxVolume=Number.isInteger(options.maxVolumePerQuote)
