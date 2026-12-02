@@ -230,7 +230,7 @@ The already deployed Worker exposes these read-only or Paper status routes:
 | `/market-data/health` | Per-symbol capture health |
 | `/market-data/watchlist` | Core/dynamic Paper watchlist and capture health |
 | `/market-data/opportunities` | Dual-market opportunity snapshot and Paper portfolio summary |
-| `/market-data/readiness` | Fail-closed release gates; currently expected decision is `WAIT` |
+| `/market-data/readiness` | Fail-closed release gates; source currently hard-blocks strategy qualification and leaves the book, durable-order-lifecycle, balance, and slow-history gates unpassed |
 | `/market-data/paper-bot` | Legacy USDT Paper ledger |
 | `/market-data/irt-portfolio` | Legacy Toman Paper ledger |
 | `/market-data/local-4h?symbol=BTCUSDT&limit=20` | Local 4h research-history status |
