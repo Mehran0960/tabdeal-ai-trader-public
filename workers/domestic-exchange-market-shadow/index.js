@@ -543,11 +543,6 @@ function rowsOf(payload) {
 }
 
 export function buildUniverseSnapshot(capturedAtMs,payloads) {
-  const definitions = [
-    {venue:"BITPIN",key:"bitpinMarkets",marketKey:"bitpinMarkets",tickerKey:"bitpinTickers"},
-    {venue:"NOBITEX",key:"nobitexStats"},
-    {venue:"TABDEAL",key:"tabdealMarkets"}
-  ];
   const runs = [];
   const rows = [];
 
@@ -700,9 +695,6 @@ export function buildUniverseView({latestRows = [],latestRuns = [],history = [],
     const bv=b.turnoverReference?.quoteVolume24h??-1;
     return bv-av||a.baseAsset.localeCompare(b.baseAsset);
   });
-  const latestRunAt=latestRuns.length
-    ? Math.max(...latestRuns.map(row=>finiteNumber(row.captured_at_ms)??0))
-    : null;
   return {
     status:"read_only_spot_market_universe",
     generatedAt:new Date().toISOString(),
