@@ -10,7 +10,7 @@ on:
       - "package.json"
       - ".github/workflows/tabdeal-fapi-readonly-audit.yml"
   schedule:
-    - cron: "43 2 * * *"
+    - cron: "0 */4 * * *"
   workflow_dispatch:
 
 permissions:
