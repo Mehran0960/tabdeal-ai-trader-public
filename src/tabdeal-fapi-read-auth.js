@@ -1,11 +1,10 @@
 import {createHmac} from "node:crypto";
 
 const FAPI_READ_BASE = "https://api1.tabdeal.org/r/fapi";
-export const TABDEAL_FAPI_AUDIT_SYMBOL_SYMBOLS = Object.freeze([
+export const TABDEAL_FAPI_AUDIT_SYMBOLS = Object.freeze([
   "BTCUSDT", "ETHUSDT", "XRPUSDT", "BNBUSDT",
   "SOLUSDT", "TRXUSDT", "ADAUSDT", "DOGEUSDT"
 ]);
-export const TABDEAL_FAPI_AUDIT_SYMBOLS = TABDEAL_FAPI_AUDIT_SYMBOL_SYMBOLS;
 export const TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS = Object.freeze([
   "BTCUSDT",
   "BTC_USDT"
@@ -55,7 +54,7 @@ function pickParams(path, params) {
   }
   if (path === "/v1/leverage") {
     allow(["symbol"], ["symbol"]);
-    if (!TABDEAL_FAPI_AUDIT_SYMBOL_SYMBOLS.includes(params.symbol) &&
+    if (!TABDEAL_FAPI_AUDIT_SYMBOLS.includes(params.symbol) &&
         !TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.includes(params.symbol)) {
       throw new Error("fapi_audit_symbol_not_allowlisted");
     }
@@ -63,7 +62,7 @@ function pickParams(path, params) {
   }
   if (path === "/v1/userTrades") {
     allow(["symbol"], ["symbol", "startTime", "endTime", "limit"]);
-    if (!TABDEAL_FAPI_AUDIT_SYMBOL_SYMBOLS.includes(params.symbol) &&
+    if (!TABDEAL_FAPI_AUDIT_SYMBOLS.includes(params.symbol) &&
         !TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.includes(params.symbol)) {
       throw new Error("fapi_audit_symbol_not_allowlisted");
     }
@@ -390,7 +389,7 @@ export async function runTabdealFapiReadOnlyAudit({
     };
   }
   if (!Array.isArray(symbols) ||
-      symbols.some(s => !TABDEAL_FAPI_AUDIT_SYMBOL_SYMBOLS.includes(s)) ||
+      symbols.some(s => !TABDEAL_FAPI_AUDIT_SYMBOLS.includes(s)) ||
       new Set(symbols).size !== symbols.length) {
     throw new Error("fapi_audit_input_invalid");
   }
