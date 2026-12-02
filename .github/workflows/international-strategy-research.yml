@@ -9,8 +9,6 @@ on:
       - "tests/international-strategy-research.test.mjs"
       - "package.json"
       - ".github/workflows/international-strategy-research.yml"
-  schedule:
-    - cron: "12 2 * * *"
   workflow_dispatch:
 
 permissions:
