@@ -7,7 +7,7 @@ const DEPTH_LIMIT = 20;
 const QUOTE_NOTIONALS = Object.freeze([0.4, 2, 5, 10, 20]);
 const SNAPSHOT_PREFIX = "fapi-snapshots/";
 const LATEST_KEY = "fapi/latest";
-const MAX_DAILY_SNAPSHOTS = 300;
+const MAX_DAILY_SNAPSHOTS = 800;
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -91,16 +91,13 @@ export async function runTabdealFapiCollection(env, {
     throw new Error("tabdeal_fapi_snapshot_exceeds_safe_kv_size");
   }
 
-  await Promise.all([
-    kv.put(key, snapshotValue, {expirationTtl: RETENTION_SECONDS}),
-    kv.put(LATEST_KEY, JSON.stringify(pointer), {expirationTtl: RETENTION_SECONDS})
-  ]);
+  await kv.put(key, snapshotValue, {expirationTtl: RETENTION_SECONDS});
 
   return {
     ...pointer,
     snapshotBytes: new TextEncoder().encode(snapshotValue).byteLength,
     snapshotRetentionSeconds: RETENTION_SECONDS,
-    kvWrites: 2,
+    kvWrites: 1,
     execution: report.execution
   };
 }
@@ -185,11 +182,27 @@ function aggregateDailyReports(date, reports) {
   };
 }
 
+async function readLatestSnapshot(kv, nowMs = Date.now()) {
+  const today = dateKey(nowMs);
+  let keys = await listDailySnapshotKeys(kv, today);
+  if (!keys.length) {
+    const yesterday = dateKey(nowMs - 24 * 60 * 60 * 1000);
+    keys = await listDailySnapshotKeys(kv, yesterday);
+  }
+  if (!keys.length) return null;
+  const snapshotKey = keys[keys.length - 1].name;
+  const report = await kv.get(snapshotKey, "json");
+  return report ? {snapshotKey, report} : null;
+}
+
 async function health(env) {
-  const [latest, lastError] = await Promise.all([
-    env.FAPI_DATA.get(LATEST_KEY, "json"),
+  const [latestSnapshot, lastError] = await Promise.all([
+    readLatestSnapshot(env.FAPI_DATA),
     env.FAPI_DATA.get("fapi/last-error", "json")
   ]);
+  const latest = latestSnapshot
+    ? latestPointer(latestSnapshot.report, latestSnapshot.snapshotKey)
+    : null;
   const errorIsNewer = lastError &&
     (!latest || Date.parse(lastError.at) > Date.parse(latest.capturedAt));
   return {
@@ -201,6 +214,8 @@ async function health(env) {
     storage: "WORKERS_KV",
     retentionDays: 14,
     scanIntervalMinutes: SCAN_INTERVAL_MINUTES,
+    kvWritesPerRun: 1,
+    dailyKvWriteBudgetAtTwoMinuteCadence: 720,
     liveTradingEnabled: false,
     ordersSubmitted: false,
     fundsMoved: false
@@ -216,13 +231,12 @@ async function summary(env, url) {
 }
 
 async function markets(env) {
-  const latest = await env.FAPI_DATA.get(LATEST_KEY, "json");
-  if (!latest?.snapshotKey) return json({status: "not_started", markets: []}, 503);
-  const report = await env.FAPI_DATA.get(latest.snapshotKey, "json");
+  const latest = await readLatestSnapshot(env.FAPI_DATA);
+  if (!latest) return json({status: "not_started", markets: []}, 503);
   return json({
-    capturedAt: latest.capturedAt,
-    markets: report?.marketUniverse?.symbols ?? [],
-    quoteAssets: report?.marketUniverse?.quoteAssets ?? []
+    capturedAt: latest.report.capturedAt,
+    markets: latest.report.marketUniverse?.symbols ?? [],
+    quoteAssets: latest.report.marketUniverse?.quoteAssets ?? []
   });
 }
 
