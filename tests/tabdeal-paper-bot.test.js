@@ -57,6 +57,40 @@ test("opens one virtual position from a fresh, usable signal and executable loca
   assert.equal(result.fundsMoved, false);
 });
 
+test("monitor-only mode rejects new legacy USDT entries", () => {
+  const state = createTabdealPaperBotState({nowMs});
+  const result = evaluateTabdealPaperBotTick({
+    state, signals: [goodSignal()], nowMs, allowNewEntries: false
+  });
+  assert.equal(result.action, "WAIT");
+  assert.equal(result.reason,
+    "paper_bot_new_entries_disabled_authoritative_dual_market_portfolio");
+  assert.equal(result.state.position, null);
+  assert.equal(result.events.length, 0);
+  assert.equal(result.liveTradingEnabled, false);
+  assert.equal(result.exchangeOrdersCreated, 0);
+});
+
+test("monitor-only mode still manages and closes an existing legacy position", () => {
+  const entered = evaluateTabdealPaperBotTick({
+    state: createTabdealPaperBotState({nowMs}),
+    signals: [goodSignal()], nowMs
+  });
+  const position = entered.state.position;
+  const exitAt = nowMs + 60_000;
+  const signal = goodSignal(position.symbol, nowMs);
+  signal.bookObservedAtMs = exitAt;
+  signal.candle.low = Number(position.stopPrice) - 1;
+  const result = evaluateTabdealPaperBotTick({
+    state: entered.state, signals: [signal], nowMs: exitAt, allowNewEntries: false
+  });
+  assert.equal(result.action, "SELL");
+  assert.equal(result.state.position, null);
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].side, "SELL");
+  assert.equal(result.liveTradingEnabled, false);
+});
+
 test("chooses one strongest candidate and never opens two simultaneous positions", () => {
   const state = createTabdealPaperBotState({nowMs});
   const btc = goodSignal("BTCUSDT");

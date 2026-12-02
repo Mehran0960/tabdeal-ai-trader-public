@@ -22,6 +22,7 @@ import {
 
 import {buildTabdealMvpReadinessReport} from "../../src/tabdeal-mvp-readiness.js";
 import {readDualMarketPaperPortfolioSummary} from "../../src/dual-market-paper-portfolio.js";
+import {buildTabdealUnifiedPortfolioAuthorityReport} from "../../src/tabdeal-portfolio-authority.js";
 
 import {
   runTabdealDualMarketOpportunityScan,
@@ -2108,7 +2109,8 @@ async function readLatestPaperBotSignal(env, symbol) {
 }
 
 export async function runTabdealPaperBot(env, {
-  nowMs = Date.now(), fetchImpl = fetch, symbols = TABDEAL_PAPER_WATCHLIST
+  nowMs = Date.now(), fetchImpl = fetch, symbols = TABDEAL_PAPER_WATCHLIST,
+  allowNewEntries = true
 } = {}) {
   const requestedSymbols = normalizeTabdealPaperSymbols(symbols);
   const portfolioId = TABDEAL_PAPER_BOT_POLICY.portfolioId;
@@ -2138,8 +2140,10 @@ export async function runTabdealPaperBot(env, {
       throw new Error("paper_bot_persisted_state_invalid");
     }
 
+    // In monitor-only mode, fetch data only for an existing legacy position.
+    // Do not scan candidate symbols or consume public API quota for retired entries.
     const scanSymbols = [...new Set([
-      ...requestedSymbols,
+      ...(allowNewEntries === true ? requestedSymbols : []),
       ...(state.position?.symbol ? [String(state.position.symbol).toUpperCase()] : [])
     ])].filter(symbol => /^[A-Z0-9]{2,26}USDT$/.test(symbol));
     const latestRows = await Promise.all(
@@ -2210,7 +2214,9 @@ export async function runTabdealPaperBot(env, {
     }
 
     const evaluatedAtMs = Date.now();
-    const result = evaluateTabdealPaperBotTick({state,signals,nowMs:evaluatedAtMs});
+    const result = evaluateTabdealPaperBotTick({
+      state,signals,nowMs:evaluatedAtMs,allowNewEntries
+    });
     const statements = [];
     for (const event of result.events) {
       statements.push(env.DB.prepare(
@@ -2249,6 +2255,20 @@ export async function runTabdealPaperBot(env, {
       ).bind(Date.now(),portfolioId,lockToken).run();
     }
   }
+}
+
+async function readTabdealUnifiedPortfolioSummary(env, nowMs = Date.now()) {
+  const safeRead = async operation => {
+    try { return await operation(); } catch { return null; }
+  };
+  const [dualMarket, legacyUsdt, legacyIrt] = await Promise.all([
+    safeRead(() => readDualMarketPaperPortfolioSummary(env)),
+    safeRead(() => readTabdealPaperBotSummary(env)),
+    safeRead(() => readTabdealIrtPaperPortfolioSummary(env))
+  ]);
+  return buildTabdealUnifiedPortfolioAuthorityReport({
+    nowMs, dualMarket, legacyUsdt, legacyIrt
+  });
 }
 
 async function readTabdealMvpReadiness(env, nowMs = Date.now()) {
@@ -2852,6 +2872,21 @@ export default {
         },503);
       }
     }
+    if (url.pathname === "/market-data/portfolio") {
+      try {
+        return json(await readTabdealUnifiedPortfolioSummary(env));
+      } catch {
+        return json({
+          schemaVersion: 1,
+          generatedAt: new Date().toISOString(),
+          status: "unavailable",
+          mode: "paper_only",
+          authority: {status: "blocked", primaryPortfolioId: "tabdeal-dual-market-paper-v1"},
+          execution: {paperOnly: true, liveTradingEnabled: false,
+            exchangeOrdersCreated: 0, fundsMoved: false}
+        }, 503);
+      }
+    }
     if (url.pathname === "/market-data/opportunities") {
       try {
         return json(await readTabdealDualMarketOpportunitySummary(env));
@@ -3166,7 +3201,12 @@ export default {
     const hasOpenPaperPosition = Boolean(operationalWatchlist.positionSymbol);
     if (shouldRunTabdealPaperBot(event, Date.now(), hasOpenPaperPosition) || paperEvaluationProcessed) {
       try {
-        const paperBot = await runTabdealPaperBot(env, {symbols: activeSymbols});
+        const paperBot = await runTabdealPaperBot(env, {
+          symbols: activeSymbols,
+          // The dual-market USDT/Toman portfolio is the only Paper entry authority.
+          // Keep the historical USDT ledger alive solely to manage any old open position.
+          allowNewEntries: false
+        });
         console.info("TABDEAL_FORWARD_PAPER_BOT " + JSON.stringify(paperBot));
       } catch (error) {
         console.error("tabdeal_forward_paper_bot_failed", String(error?.message || error));
