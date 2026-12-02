@@ -275,8 +275,13 @@ test("cross-venue book sampler balances Nobitex turnover priority with oldest-sa
   const toman=chosen.filter(x=>x.quoteUnit==="TOMAN");
   assert.equal(usdt.length,4);
   assert.equal(toman.length,4);
-  assert.ok(usdt.some(x=>x.baseAsset==="BTC"&&x.selectionReason==="TURNOVER_AND_ROTATION"));
+  assert.ok(usdt.some(x=>x.baseAsset==="BTC"&&x.selectionReason==="TURNOVER_REFERENCE_PRIORITY"));
   assert.ok(usdt.some(x=>x.baseAsset==="ZEC"&&x.selectionReason==="OLDEST_SAMPLE_ROTATION"));
+  const overlap=selectCrossVenueBookCandidates(latestRows,[],{
+    maxVolumePerQuote:2,maxRotationPerQuote:1
+  });
+  assert.ok(overlap.some(x=>x.quoteUnit==="USDT"&&x.baseAsset==="BTC"&&
+    x.selectionReason==="TURNOVER_AND_ROTATION"));
   assert.ok(!chosen.some(x=>x.baseAsset==="ONE_SIDED"));
   assert.ok(chosen.every(x=>x.listings.length>=2));
   assert.equal(chosen.filter(x=>x.quoteUnit==="USDT").some(x=>x.baseAsset==="BTC"),true);
