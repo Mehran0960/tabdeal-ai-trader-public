@@ -284,3 +284,17 @@ test("rejects empty or non-decimal raw OHLCV strings instead of coercing them to
     resolution: "1", capturedAtMs: 10_000_000
   }), /row_fields_invalid/);
 });
+
+test("expands scientific JSON decimals exactly before validation", () => {
+  const parsed = parseTabdealOfficialOhlcvJson(
+    '{"data":[{"time":1234567890,"open":1.234567890123456789e-10,"high":1.234567890123456790e-10,"low":1.234567890123456788e-10,"close":1.234567890123456789e-10,"volume":1e-12}]}'
+  );
+  const result = normalizeTabdealOfficialOhlcvPayload(parsed, {
+    symbol: "BTCUSDT", chartSymbol: "BTC_USDT",
+    baseAsset: "BTC", quoteAsset: "USDT", quoteUnit: "USDT",
+    resolution: "1", capturedAtMs: 2_000_000_000_000
+  });
+  assert.equal(result.candles[0].open, "0.0000000001234567890123456789");
+  assert.equal(result.candles[0].high, "0.0000000001234567890123456790");
+  assert.equal(result.candles[0].volume, "0.000000000001");
+});
