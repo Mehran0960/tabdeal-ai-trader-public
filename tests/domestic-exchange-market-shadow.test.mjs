@@ -11,6 +11,7 @@ import {
   selectCrossVenueBookCandidates,
   crossVenueBookSymbol,
   crossVenueBookUrl,
+  crossVenueTradeUrl,
   makeCrossVenueBookSnapshot,
   buildCrossVenueBookView
 } from "../workers/domestic-exchange-market-shadow/index.js";
@@ -355,9 +356,9 @@ test("book view groups valid cross-venue snapshots but never marks them executio
   const capturedAt=1796230000000;
   const now=capturedAt+2000;
   const rows=[
-    ["BITPIN","BTC","BTC_USDT","USDT","USDT",capturedAt,capturedAt-500,1796230000,100,200,"active","ready",60000,60010,60000,60010,1.666,1000,1000,1000,1000,1,"TURNOVER_REFERENCE_PRIORITY",null],
-    ["NOBITEX","BTC","BTCUSDT","USDT","USDT",capturedAt,capturedAt-500,1796230000,120,200,"active","ready",59990,60020,59990,60020,5,1200,1100,1200,1100,1,"TURNOVER_REFERENCE_PRIORITY",null],
-    ["TABDEAL","BTC","BTCUSDT","USDT","USDT",capturedAt,capturedAt-500,null,130,200,"active","unavailable",null,null,null,null,null,null,null,null,null,1,"TURNOVER_REFERENCE_PRIORITY","book_unavailable"]
+    ["BITPIN","BTC","BTC_USDT","USDT","USDT",capturedAt,capturedAt-500,capturedAt-500,100,200,"active","ready",60000,60010,60000,60010,1.666,1000,1000,1000,1000,1,"TURNOVER_REFERENCE_PRIORITY",null,10,capturedAt-20000,80,200,null],
+    ["NOBITEX","BTC","BTCUSDT","USDT","USDT",capturedAt,capturedAt-500,capturedAt-500,120,200,"active","ready",59990,60020,59990,60020,5,1200,1100,1200,1100,1,"TURNOVER_REFERENCE_PRIORITY",null,20,capturedAt-15000,90,200,null],
+    ["TABDEAL","BTC","BTCUSDT","USDT","USDT",capturedAt,capturedAt-500,null,130,200,"active","unavailable",null,null,null,null,null,null,null,null,null,1,"TURNOVER_REFERENCE_PRIORITY","book_unavailable",15,capturedAt-10000,110,200,null]
   ].map(row=>({
     venue:row[0],base_asset:row[1],symbol:row[2],quote_unit:row[3],raw_quote_asset:row[4],
     captured_at_ms:row[5],universe_capture_ms:row[6],source_timestamp_ms:row[7],
@@ -365,21 +366,128 @@ test("book view groups valid cross-venue snapshots but never marks them executio
     best_bid_raw:row[12],best_ask_raw:row[13],best_bid_comparable:row[14],best_ask_comparable:row[15],
     spread_bps:row[16],bid_depth_5_quote_raw:row[17],ask_depth_5_quote_raw:row[18],
     bid_depth_5_quote_comparable:row[19],ask_depth_5_quote_comparable:row[20],
-    quote_conversion_factor:row[21],selection_reason:row[22],error_code:row[23]
+    quote_conversion_factor:row[21],selection_reason:row[22],error_code:row[23],
+    trade_count:row[24],latest_trade_time_ms:row[25],trade_request_latency_ms:row[26],
+    trade_http_status:row[27],trade_error_code:row[28]
   }));
   const view=buildCrossVenueBookView({
     latestRows:rows,
     history:[{venue:"BITPIN",base_asset:"BTC",quote_unit:"USDT",capture_count:3,latest_capture_ms:capturedAt}],
-    latestRun:{selected_group_count:1,venue_request_count:3,valid_book_count:2,failed_book_count:1,error_code:null},
+    latestRun:{selected_group_count:1,venue_request_count:3,valid_book_count:2,failed_book_count:1,
+      trade_tape_count:3,fresh_trade_count:3,failed_trade_count:0,error_code:null},
     latestCaptureMs:capturedAt,lookbackHours:168,nowMs:now
   });
   assert.equal(view.groups.length,1);
   assert.equal(view.groups[0].market,"BTC/USDT");
   assert.equal(view.groups[0].validBookVenueCount,2);
   assert.equal(view.groups[0].crossVenueBookReady,true);
+  assert.equal(view.groups[0].freshTradeVenueCount,2);
+  assert.equal(view.groups[0].crossVenueResearchReady,true);
+  assert.equal(view.latestRun.tradeTapes,3);
+  assert.equal(view.latestRun.freshTradeTapes,3);
   assert.equal(view.summary.executionEligibleMarkets,0);
   assert.equal(view.limitations.bestVenueRankingProduced,false);
   assert.equal(view.limitations.liveRoutingAllowed,false);
   assert.equal(view.safety.ordersPlaced,0);
   assert.equal(view.safety.fundsMoved,false);
+});
+
+
+test("cross-venue recent-trade routes use venue-native symbols",()=>{
+  assert.match(crossVenueTradeUrl({
+    venue:"BITPIN",baseAsset:"MEME",rawQuoteAsset:"IRT",symbol:"MEME_IRT"
+  }),/matches\/MEME_IRT\/\?limit=50/);
+  assert.match(crossVenueTradeUrl({
+    venue:"NOBITEX",baseAsset:"MEME",rawQuoteAsset:"RIAL",symbol:"MEMERLS"
+  }),/v2\/trades\/MEMEIRT$/);
+  assert.match(crossVenueTradeUrl({
+    venue:"TABDEAL",baseAsset:"MEME",rawQuoteAsset:"IRT",symbol:"MEMEIRT"
+  }),/trades\?symbol=MEMEIRT&limit=100/);
+});
+
+test("cross-venue sampler parses seconds and millisecond trade timestamps into one timeline",()=>{
+  const capturedAt=1796229700000;
+  const listing={
+    venue:"BITPIN",baseAsset:"MEME",symbol:"MEME_IRT",quoteUnit:"TOMAN",
+    rawQuoteAsset:"IRT",quoteConversionFactor:1,marketStatus:"active"
+  };
+  const result=makeCrossVenueBookSnapshot(listing,{
+    book:{ok:true,status:200,latencyMs:90,payload:{
+      bids:[["188.58","100"]],asks:[["188.60","100"]]
+    }},
+    trades:{ok:true,status:200,latencyMs:120,payload:[
+      {time:1796229689.827,price:"188.58",base_amount:"10"},
+      {time:1796229623.138,price:"188.50",base_amount:"5"}
+    ]}
+  },capturedAt,capturedAt-10000,"TURNOVER_REFERENCE_PRIORITY");
+  assert.equal(result[11],"ready");
+  assert.equal(result[24],2);
+  assert.equal(result[25],1796229689827);
+  assert.equal(result[26],120);
+  assert.equal(result[27],200);
+  assert.equal(result[28],null);
+});
+
+test("book remains valid when recent-trade endpoint fails, but trade freshness stays unknown",()=>{
+  const listing={
+    venue:"NOBITEX",baseAsset:"ETH",symbol:"ETHRLS",quoteUnit:"TOMAN",
+    rawQuoteAsset:"RIAL",quoteConversionFactor:0.1,marketStatus:"active"
+  };
+  const result=makeCrossVenueBookSnapshot(listing,{
+    book:{ok:true,status:200,latencyMs:100,payload:{
+      status:"ok",lastUpdate:1796229689000,
+      bids:[["5039786630","0.1"]],asks:[["5049000000","0.1"]]
+    }},
+    trades:{ok:false,status:403,latencyMs:60,errorCode:"http_403"}
+  },1796229690000,1796229600000,"OLDEST_SAMPLE_ROTATION");
+  assert.equal(result[11],"ready");
+  assert.equal(result[24],null);
+  assert.equal(result[25],null);
+  assert.equal(result[27],403);
+  assert.equal(result[28],"http_403");
+});
+
+
+test("book freshness alone is insufficient when fewer than two venue trade tapes are fresh",()=>{
+  const now=1796229700000;
+  const rows=["BITPIN","NOBITEX"].map((venue,index)=>({
+    venue,base_asset:"MEME",symbol:"MEME_IRT",quote_unit:"TOMAN",raw_quote_asset:"RIAL",
+    captured_at_ms:now-1000,source_timestamp_ms:null,market_status:"active",book_status:"ready",
+    best_bid_raw:100,best_ask_raw:101,best_bid_comparable:100,best_ask_comparable:101,
+    spread_bps:99,bid_depth_5_quote_raw:1000,ask_depth_5_quote_raw:1000,
+    bid_depth_5_quote_comparable:1000,ask_depth_5_quote_comparable:1000,
+    quote_conversion_factor:1,selection_reason:"ROTATION",error_code:null,
+    trade_count:5,latest_trade_time_ms:index===0?now-181000:now-10000,
+    trade_request_latency_ms:100,trade_http_status:200,trade_error_code:null
+  }));
+  const view=buildCrossVenueBookView({
+    latestRows:rows,latestCaptureMs:now-1000,
+    latestRun:{selected_group_count:1,venue_request_count:2,valid_book_count:2,
+      failed_book_count:0,trade_tape_count:2,fresh_trade_count:1,failed_trade_count:0},
+    nowMs:now
+  });
+  assert.equal(view.groups[0].crossVenueBookReady,true);
+  assert.equal(view.groups[0].freshTradeVenueCount,1);
+  assert.equal(view.groups[0].crossVenueResearchReady,false);
+  assert.equal(view.summary.groupsWithAtLeastTwoFreshBooks,0);
+  assert.equal(view.latestRun.freshTradeTapes,1);
+});
+
+test("rejects trade timestamps beyond the allowed future clock-skew tolerance",()=>{
+  const now=1796229700000;
+  const view=buildCrossVenueBookView({
+    latestRows:[{
+      venue:"BITPIN",base_asset:"BTC",symbol:"BTC_USDT",quote_unit:"USDT",
+      captured_at_ms:now,market_status:"active",book_status:"ready",
+      latest_trade_time_ms:now+30001,trade_count:10,quote_conversion_factor:1
+    },{
+      venue:"NOBITEX",base_asset:"BTC",symbol:"BTCUSDT",quote_unit:"USDT",
+      captured_at_ms:now,market_status:"active",book_status:"ready",
+      latest_trade_time_ms:now+30001,trade_count:10,quote_conversion_factor:1
+    }],
+    latestCaptureMs:now,nowMs:now
+  });
+  assert.equal(view.groups[0].validBookVenueCount,2);
+  assert.equal(view.groups[0].freshTradeVenueCount,0);
+  assert.equal(view.groups[0].crossVenueResearchReady,false);
 });

@@ -20,13 +20,15 @@ Only public GET requests are made. Exir and Wallex remain outside this Worker co
 
 ## Measurements
 
-Each observation stores the venue and pair, capture/source timestamps, request latency/status, market/book status, best bid/ask, top-five quote depth on both sides, spread in basis points, raw quote unit and the applied comparison factor. Failed, crossed or one-sided books are preserved as unavailable/invalid rather than repaired with another venue's values.
+Each observation stores the venue and pair, capture/source timestamps, request latency/status, market/book status, best bid/ask, top-five quote depth on both sides, spread in basis points, raw quote unit and the applied comparison factor. The same sampling cycle also calls each venue's public recent-trades endpoint and stores response row count, latest trade timestamp, request latency/status and a separate error code. Failed, crossed or one-sided books are preserved as unavailable/invalid rather than repaired with another venue's values.
 
-The `/books?hours=168` endpoint groups the latest observations by base asset and normalized quote unit and reports per-venue history coverage. It does not rank venues, estimate queue position, verify trade-tape freshness, compute a full book-walk at a configured order size, or include account-specific fees.
+The freshness check uses the latest trade timestamp, normalizes Bitpin Unix-second timestamps (including fractional seconds) and Nobitex/Tabdeal millisecond timestamps to a common millisecond timeline, and marks data fresh only within 180 seconds (allowing at most 30 seconds of future clock skew). Raw trade row counts are not used to compare activity across APIs with different response caps.
+
+The `/books?hours=168` endpoint groups the latest observations by base asset and normalized quote unit and reports per-venue history coverage. It does not rank venues, estimate queue position, establish complete trade-tape coverage beyond the latest returned rows, compute a full book-walk at a configured order size, or include account-specific fees. A fresh public trade timestamp is a data-quality signal, not proof of fillability.
 
 ## Limits and safety
 
-- At most 12 market groups per run (6 TOMAN, 6 USDT) and at most 36 venue order-book requests when every selected group is listed at three venues.
+- At most 12 market groups per run (6 TOMAN, 6 USDT). With three venues per group, that is at most 36 book GETs plus 36 recent-trades GETs (72 public GETs total).
 - A separate 25-minute D1 lock limits run frequency despite the Worker Cron running every five minutes.
 - Book snapshots and run data are retained for 30 days.
 - No private API, account balance, API key, order, cancellation, transfer, withdrawal or live-trading switch is used.
