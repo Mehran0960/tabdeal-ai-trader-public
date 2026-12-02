@@ -27,7 +27,7 @@ Nobitex's `BTCIRT` book is stored in Rial. Divide Rial quote amounts by 10 when 
 
 ## Each snapshot stores
 
-Capture timestamp, source timestamp when available, request latency, HTTP status, market status, book status, best bid/ask, spread in bps, quote-denominated depth across the first five levels on each side, recent public-trade count and latest trade timestamp, ticker last when available, and a sanitized error code.
+Capture timestamp, source timestamp when available, request latency, HTTP status, market status, book status, best bid/ask, spread in bps, quote-denominated depth across the first five levels on each side, provider-returned recent-trade row count and latest trade timestamp, ticker last when available, and a sanitized error code. Raw row counts remain for audit only because providers cap responses differently; venue summaries report latest-trade freshness instead of comparing those counts.
 
 A missing or invalid response is stored as unavailable/unknown rather than being replaced with another venue's data. Crossed books do not receive a valid spread. Recent-trade counts are the number of rows returned by that venue's recent-trades endpoint (for example, up to 100 for Bitpin or 20 for Nobitex); they are not a normalized five-minute trade count. Counts are null when that endpoint fails and zero only when a successful response returns an empty list. Use latestTradeTime for freshness, not cross-venue activity ranking.
 
@@ -70,3 +70,6 @@ This is only two early book snapshots, not a statistically useful venue ranking.
 ## Data-quality correction — 2026-12-02
 
 The Nobitex market-status parser now selects `btc-rls` for `BTCIRT` and `btc-usdt` for `BTCUSDT`, using the market's `isClosed` value explicitly. Missing market metadata or a missing `isClosed` flag is reported as `unknown`, never promoted to `active`. This prevents a quote-currency mismatch from incorrectly classifying a Rial market.
+
+
+The summary endpoint excludes average recent-trade row counts. It reports the latest observed trade timestamp and its age in seconds for each venue/market, avoiding false activity comparisons between APIs with different response caps.

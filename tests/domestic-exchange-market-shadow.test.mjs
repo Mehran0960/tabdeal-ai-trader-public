@@ -4,7 +4,8 @@ import {
   parseTimestampMs,
   normalizeBookLevels,
   calculateBookMetrics,
-  statusForMarket
+  statusForMarket,
+  nobitexStatsKey
 } from "../workers/domestic-exchange-market-shadow/index.js";
 
 test("normalizes numeric, seconds, millisecond and ISO timestamps",()=>{
@@ -80,4 +81,9 @@ test("Nobitex IRT market status reads btc-rls rather than btc-usdt and fails clo
   assert.equal(statusForMarket({
     venue:"NOBITEX",symbol:"BTCIRT",quote:"RIAL",marketKey:"nobitexIrtStats"
   },unknown),"unknown");
+});
+
+test("Nobitex quote asset selects the correct market-stats key for status and ticker data",()=>{
+  assert.equal(nobitexStatsKey("RIAL"),"btc-rls");
+  assert.equal(nobitexStatsKey("USDT"),"btc-usdt");
 });
