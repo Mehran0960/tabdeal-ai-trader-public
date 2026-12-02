@@ -86,6 +86,42 @@ Keep the existing thresholds unchanged:
 
 The normal two-hour collector cadence should add the missing temporal separation in subsequent snapshots. Do not lower this gate simply to make the tournament report appear ready.
 
+## Fresh local-book selection and dynamic candidate refresh (05:23 UTC)
+
+A repeat public-data capture completed successfully at 2026-12-02 05:21:46 UTC:
+
+- All 499 active Tabdeal Spot USDT markets were re-discovered; all 499 local order books were valid, with zero failed depth requests.
+- 80 locally book-qualified markets had complete recent-trade windows; there were zero activity fetch/parse failures.
+- One non-core market passed the activity rules: `BNBUSDT` (rank 20), with a 17.92 bps spread, about 45,299 USDT two-sided top-five depth, two recent trades and about 171.71 USDT of quote volume in the five-minute window. This is a data-capture candidate only.
+- The newly published watchlist in the `signal-history` branch therefore changed from the earlier `PEPEUSDT` candidate to `BNBUSDT`. The Worker cache still held the earlier source at the last audit before its normal 15-minute refresh interval elapsed; no refresh error was recorded. Do not treat the new symbol as captured by the Worker until its D1 watchlist state and trade-state table confirm adoption.
+- The capture appended 499 local order-book records to the private-safe history branch; no new Binance 4h candles were needed, and no private endpoints, account data, API secrets, or orders were used.
+
+The automatic strategy tournament run [#46816694362](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46816694362) ran against the refreshed local-book history at 05:23:23 UTC:
+
+- The local-liquidity selector is now ready without fallback and selected the five core markets: BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT and DOGEUSDT.
+- Across all 499 manifest markets, 5 qualified for the liquidity-ranked tournament shortlist, 318 still await adequate local-book sampling, and 176 still await sufficient historical candles.
+- The five selected core markets had four valid local books each, with sample spans above two hours. The previous temporal-coverage blocker is therefore resolved for the core five.
+- The selector still sets `retrospectiveSelectionBias=true` because current liquidity rankings are being applied to the historical period. Consequently the tournament explicitly blocks Paper review with `retrospective_local_liquidity_selection_bias`. Do not remove this block by relabeling the backtest.
+
+### Updated historical strategy results
+
+All six strategy families still failed every cost scenario and the multiple-testing gate. Base-cost out-of-sample results:
+
+| Strategy family | Return | Maximum drawdown | OOS windows outperforming benchmark |
+|---|---:|---:|---:|
+| Relative-value rotation | -23.77% | 26.58% | 52.3% |
+| Cross-sectional momentum | -49.39% | 52.11% | 40.9% |
+| Trend + relative-value hybrid | -64.83% | 64.91% | 34.1% |
+| Donchian breakout | -38.54% | 45.06% | 45.5% |
+| Mean reversion | -60.76% | 60.76% | 38.6% |
+| Slow dual momentum with BTC cash filter | -8.64% | 16.45% | 56.8% |
+
+All six families had an FDR-adjusted q-value of approximately 0.9994, far above the registered 0.05 gate. Even the least-bad slow dual-momentum model had negative absolute OOS return, only one switch, and did not meet the minimum switch/window-outperformance requirements.
+
+The separate BTC slow-trend screen remained negative (-1.13% OOS) with one completed round trip. The five-symbol 4h trend-pullback screen remained negative in both OOS and untouched holdout under base costs for all five symbols. These results do not support promoting any current strategy to live or Paper execution.
+
+The next research step is point-in-time universe validation using timestamped local liquidity snapshots, rather than backtesting only the most recently liquid symbols. Keep all current execution, Paper-promotion, and risk gates unchanged.
+
 ## Account and execution boundary
 
 The read-only account audit confirmed that signed Spot account access works, `canTrade=true`, and Maker/Taker commissions are each 40 bps per side. It also found duplicate USDT and IRT balance rows with no account/wallet discriminator fields. The balances therefore remain ambiguous and must not be summed or selected heuristically.
