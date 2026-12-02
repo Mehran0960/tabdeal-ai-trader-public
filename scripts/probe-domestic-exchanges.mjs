@@ -18,10 +18,13 @@ const rows = report.providers.map(provider => {
   const meets = provider.referenceQuantityMeetsKnownMinimum ??
     provider.spot?.referenceQuantityMeetsKnownMinimum ??
     provider.otc?.referenceQuantityMeetsKnownMinimum;
+  const listed = provider.marketListed ??
+    provider.spot?.marketListed ??
+    provider.otc?.marketListed;
   return "| " + provider.provider + " | " +
     (provider.market ?? "BTCUSDT") + " | " +
     (provider.quoteUnit ?? "USDT") + " | " +
-    (provider.marketListed ? "yes" : "no/unknown") + " | " +
+    (listed === undefined ? "unknown" : listed ? "yes" : "no") + " | " +
     (minQty ?? "unknown") + " BTC | " +
     (minNotional ?? "unknown") + " " + (provider.quoteUnit ?? "USDT") + " | " +
     (book?.spreadBps === null || book?.spreadBps === undefined ? "unknown" : book.spreadBps.toFixed(2) + " bps") + " | " +
