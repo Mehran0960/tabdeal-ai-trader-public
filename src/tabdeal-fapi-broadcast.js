@@ -389,8 +389,11 @@ export async function collectTabdealFapiBroadcastTrades({
   }
 
   const markets = [...states.values()].map(state => {
-    const times = state.trades.map(trade => trade.timeMs);
-    const ids = state.trades.map(trade => BigInt(trade.id));
+    const chronological = [...state.trades].sort((a, b) =>
+      a.timeMs - b.timeMs || compareTradeIds(a, b)
+    );
+    const firstTrade = chronological[0] ?? null;
+    const lastTrade = chronological.at(-1) ?? null;
     return {
       symbol: state.symbol,
       connected: state.connected,
@@ -404,10 +407,10 @@ export async function collectTabdealFapiBroadcastTrades({
       malformedMessageCount: state.malformedMessageCount,
       ignoredMessageCount: state.ignoredMessageCount,
       serverErrorCount: state.serverErrorCount,
-      firstTradeAt: times.length ? new Date(Math.min(...times)).toISOString() : null,
-      lastTradeAt: times.length ? new Date(Math.max(...times)).toISOString() : null,
-      firstTradeId: ids.length ? ids.reduce((a, b) => a < b ? a : b).toString() : null,
-      lastTradeId: ids.length ? ids.reduce((a, b) => a > b ? a : b).toString() : null,
+      firstTradeAt: firstTrade ? new Date(firstTrade.timeMs).toISOString() : null,
+      lastTradeAt: lastTrade ? new Date(lastTrade.timeMs).toISOString() : null,
+      firstTradeId: firstTrade?.id ?? null,
+      lastTradeId: lastTrade?.id ?? null,
       truncated: state.truncated,
       errors: state.errors.slice(0, 10)
     };
