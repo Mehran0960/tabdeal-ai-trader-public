@@ -140,12 +140,14 @@ export function normalizeTabdealOfficialOhlcvResearchHistory(rows,{nowMs=Date.no
       quoteMatches({...row,quoteAsset:quote,quoteUnit:unit},quote)&&
       Number.isSafeInteger(openTimeMs)&&openTimeMs>0&&
       Number.isSafeInteger(closeTimeMs)&&closeTimeMs===openTimeMs+interval.ms-1&&
-      Number.isSafeInteger(capturedAtMs)&&capturedAtMs>=closeTimeMs&&
+      Number.isSafeInteger(capturedAtMs)&&capturedAtMs>0&&capturedAtMs<=nowMs&&
       [open,high,low,close].every(positive)&&finite(volume)&&volume>=0&&
-      high>=Math.max(open,close,low)&&low<=Math.min(open,close,high);
+      high>=Math.max(open,close,low)&&low<=Math.min(open,low,close);
     if(!valid){invalidRecordCount++;continue;}
-    // Open bars are never used even if a stale archive contains them.
+    // A forming bar is valid source data but is not a closed research candle.
+    // Exclude it before requiring capture time to be after its future close.
     if(openTimeMs+interval.ms>nowMs){ignoredRecordCount++;continue;}
+    if(capturedAtMs<closeTimeMs){invalidRecordCount++;continue;}
     if(row.recordType==="candle_revision")revisionRecordCount++;
     const key=[quote,resolution,symbol,openTimeMs].join("|");
     const revisionNumber=Number.isSafeInteger(Number(row.revisionNumber))
