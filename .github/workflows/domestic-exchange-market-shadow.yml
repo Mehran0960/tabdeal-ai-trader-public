@@ -1,8 +1,6 @@
 name: Domestic Exchange Public Market Shadow
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
