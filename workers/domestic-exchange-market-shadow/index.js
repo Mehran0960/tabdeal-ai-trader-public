@@ -461,6 +461,379 @@ async function captureOnce(env,trigger="cron") {
   }
 }
 
+
+const UNIVERSE_CAPTURE_COOLDOWN_MS = 25 * 60_000;
+const UNIVERSE_RETENTION_DAYS = 30;
+const UNIVERSE_ENDPOINTS = Object.freeze({
+  bitpinMarkets: "https://api.bitpin.org/api/v1/mkt/markets/",
+  bitpinTickers: "https://api.bitpin.org/api/v1/mkt/tickers/",
+  nobitexStats: "https://apiv2.nobitex.ir/market/stats",
+  tabdealMarkets: "https://api1.tabdeal.org/r/api/v1/exchangeInfo"
+});
+
+const UNIVERSE_RUN_INSERT_SQL = `
+INSERT INTO domestic_exchange_universe_runs (
+  captured_at_ms,venue,http_status,request_latency_ms,market_count,active_market_count,error_code
+) VALUES (?,?,?,?,?,?,?)
+ON CONFLICT(captured_at_ms,venue) DO NOTHING
+`;
+
+const UNIVERSE_MARKET_INSERT_SQL = `
+INSERT INTO domestic_exchange_universe_snapshots (
+  venue,symbol,base_asset,quote_asset,quote_unit,captured_at_ms,source_timestamp_ms,
+  market_status,last_price,daily_change_raw,base_volume_24h,quote_volume_24h_raw,
+  quote_volume_unit,comparable_quote_volume_24h,quote_conversion_factor,
+  spread_bps,min_base_qty,min_quote_notional,base_step,price_tick,error_code
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(venue,symbol,captured_at_ms) DO NOTHING
+`;
+
+function canonicalQuote(rawQuote) {
+  const quote = String(rawQuote ?? "").toUpperCase();
+  if (quote === "IRT" || quote === "RIAL" || quote === "RLS") {
+    return {quoteAsset: quote === "RLS" ? "RIAL" : quote, quoteUnit:"TOMAN", conversionFactor:quote === "RIAL" || quote === "RLS" ? 0.1 : 1};
+  }
+  if (quote === "USDT") return {quoteAsset:"USDT",quoteUnit:"USDT",conversionFactor:1};
+  return null;
+}
+
+function spotFilter(market, filterType) {
+  return Array.isArray(market?.filters)
+    ? market.filters.find(filter => filter?.filterType === filterType) ?? null
+    : null;
+}
+
+function nobitexSpreadBps(market) {
+  const bid = positive(market?.bestBuy);
+  const ask = positive(market?.bestSell);
+  if (!bid || !ask || ask < bid) return null;
+  const mid = (bid + ask) / 2;
+  return mid > 0 ? (ask - bid) / mid * 10_000 : null;
+}
+
+function universeRow({
+  venue,symbol,baseAsset,rawQuote,quote,lastPrice = null,dailyChangeRaw = null,
+  baseVolume24h = null,quoteVolume24hRaw = null,sourceTimestampMs = null,
+  marketStatus = "unknown",spreadBps = null,minBaseQty = null,minQuoteNotional = null,
+  baseStep = null,priceTick = null,errorCode = null,capturedAtMs
+}) {
+  const quoteInfo = quote ?? canonicalQuote(rawQuote);
+  if (!quoteInfo) return null;
+  const rawVolume = finiteNumber(quoteVolume24hRaw);
+  return [
+    String(venue).toUpperCase(),String(symbol).toUpperCase(),
+    String(baseAsset).toUpperCase(),quoteInfo.quoteAsset,quoteInfo.quoteUnit,
+    capturedAtMs,sourceTimestampMs,marketStatus,
+    positive(lastPrice),finiteNumber(dailyChangeRaw),finiteNumber(baseVolume24h),rawVolume,
+    quoteInfo.quoteAsset==="RIAL"?"RIAL":quoteInfo.quoteUnit,
+    rawVolume===null?null:rawVolume*quoteInfo.conversionFactor,
+    quoteInfo.conversionFactor,
+    finiteNumber(spreadBps),positive(minBaseQty),positive(minQuoteNotional),
+    positive(baseStep),positive(priceTick),errorCode
+  ];
+}
+
+function rowsOf(payload) {
+  const body = bodyOf(payload);
+  if (Array.isArray(body)) return body;
+  if (Array.isArray(body?.symbols)) return body.symbols;
+  if (Array.isArray(body?.results)) return body.results;
+  if (Array.isArray(body?.data)) return body.data;
+  return [];
+}
+
+export function buildUniverseSnapshot(capturedAtMs,payloads) {
+  const definitions = [
+    {venue:"BITPIN",key:"bitpinMarkets",marketKey:"bitpinMarkets",tickerKey:"bitpinTickers"},
+    {venue:"NOBITEX",key:"nobitexStats"},
+    {venue:"TABDEAL",key:"tabdealMarkets"}
+  ];
+  const runs = [];
+  const rows = [];
+
+  const bitpinMarkets = payloads.bitpinMarkets?.ok ? rowsOf(payloads.bitpinMarkets.payload) : [];
+  const bitpinTickers = payloads.bitpinTickers?.ok ? rowsOf(payloads.bitpinTickers.payload) : [];
+  const bitpinTickerMap = new Map(bitpinTickers.map(row=>[String(row?.symbol??"").toUpperCase(),row]));
+  for (const market of bitpinMarkets) {
+    const symbol = String(market?.symbol??"").toUpperCase();
+    const base = String(market?.base??"").toUpperCase();
+    const quote = canonicalQuote(market?.quote);
+    if (!symbol || !base || !quote) continue;
+    const listed = market.tradable===true || market.tradable===false ||
+      market.suspended===true || market.suspended===false;
+    const active = market.tradable===true && market.suspended!==true;
+    const ticker=bitpinTickerMap.get(symbol);
+    const row=universeRow({
+      venue:"BITPIN",symbol,baseAsset:base,quote,lastPrice:ticker?.price,
+      dailyChangeRaw:ticker?.daily_change_price,
+      sourceTimestampMs:parseTimestampMs(ticker?.timestamp),
+      marketStatus:!listed?"unknown":active?"active":"inactive",
+      capturedAtMs
+    });
+    if (row) rows.push(row);
+  }
+  const bitpinActive=rows.filter(row=>row[0]==="BITPIN"&&row[7]==="active").length;
+  runs.push({
+    venue:"BITPIN",httpStatus:payloads.bitpinMarkets?.status??null,
+    latencyMs:payloads.bitpinMarkets?.latencyMs??null,
+    marketCount:rows.filter(row=>row[0]==="BITPIN").length,
+    activeMarketCount:bitpinActive,
+    errorCode:!payloads.bitpinMarkets?.ok?payloads.bitpinMarkets?.errorCode??"markets_unavailable":
+      !payloads.bitpinTickers?.ok?payloads.bitpinTickers?.errorCode??"tickers_unavailable":null
+  });
+
+  const nobitexBody = payloads.nobitexStats?.ok ? bodyOf(payloads.nobitexStats.payload) : null;
+  const nobitexStats = isRecord(nobitexBody?.stats) ? nobitexBody.stats : {};
+  const nobitexStart = rows.length;
+  for (const [marketKey,market] of Object.entries(nobitexStats)) {
+    if (!isRecord(market)) continue;
+    const parts=marketKey.toLowerCase().split("-");
+    if (parts.length!==2) continue;
+    const [base,quoteCode]=parts;
+    const quote=canonicalQuote(quoteCode);
+    if (!quote) continue;
+    const status=market.isClosed===false?"active":market.isClosed===true?"inactive":"unknown";
+    const row=universeRow({
+      venue:"NOBITEX",symbol:base.toUpperCase()+quoteCode.toUpperCase(),
+      baseAsset:base,rawQuote:quoteCode,quote,
+      lastPrice:market.latest,dailyChangeRaw:market.dayChange,
+      baseVolume24h:market.volumeSrc,quoteVolume24hRaw:market.volumeDst,
+      marketStatus:status,spreadBps:nobitexSpreadBps(market),
+      capturedAtMs
+    });
+    if (row) rows.push(row);
+  }
+  const nobitexRows=rows.slice(nobitexStart);
+  runs.push({
+    venue:"NOBITEX",httpStatus:payloads.nobitexStats?.status??null,
+    latencyMs:payloads.nobitexStats?.latencyMs??null,
+    marketCount:nobitexRows.length,
+    activeMarketCount:nobitexRows.filter(row=>row[7]==="active").length,
+    errorCode:!payloads.nobitexStats?.ok?payloads.nobitexStats?.errorCode??"stats_unavailable":null
+  });
+
+  const tabdealMarkets=payloads.tabdealMarkets?.ok?rowsOf(payloads.tabdealMarkets.payload):[];
+  const tabdealStart=rows.length;
+  for (const market of tabdealMarkets) {
+    const base=String(market?.baseAsset??"").toUpperCase();
+    const quote=canonicalQuote(market?.quoteAsset);
+    const symbol=String(market?.symbol??"").toUpperCase();
+    if (!base||!symbol||!quote) continue;
+    const spotAllowed=market.isSpotTradingAllowed===true &&
+      Array.isArray(market.permissions) && market.permissions.includes("SPOT");
+    const marketStatus=market.isSpotTradingAllowed===true&&market.status==="TRADING"
+      ? "active"
+      : market.isSpotTradingAllowed===false||market.status!=="TRADING"?"inactive":"unknown";
+    const lot=spotFilter(market,"MARKET_LOT_SIZE")??spotFilter(market,"LOT_SIZE");
+    const notional=spotFilter(market,"NOTIONAL")??spotFilter(market,"MIN_NOTIONAL");
+    const price=spotFilter(market,"PRICE_FILTER");
+    const row=universeRow({
+      venue:"TABDEAL",symbol,baseAsset:base,quote,
+      marketStatus:spotAllowed?marketStatus:"inactive",
+      minBaseQty:lot?.minQty,minQuoteNotional:notional?.minNotional,
+      baseStep:lot?.stepSize,priceTick:price?.tickSize,
+      capturedAtMs
+    });
+    if (row) rows.push(row);
+  }
+  const tabdealRows=rows.slice(tabdealStart);
+  runs.push({
+    venue:"TABDEAL",httpStatus:payloads.tabdealMarkets?.status??null,
+    latencyMs:payloads.tabdealMarkets?.latencyMs??null,
+    marketCount:tabdealRows.length,
+    activeMarketCount:tabdealRows.filter(row=>row[7]==="active").length,
+    errorCode:!payloads.tabdealMarkets?.ok?payloads.tabdealMarkets?.errorCode??"markets_unavailable":null
+  });
+
+  return {capturedAtMs,runs,rows};
+}
+
+export function buildUniverseView({latestRows = [],latestRuns = [],history = [],latestCaptureMs = null,lookbackHours = 168}) {
+  const grouped=new Map();
+  for (const row of latestRows) {
+    const base=String(row.base_asset??"").toUpperCase();
+    const quoteUnit=String(row.quote_unit??"").toUpperCase();
+    if (!base||!quoteUnit) continue;
+    const key=base+"/"+quoteUnit;
+    if (!grouped.has(key)) grouped.set(key,[]);
+    grouped.get(key).push({
+      venue:row.venue,symbol:row.symbol,marketStatus:row.market_status,
+      lastPrice:finiteNumber(row.last_price),
+      dailyChangeRaw:finiteNumber(row.daily_change_raw),
+      baseVolume24h:finiteNumber(row.base_volume_24h),
+      quoteVolume24hRaw:finiteNumber(row.quote_volume_24h_raw),
+      quoteVolumeUnit:row.quote_volume_unit,
+      comparableQuoteVolume24h:finiteNumber(row.comparable_quote_volume_24h),
+      quoteConversionFactor:finiteNumber(row.quote_conversion_factor),
+      observedSpreadBps:finiteNumber(row.spread_bps),
+      minBaseQty:finiteNumber(row.min_base_qty),
+      minQuoteNotional:finiteNumber(row.min_quote_notional),
+      baseStep:finiteNumber(row.base_step),
+      priceTick:finiteNumber(row.price_tick),
+      sourceTimestampMs:finiteNumber(row.source_timestamp_ms),
+      errorCode:row.error_code??null
+    });
+  }
+  const groups=[...grouped.entries()].map(([market,listings])=>{
+    const active=listings.filter(row=>row.marketStatus==="active");
+    const benchmark=listings
+      .filter(row=>row.comparableQuoteVolume24h!==null)
+      .sort((a,b)=>b.comparableQuoteVolume24h-a.comparableQuoteVolume24h)[0]??null;
+    return {
+      market,
+      baseAsset:market.split("/")[0],
+      quoteUnit:market.split("/")[1],
+      venueCount:listings.length,
+      activeVenueCount:active.length,
+      crossListedForResearch:active.length>=2,
+      status:active.length>=2?"cross_listed_for_research":active.length===1?"single_active_venue":"no_active_venue",
+      turnoverReference:benchmark?{
+        venue:benchmark.venue,quoteVolume24h:benchmark.comparableQuoteVolume24h,
+        quoteUnit:benchmark.quoteUnit==="TOMAN"?"TOMAN":"USDT",
+        source:"Nobitex public market stats; indicative reference, not a cross-venue normalized rank"
+      }:null,
+      listings:listings.sort((a,b)=>a.venue.localeCompare(b.venue))
+    };
+  }).sort((a,b)=>{
+    if(a.quoteUnit!==b.quoteUnit) return a.quoteUnit.localeCompare(b.quoteUnit);
+    const av=a.turnoverReference?.quoteVolume24h??-1;
+    const bv=b.turnoverReference?.quoteVolume24h??-1;
+    return bv-av||a.baseAsset.localeCompare(b.baseAsset);
+  });
+  const latestRunAt=latestRuns.length
+    ? Math.max(...latestRuns.map(row=>finiteNumber(row.captured_at_ms)??0))
+    : null;
+  return {
+    status:"read_only_spot_market_universe",
+    generatedAt:new Date().toISOString(),
+    requestedLookbackHours:lookbackHours,
+    latestCaptureAt:latestCaptureMs?new Date(latestCaptureMs).toISOString():null,
+    venueCoverage:latestRuns.map(row=>({
+      venue:row.venue,httpStatus:row.http_status,
+      requestLatencyMs:row.request_latency_ms,
+      listedMarketCount:Number(row.market_count)||0,
+      activeMarketCount:Number(row.active_market_count)||0,
+      errorCode:row.error_code??null,
+      captureAt:row.captured_at_ms?new Date(row.captured_at_ms).toISOString():null
+    })),
+    historyCoverage:history.map(row=>({
+      venue:row.venue,captureCount:Number(row.capture_count)||0,
+      marketsObserved:Number(row.markets_observed)||0,
+      latestCaptureAt:row.latest_capture_ms?new Date(row.latest_capture_ms).toISOString():null
+    })),
+    groups,
+    summary:{
+      marketGroups:groups.length,
+      crossListedResearchGroups:groups.filter(group=>group.crossListedForResearch).length,
+      activeVenueListings:groups.reduce((sum,group)=>sum+group.activeVenueCount,0),
+      executionEligibleMarkets:0
+    },
+    limitations:{
+      bookDepthCapturedForUniverse:false,
+      userSpecificFeesVerified:false,
+      accountBalancesRead:false,
+      fullBookWalkCostKnown:false,
+      executionEligible:false,
+      automaticRoutingAllowed:false,
+      note:"This catalog discovers public Spot listings and indicative turnover references. Markets must separately pass book, history, cost, strategy, account, legal and execution gates."
+    },
+    safety:{
+      publicGetOnly:true,credentialsUsed:false,privateEndpointsUsed:false,
+      ordersPlaced:0,cancellationsSent:0,fundsMoved:false
+    }
+  };
+}
+
+async function captureUniverseOnce(env,trigger="cron") {
+  const startedAtMs=Date.now();
+  const lock=await env.DB.prepare(
+    "INSERT INTO domestic_exchange_universe_control (singleton_id,last_started_at_ms,last_status) "+
+    "VALUES (1,?,'running') ON CONFLICT(singleton_id) DO UPDATE SET "+
+    "last_started_at_ms=excluded.last_started_at_ms,last_finished_at_ms=NULL,"+
+    "last_status='running',last_error_code=NULL "+
+    "WHERE domestic_exchange_universe_control.last_started_at_ms<=?"
+  ).bind(startedAtMs,startedAtMs-UNIVERSE_CAPTURE_COOLDOWN_MS).run();
+  if(Number(lock.meta?.changes||0)!==1) return {status:"cooldown",trigger,startedAtMs};
+  try {
+    const keys=Object.keys(UNIVERSE_ENDPOINTS);
+    const values=await Promise.all(keys.map(key=>fetchPublicJson(UNIVERSE_ENDPOINTS[key])));
+    const payloads=Object.fromEntries(keys.map((key,index)=>[key,values[index]]));
+    const capturedAtMs=Date.now();
+    const snapshot=buildUniverseSnapshot(capturedAtMs,payloads);
+    const statements=[
+      ...snapshot.runs.map(run=>env.DB.prepare(UNIVERSE_RUN_INSERT_SQL).bind(
+        capturedAtMs,run.venue,run.httpStatus,run.latencyMs,run.marketCount,
+        run.activeMarketCount,run.errorCode
+      )),
+      ...snapshot.rows.map(row=>env.DB.prepare(UNIVERSE_MARKET_INSERT_SQL).bind(...row))
+    ];
+    if(statements.length) await env.DB.batch(statements);
+    if(new Date(capturedAtMs).getUTCHours()===3&&new Date(capturedAtMs).getUTCMinutes()===0) {
+      const cutoff=capturedAtMs-UNIVERSE_RETENTION_DAYS*86_400_000;
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM domestic_exchange_universe_snapshots WHERE captured_at_ms<?").bind(cutoff),
+        env.DB.prepare("DELETE FROM domestic_exchange_universe_runs WHERE captured_at_ms<?").bind(cutoff)
+      ]);
+    }
+    await env.DB.prepare(
+      "UPDATE domestic_exchange_universe_control SET last_finished_at_ms=?,last_status='complete',"+
+      "last_error_code=NULL WHERE singleton_id=1 AND last_started_at_ms=?"
+    ).bind(Date.now(),startedAtMs).run();
+    console.info("DOMESTIC_EXCHANGE_UNIVERSE_CAPTURE",JSON.stringify({
+      trigger,capturedAt:new Date(capturedAtMs).toISOString(),
+      venues:snapshot.runs.map(run=>({venue:run.venue,markets:run.marketCount,active:run.activeMarketCount,error:run.errorCode})),
+      rowsWritten:snapshot.rows.length,liveOrders:0
+    }));
+    return {status:"complete",trigger,capturedAtMs,venueCount:snapshot.runs.length,marketCount:snapshot.rows.length};
+  } catch(error) {
+    const raw=String(error?.message||"");
+    const errorCode=/^[a-z0-9_]+$/i.test(raw)?raw:"universe_capture_failed";
+    try {
+      await env.DB.prepare(
+        "UPDATE domestic_exchange_universe_control SET last_finished_at_ms=?,last_status='error',"+
+        "last_error_code=? WHERE singleton_id=1 AND last_started_at_ms=?"
+      ).bind(Date.now(),errorCode,startedAtMs).run();
+    } catch {}
+    console.error("DOMESTIC_EXCHANGE_UNIVERSE_CAPTURE_FAILED",JSON.stringify({trigger,errorCode,liveOrders:0}));
+    return {status:"error",trigger,errorCode};
+  }
+}
+
+async function readUniverse(env,hours=168) {
+  const lookbackHours=Math.max(1,Math.min(168,Math.trunc(Number(hours)||168)));
+  const cutoff=Date.now()-lookbackHours*3_600_000;
+  const latest=await env.DB.prepare(
+    "SELECT MAX(captured_at_ms) AS captured_at_ms FROM domestic_exchange_universe_runs"
+  ).first();
+  const latestCaptureMs=Number(latest?.captured_at_ms)||null;
+  if(!latestCaptureMs) return buildUniverseView({lookbackHours});
+  const [latestRuns,latestRows,history]=await Promise.all([
+    env.DB.prepare(
+      "SELECT captured_at_ms,venue,http_status,request_latency_ms,market_count,active_market_count,error_code "+
+      "FROM domestic_exchange_universe_runs WHERE captured_at_ms=? ORDER BY venue"
+    ).bind(latestCaptureMs).all(),
+    env.DB.prepare(
+      "SELECT venue,symbol,base_asset,quote_asset,quote_unit,market_status,last_price,daily_change_raw,"+
+      "base_volume_24h,quote_volume_24h_raw,quote_volume_unit,comparable_quote_volume_24h,"+
+      "quote_conversion_factor,spread_bps,min_base_qty,min_quote_notional,base_step,price_tick,"+
+      "source_timestamp_ms,error_code FROM domestic_exchange_universe_snapshots "+
+      "WHERE captured_at_ms=? ORDER BY venue,symbol"
+    ).bind(latestCaptureMs).all(),
+    env.DB.prepare(
+      "SELECT venue,COUNT(DISTINCT captured_at_ms) AS capture_count,"+
+      "COUNT(DISTINCT symbol) AS markets_observed,MAX(captured_at_ms) AS latest_capture_ms "+
+      "FROM domestic_exchange_universe_snapshots WHERE captured_at_ms>=? GROUP BY venue ORDER BY venue"
+    ).bind(cutoff).all()
+  ]);
+  return buildUniverseView({
+    latestRows:latestRows.results??[],
+    latestRuns:latestRuns.results??[],
+    history:history.results??[],
+    latestCaptureMs,
+    lookbackHours
+  });
+}
+
 function json(data,status=200) {
   return new Response(JSON.stringify(data),{
     status,
@@ -522,7 +895,10 @@ export default {
     const url=new URL(request.url);
     if (request.method!=="GET") return json({error:"method_not_allowed"},405);
     if (url.pathname==="/collect") {
-      ctx.waitUntil(captureOnce(env,"http"));
+      ctx.waitUntil(Promise.all([
+        captureOnce(env,"http"),
+        captureUniverseOnce(env,"http")
+      ]));
       return json({status:"accepted",mode:"public_market_shadow_only",
         note:"Collection runs asynchronously; the database cooldown prevents duplicate runs.",
         safety:{credentialsUsed:false,ordersPlaced:0,fundsMoved:false}},202);
@@ -558,9 +934,16 @@ export default {
         return json({status:"unavailable",error:"comparison_read_failed"},503);
       }
     }
+    if (url.pathname==="/universe") {
+      try { return json(await readUniverse(env,url.searchParams.get("hours")??168)); }
+      catch { return json({status:"unavailable",error:"universe_read_failed"},503); }
+    }
     return json({error:"not_found"},404);
   },
   async scheduled(_event,env,ctx) {
-    ctx.waitUntil(captureOnce(env,"cron"));
+    ctx.waitUntil(Promise.all([
+      captureOnce(env,"cron"),
+      captureUniverseOnce(env,"cron")
+    ]));
   }
 };
