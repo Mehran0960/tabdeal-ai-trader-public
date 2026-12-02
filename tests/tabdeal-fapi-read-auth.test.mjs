@@ -131,10 +131,12 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     let body;
     if(parsed.pathname.endsWith("/v3/account")){
       body={canTrade:true,canDeposit:true,canWithdraw:true,assets:[{
-        asset:"USDT",walletBalance:"12.3456",availableBalance:"10.5"
+        asset:"USDT",walletBalance:"12.3456",availableBalance:"10.5",
+        marginBalance:"11.9",crossWalletBalance:"12.3456"
       }]};
     } else if(parsed.pathname.endsWith("/v3/balance")){
-      body=[{asset:"USDT",walletBalance:"12.3456",availableBalance:"10.5"}];
+      body=[{asset:"USDT",walletBalance:"12.3456",availableBalance:"10.5",
+        crossWalletBalance:"12.3456"}];
     } else if(parsed.pathname.endsWith("/v3/positionRisk")){
       body=[{symbol:"BTCUSDT",positionAmt:"0",liquidationPrice:"0"}];
     } else if(parsed.pathname.endsWith("/v1/income")){
@@ -184,7 +186,10 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.accountRead.usdtAssetStatus,"present");
   assert.equal(report.accountRead.usdtAvailableBalanceStatus,"positive");
   assert.equal(report.accountRead.usdtWalletBalanceStatus,"positive");
+  assert.equal(report.accountRead.usdtMarginBalanceStatus,"positive");
+  assert.equal(report.accountRead.usdtCrossWalletBalanceStatus,"positive");
   assert.equal(report.balanceRead.usdtAssetStatus,"present");
+  assert.equal(report.balanceRead.usdtCrossWalletBalanceStatus,"positive");
   assert.equal(report.balanceRead.usdtAvailableBalanceStatus,"positive");
   assert.equal(report.positionsRead.openPositionCount,0);
   assert.equal(report.openOrdersRead.status,"read");
@@ -222,7 +227,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.safety.leverageChanged,false);
 
   const serialized=JSON.stringify(report);
-  for(const secret of ["12.3456","10.5","250.0","10.0","50.0","60000","0.001","-0.01","-0.08","test-secret"]) {
+  for(const secret of ["12.3456","10.5","11.9","250.0","10.0","50.0","60000","0.001","-0.01","-0.08","test-secret"]) {
     assert.equal(serialized.includes(secret),false,"sensitive value leaked: "+secret);
   }
   assert.equal(serialized.includes("signature"),false);
