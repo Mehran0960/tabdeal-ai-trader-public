@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {
   chooseTabdealChartResearchTarget,
   normalizeTabdealOfficialOhlcvResearchHistory,
@@ -24,6 +25,11 @@ function candle(symbol,quoteAsset,index,close,overrides={}){
     volume:"123.45",volumeUnit:"UNVERIFIED",capturedAtMs:openTimeMs+INTERVAL,
     historicalBackfill:true,prospectiveValidationEligible:false,...overrides
   };
+}
+function fingerprint(row){
+  return createHash("sha256").update([
+    row.open,row.high,row.low,row.close,row.volume
+  ].join("|")).digest("hex");
 }
 function rowsFor(quoteAsset="USDT",count=900){
   const symbols=quoteAsset==="USDT"
@@ -52,7 +58,8 @@ test("normalizes exact official Tabdeal source, quote units and the non-UTC time
 test("deduplicates revisions by capture time without modifying original archive evidence",()=>{
   const original=candle("BTCUSDT","USDT",1,101);
   const revised=candle("BTCUSDT","USDT",1,102,{
-    recordType:"candle_revision",revisionNumber:1,capturedAtMs:original.capturedAtMs+HOUR
+    recordType:"candle_revision",revisionNumber:1,capturedAtMs:original.capturedAtMs+HOUR,
+    supersedesFingerprint:fingerprint(original)
   });
   const result=normalizeTabdealOfficialOhlcvResearchHistory([
     original,revised,...rowsFor("USDT",900).filter(row=>row.symbol!=="BTCUSDT"||row.openTimeMs!==original.openTimeMs)
@@ -61,6 +68,24 @@ test("deduplicates revisions by capture time without modifying original archive 
   const price=group.candlesBySymbol.BTCUSDT.find(row=>row.time===revised.openTimeMs);
   assert.equal(price.close,102);
   assert.equal(result.revisionRecordCount,1);
+});
+
+test("rejects orphaned or forged candle revisions instead of overwriting history",()=>{
+  const original=candle("BTCUSDT","USDT",1,101);
+  const forged=candle("BTCUSDT","USDT",1,150,{
+    recordType:"candle_revision",revisionNumber:1,
+    capturedAtMs:original.capturedAtMs+HOUR,
+    supersedesFingerprint:"0".repeat(64)
+  });
+  const result=normalizeTabdealOfficialOhlcvResearchHistory([
+    original,forged,...rowsFor("USDT",900).filter(row=>
+      row.symbol!=="BTCUSDT"||row.openTimeMs!==original.openTimeMs)
+  ],{nowMs:NOW});
+  const group=result.groups.find(row=>row.quoteAsset==="USDT"&&row.resolution==="15");
+  const price=group.candlesBySymbol.BTCUSDT.find(row=>row.time===original.openTimeMs);
+  assert.equal(price.close,101);
+  assert.equal(result.invalidRecordCount,1);
+  assert.equal(result.revisionRecordCount,0);
 });
 
 test("excludes forming bars, rejects invalid OHLC and keeps IRT separate from USDT",()=>{
