@@ -836,8 +836,8 @@ const BOOK_SAMPLER_FETCH_CONCURRENCY = 8;
 const BOOK_SAMPLER_RUN_INSERT_SQL = [
   "INSERT INTO domestic_exchange_book_sampling_runs (",
   "captured_at_ms,universe_capture_ms,selected_group_count,venue_request_count,",
-  "valid_book_count,failed_book_count,error_code",
-  ") VALUES (?,?,?,?,?,?,?)",
+  "valid_book_count,failed_book_count,trade_tape_count,fresh_trade_count,failed_trade_count,error_code",
+  ") VALUES (?,?,?,?,?,?,?,?,?,?)",
   "ON CONFLICT(captured_at_ms) DO NOTHING"
 ].join(" ");
 
@@ -848,8 +848,9 @@ const CROSS_VENUE_BOOK_INSERT_SQL = [
   "market_status,book_status,best_bid_raw,best_ask_raw,best_bid_comparable,",
   "best_ask_comparable,spread_bps,bid_depth_5_quote_raw,ask_depth_5_quote_raw,",
   "bid_depth_5_quote_comparable,ask_depth_5_quote_comparable,",
-  "quote_conversion_factor,selection_reason,error_code",
-  ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+  "quote_conversion_factor,selection_reason,error_code,trade_count,",
+  "latest_trade_time_ms,trade_request_latency_ms,trade_http_status,trade_error_code",
+  ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
   "ON CONFLICT(venue,symbol,captured_at_ms) DO NOTHING"
 ].join(" ");
 
@@ -945,27 +946,40 @@ export function crossVenueBookUrl(listing) {
   throw new Error("unsupported_book_venue");
 }
 
+export function crossVenueTradeUrl(listing) {
+  const venue=String(listing.venue??"").toUpperCase();
+  const symbol=crossVenueBookSymbol(listing);
+  if(venue==="BITPIN") return "https://api.bitpin.org/api/v1/mth/matches/"+encodeURIComponent(symbol)+"/?limit=50";
+  if(venue==="NOBITEX") return "https://apiv2.nobitex.ir/v2/trades/"+encodeURIComponent(symbol);
+  if(venue==="TABDEAL") return "https://api1.tabdeal.org/r/api/v1/trades?symbol="+encodeURIComponent(symbol)+"&limit=100";
+  throw new Error("unsupported_trade_venue");
+}
+
 export function makeCrossVenueBookSnapshot(listing,result,capturedAtMs,universeCaptureMs,selectionReason) {
   const venue=String(listing.venue??"").toUpperCase();
-  const request=result??{ok:false,errorCode:"book_request_missing"};
-  const book=request.ok?unwrapBook(venue,request.payload):null;
+  const envelope=result??{};
+  const bookResult=envelope.book??envelope;
+  const tradeResult=envelope.trades??{ok:false,status:null,latencyMs:null,payload:null,errorCode:"trades_request_missing"};
+  const book=bookResult.ok?unwrapBook(venue,bookResult.payload):null;
   const metrics=calculateBookMetrics(book?.bids,book?.asks);
   const factor=finiteNumber(listing.quoteConversionFactor)??1;
   const rawBid=finiteNumber(metrics.bestBid);
   const rawAsk=finiteNumber(metrics.bestAsk);
   const bidDepth=finiteNumber(metrics.bidDepth5Quote);
   const askDepth=finiteNumber(metrics.askDepth5Quote);
-  let errorCode=request.errorCode??null;
-  if(!request.ok&&!errorCode) errorCode="book_request_failed";
-  if(request.ok&&metrics.status!=="ready") errorCode="book_"+metrics.status;
+  let errorCode=bookResult.errorCode??null;
+  if(!bookResult.ok&&!errorCode) errorCode="book_request_failed";
+  if(bookResult.ok&&metrics.status!=="ready") errorCode="book_"+metrics.status;
+  const trades=tradeSummary(venue,tradeResult);
+  const tradeErrorCode=tradeResult.ok?null:(tradeResult.errorCode??"trades_request_failed");
   return [
     venue,String(listing.baseAsset??"").toUpperCase(),
     crossVenueBookSymbol(listing),String(listing.quoteUnit??"").toUpperCase(),
     String(listing.rawQuoteAsset??"").toUpperCase(),
     capturedAtMs,universeCaptureMs,
-    request.ok?sourceTimestamp(venue,request.payload):null,
-    finiteNumber(request.latencyMs),finiteNumber(request.status),
-    String(listing.marketStatus??"unknown"),request.ok?metrics.status:"unavailable",
+    bookResult.ok?sourceTimestamp(venue,bookResult.payload):null,
+    finiteNumber(bookResult.latencyMs),finiteNumber(bookResult.status),
+    String(listing.marketStatus??"unknown"),bookResult.ok?metrics.status:"unavailable",
     rawBid,rawAsk,
     rawBid===null?null:rawBid*factor,
     rawAsk===null?null:rawAsk*factor,
@@ -973,7 +987,9 @@ export function makeCrossVenueBookSnapshot(listing,result,capturedAtMs,universeC
     bidDepth,askDepth,
     bidDepth===null?null:bidDepth*factor,
     askDepth===null?null:askDepth*factor,
-    factor,selectionReason,errorCode
+    factor,selectionReason,errorCode,
+    finiteNumber(trades.count),finiteNumber(trades.latestTimeMs),
+    finiteNumber(tradeResult.latencyMs),finiteNumber(tradeResult.status),tradeErrorCode
   ];
 }
 
@@ -1006,6 +1022,8 @@ export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null
     if(!grouped.has(key)) grouped.set(key,[]);
     const sourceMs=finiteNumber(row.source_timestamp_ms);
     const capturedMs=finiteNumber(row.captured_at_ms);
+    const tradeMs=finiteNumber(row.latest_trade_time_ms);
+    const tradeAge=tradeMs===null?null:nowMs-tradeMs;
     grouped.get(key).push({
       venue:row.venue,symbol:row.symbol,rawQuoteAsset:row.raw_quote_asset,
       marketStatus:row.market_status,bookStatus:row.book_status,
@@ -1021,6 +1039,13 @@ export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null
       sampleAgeSeconds:capturedMs===null?null:Math.max(0,Math.round((nowMs-capturedMs)/1000)),
       sourceTimestampAt:sourceMs?new Date(sourceMs).toISOString():null,
       sourceTimestampAgeSeconds:sourceMs===null?null:Math.max(0,Math.round((nowMs-sourceMs)/1000)),
+      tradeCount:finiteNumber(row.trade_count),
+      latestTradeAt:tradeMs?new Date(tradeMs).toISOString():null,
+      latestTradeAgeSeconds:tradeAge===null?null:Math.max(0,Math.round(tradeAge/1000)),
+      recentTradeFreshWithin180Seconds:tradeAge!==null&&tradeAge>=-30_000&&tradeAge<=180_000,
+      tradeRequestLatencyMs:finiteNumber(row.trade_request_latency_ms),
+      tradeHttpStatus:finiteNumber(row.trade_http_status),
+      tradeErrorCode:row.trade_error_code??null,
       requestLatencyMs:finiteNumber(row.request_latency_ms),
       httpStatus:finiteNumber(row.http_status),
       selectionReason:row.selection_reason,
@@ -1029,17 +1054,28 @@ export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null
   }
   const groups=[...grouped.entries()].map(([market,listings])=>{
     const ready=listings.filter(row=>row.bookStatus==="ready");
+    const fresh=ready.filter(row=>row.recentTradeFreshWithin180Seconds);
     return {
       market,
       baseAsset:market.split("/")[0],
       quoteUnit:market.split("/")[1],
       sampledVenueCount:listings.length,
       validBookVenueCount:ready.length,
+      freshTradeVenueCount:fresh.length,
       crossVenueBookReady:ready.length>=2,
-      status:ready.length>=2?"multiple_valid_books":ready.length===1?"one_valid_book":"no_valid_books",
+      crossVenueResearchReady:fresh.length>=2,
+      status:fresh.length>=2?"multiple_valid_books_with_fresh_trades":
+        ready.length>=2?"multiple_valid_books_but_trade_freshness_incomplete":
+        ready.length===1?"one_valid_book":"no_valid_books",
       listings:listings.sort((a,b)=>a.venue.localeCompare(b.venue))
     };
   }).sort((a,b)=>a.quoteUnit.localeCompare(b.quoteUnit)||a.baseAsset.localeCompare(b.baseAsset));
+  const historyCoverage=(history??[]).map(row=>({
+    venue:row.venue,baseAsset:row.base_asset,quoteUnit:row.quote_unit,
+    captureCount:Number(row.capture_count)||0,
+    freshTradeCaptureCount:Number(row.fresh_trade_capture_count)||0,
+    latestCaptureAt:row.latest_capture_ms?new Date(row.latest_capture_ms).toISOString():null
+  }));
   return {
     status:"read_only_cross_venue_book_sampling",
     generatedAt:new Date(nowMs).toISOString(),
@@ -1050,19 +1086,21 @@ export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null
       venueRequests:Number(latestRun.venue_request_count)||0,
       validBooks:Number(latestRun.valid_book_count)||0,
       failedBooks:Number(latestRun.failed_book_count)||0,
+      tradeTapes:Number(latestRun.trade_tape_count)||0,
+      freshTradeTapes:Number(latestRun.fresh_trade_count)||0,
+      failedTradeTapes:Number(latestRun.failed_trade_count)||0,
       errorCode:latestRun.error_code??null
     }:null,
-    historyCoverage:(history??[]).map(row=>({
-      venue:row.venue,baseAsset:row.base_asset,quoteUnit:row.quote_unit,
-      captureCount:Number(row.capture_count)||0,
-      latestCaptureAt:row.latest_capture_ms?new Date(row.latest_capture_ms).toISOString():null
-    })),
+    historyCoverage,
     groups,
     summary:{
       sampledMarketGroups:groups.length,
       groupsWithAtLeastTwoValidBooks:groups.filter(group=>group.crossVenueBookReady).length,
+      groupsWithAtLeastTwoFreshBooks:groups.filter(group=>group.crossVenueResearchReady).length,
       venueBookSnapshots:groups.reduce((sum,group)=>sum+group.sampledVenueCount,0),
       validVenueBooks:groups.reduce((sum,group)=>sum+group.validBookVenueCount,0),
+      capturedTradeTapes:groups.reduce((sum,group)=>sum+group.listings.filter(row=>row.tradeCount!==null).length,0),
+      freshTradeTapes:groups.reduce((sum,group)=>sum+group.freshTradeVenueCount,0),
       executionEligibleMarkets:0
     },
     limitations:{
@@ -1070,11 +1108,12 @@ export function buildCrossVenueBookView({latestRows=[],history=[],latestRun=null
       fullBookWalkAtConfiguredNotional:false,
       userSpecificFeesVerified:false,
       accountBalancesRead:false,
-      recentTradeTapeVerified:false,
+      recentTradeTapeCaptured:true,
+      tradeFreshnessWindowSeconds:180,
       queuePositionAndPartialFillModelIncluded:false,
       bestVenueRankingProduced:false,
       liveRoutingAllowed:false,
-      note:"Top-five public order-book snapshots support research and data-quality checks only. They are not a synchronized executable-price guarantee or proof of arbitrage."
+      note:"Top-five public order-book snapshots plus recent public trade-tape freshness support research only. They are not a synchronized executable-price guarantee or proof of arbitrage."
     },
     safety:{
       publicGetOnly:true,credentialsUsed:false,privateEndpointsUsed:false,
@@ -1124,9 +1163,9 @@ async function captureCrossVenueBooksOnce(env,trigger="cron") {
       selectionReason:group.selectionReason,universeCaptureMs
     })));
     const fetched=await mapWithConcurrency(tasks,BOOK_SAMPLER_FETCH_CONCURRENCY,async listing=>{
-      const url=crossVenueBookUrl(listing);
-      const result=await fetchPublicJson(url);
-      return result;
+      const bookResult=await fetchPublicJson(crossVenueBookUrl(listing));
+      const tradeResult=await fetchPublicJson(crossVenueTradeUrl(listing));
+      return {book:bookResult,trades:tradeResult};
     });
     const capturedAtMs=Date.now();
     const rows=tasks.map((listing,index)=>makeCrossVenueBookSnapshot(
@@ -1134,10 +1173,17 @@ async function captureCrossVenueBooksOnce(env,trigger="cron") {
     ));
     const validBookCount=rows.filter(row=>row[11]==="ready").length;
     const failedBookCount=rows.length-validBookCount;
+    const tradeTapeCount=rows.filter(row=>row[24]!==null).length;
+    const freshTradeTapeCount=rows.filter(row=>{
+      if(row[25]===null) return false;
+      const age=capturedAtMs-row[25];
+      return age>=-30_000&&age<=180_000;
+    }).length;
+    const failedTradeTapeCount=rows.length-tradeTapeCount;
     const statements=[
       env.DB.prepare(BOOK_SAMPLER_RUN_INSERT_SQL).bind(
         capturedAtMs,universeCaptureMs,candidates.length,tasks.length,
-        validBookCount,failedBookCount,null
+        validBookCount,failedBookCount,tradeTapeCount,freshTradeTapeCount,failedTradeTapeCount,null
       ),
       ...rows.map(row=>env.DB.prepare(CROSS_VENUE_BOOK_INSERT_SQL).bind(...row))
     ];
@@ -1157,7 +1203,8 @@ async function captureCrossVenueBooksOnce(env,trigger="cron") {
       trigger,capturedAt:new Date(capturedAtMs).toISOString(),
       universeCaptureAt:new Date(universeCaptureMs).toISOString(),
       selectedMarketGroups:candidates.length,venueRequests:tasks.length,
-      validBooks:validBookCount,failedBooks:failedBookCount,liveOrders:0
+      validBooks:validBookCount,failedBooks:failedBookCount,
+      tradeTapes:tradeTapeCount,freshTradeTapes:freshTradeTapeCount,failedTradeTapes:failedTradeTapeCount,liveOrders:0
     }));
     return {status:"complete",trigger,capturedAtMs,selectedMarketGroups:candidates.length,
       venueRequests:tasks.length,validBooks:validBookCount,failedBooks:failedBookCount};
@@ -1186,7 +1233,8 @@ async function readCrossVenueBooks(env,hours=168) {
   const [latestRun,latestRows,history]=await Promise.all([
     env.DB.prepare(
       "SELECT captured_at_ms,universe_capture_ms,selected_group_count,venue_request_count,"+
-      "valid_book_count,failed_book_count,error_code FROM domestic_exchange_book_sampling_runs "+
+      "valid_book_count,failed_book_count,trade_tape_count,fresh_trade_count,failed_trade_count,error_code "+
+      "FROM domestic_exchange_book_sampling_runs "+
       "WHERE captured_at_ms=? LIMIT 1"
     ).bind(latestCaptureMs).first(),
     env.DB.prepare(
@@ -1194,11 +1242,15 @@ async function readCrossVenueBooks(env,hours=168) {
       "universe_capture_ms,source_timestamp_ms,request_latency_ms,http_status,market_status,book_status,"+
       "best_bid_raw,best_ask_raw,best_bid_comparable,best_ask_comparable,spread_bps,"+
       "bid_depth_5_quote_raw,ask_depth_5_quote_raw,bid_depth_5_quote_comparable,"+
-      "ask_depth_5_quote_comparable,quote_conversion_factor,selection_reason,error_code "+
+      "ask_depth_5_quote_comparable,quote_conversion_factor,selection_reason,error_code,"+
+      "trade_count,latest_trade_time_ms,trade_request_latency_ms,trade_http_status,trade_error_code "+
       "FROM domestic_exchange_cross_venue_book_snapshots WHERE captured_at_ms=? ORDER BY quote_unit,base_asset,venue"
     ).bind(latestCaptureMs).all(),
     env.DB.prepare(
       "SELECT venue,base_asset,quote_unit,COUNT(DISTINCT captured_at_ms) AS capture_count,"+
+      "SUM(CASE WHEN latest_trade_time_ms IS NOT NULL AND "+
+      "latest_trade_time_ms>=captured_at_ms-180000 AND latest_trade_time_ms<=captured_at_ms+30000 "+
+      "THEN 1 ELSE 0 END) AS fresh_trade_capture_count,"+
       "MAX(captured_at_ms) AS latest_capture_ms FROM domestic_exchange_cross_venue_book_snapshots "+
       "WHERE captured_at_ms>=? GROUP BY venue,base_asset,quote_unit ORDER BY quote_unit,base_asset,venue"
     ).bind(cutoff).all()
