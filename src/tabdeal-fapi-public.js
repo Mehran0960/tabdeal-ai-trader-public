@@ -104,7 +104,9 @@ export function analyzeTabdealFapiBook(payload, {
       depthImbalance: null,
       quoteNotionalWalks: unavailableWalks,
       exchangeTimestamp: finite(payload?.E) && Number(payload.E) > 0 ? Number(payload.E) : null,
-      lastUpdateId: finite(payload?.lastUpdateId) ? Number(payload.lastUpdateId) : null
+      lastUpdateId: finite(payload?.lastUpdateId) ? Number(payload.lastUpdateId) : null,
+      bidLevels: bids.slice(0, 20).map(level => [level.price, level.quantity]),
+      askLevels: asks.slice(0, 20).map(level => [level.price, level.quantity])
     };
   }
 
@@ -143,6 +145,8 @@ export function analyzeTabdealFapiBook(payload, {
     quoteNotionalWalks,
     exchangeTimestamp: finite(payload?.E) && Number(payload.E) > 0 ? Number(payload.E) : null,
     lastUpdateId: finite(payload?.lastUpdateId) ? Number(payload.lastUpdateId) : null,
+    bidLevels: bids.slice(0, 20).map(level => [level.price, level.quantity]),
+    askLevels: asks.slice(0, 20).map(level => [level.price, level.quantity]),
     timestampCaveat: "FAPI depth response did not expose a usable exchange event timestamp in the inspected snapshot."
   };
 }
@@ -227,7 +231,8 @@ export async function runTabdealFapiPublicProbe({
   now = () => new Date(),
   timeoutMs = 10_000,
   maxDepthMarkets = 44,
-  rotationSlot = Math.floor(Date.now() / (15 * 60 * 1000)),
+  rotationIntervalMinutes = 15,
+  rotationSlot = Math.floor(Date.now() / (Math.max(1, Number(rotationIntervalMinutes) || 15) * 60 * 1000)),
   depthLimit = DEFAULT_DEPTH_LIMIT,
   quoteNotionals = DEFAULT_QUOTE_SAMPLES,
   concurrency = 6
@@ -252,8 +257,10 @@ export async function runTabdealFapiPublicProbe({
       const symbol = market.symbol;
       const url = base + "/depth?symbol=" + encodeURIComponent(symbol) +
         "&limit=" + encodeURIComponent(String(Math.max(5, Math.min(100, depthLimit))));
+      const requestStartedAt = Date.now();
       try {
         const payload = await requestJson(fetchImpl, url, timeoutMs);
+        const requestLatencyMs = Math.max(0, Date.now() - requestStartedAt);
         const metrics = analyzeTabdealFapiBook(payload, {symbol, quoteNotionals});
         return {
           symbol,
@@ -267,6 +274,7 @@ export async function runTabdealFapiPublicProbe({
           minimumNotional: null,
           minimumRuleStatus: "not_returned_by_fapi_exchange_info",
           feeStatus: "account_specific_fapi_fee_unverified",
+          requestLatencyMs,
           ...metrics
         };
       } catch (error) {
@@ -276,6 +284,7 @@ export async function runTabdealFapiPublicProbe({
           baseAsset: market.baseAsset ?? null,
           quoteAsset: market.quoteAsset ?? null,
           status: "unavailable",
+          requestLatencyMs: Math.max(0, Date.now() - requestStartedAt),
           error: String(error?.message ?? error),
           spreadBps: null,
           minimumQuantity: null,
@@ -318,7 +327,9 @@ export async function runTabdealFapiPublicProbe({
       rotationSlot: selection.rotationSlot,
       rotationGroupCount: selection.rotationGroupCount,
       marketsPerRotationGroup: selection.marketsPerGroup,
-      approximateMinutesForFullUniverseAt15mCadence: selection.rotationGroupCount * 15,
+      rotationIntervalMinutes: Math.max(1, Number(rotationIntervalMinutes) || 15),
+      approximateMinutesForFullUniverse: selection.rotationGroupCount *
+        Math.max(1, Number(rotationIntervalMinutes) || 15),
       symbols: marketRows.map(row => ({
         symbol: row.symbol,
         status: row.status,
