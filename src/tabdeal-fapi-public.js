@@ -83,6 +83,14 @@ export function analyzeTabdealFapiBook(payload, {
   const bids = normalizeLevels(payload?.bids, "bid");
   const asks = normalizeLevels(payload?.asks, "ask");
   if (!bids.length || !asks.length) {
+    const unavailableWalks = {};
+    for (const item of quoteNotionals) {
+      const notional = positive(item);
+      if (notional) unavailableWalks[String(notional)] = {
+        buy: {status: "unavailable", targetQuoteNotional: notional, vwap: null, slippageBps: null},
+        sell: {status: "unavailable", targetQuoteNotional: notional, vwap: null, slippageBps: null}
+      };
+    }
     return {
       symbol,
       status: "unavailable",
@@ -94,7 +102,7 @@ export function analyzeTabdealFapiBook(payload, {
       bidTop20Quote: null,
       askTop20Quote: null,
       depthImbalance: null,
-      quoteNotionalWalks: {},
+      quoteNotionalWalks: unavailableWalks,
       exchangeTimestamp: finite(payload?.E) && Number(payload.E) > 0 ? Number(payload.E) : null,
       lastUpdateId: finite(payload?.lastUpdateId) ? Number(payload.lastUpdateId) : null
     };
@@ -170,8 +178,7 @@ export function selectTabdealFapiMarkets(markets, {
 
   const groupCount = Math.max(1, Math.ceil(remaining.length / slots));
   const normalizedSlot = ((Math.floor(Number(rotationSlot) || 0) % groupCount) + groupCount) % groupCount;
-  const groupSize = Math.ceil(remaining.length / groupCount);
-  const start = normalizedSlot * groupSize;
+  const start = normalizedSlot * slots;
   const rotating = remaining.slice(start, start + slots);
   return {
     selected: [...selectedCore, ...rotating],
@@ -179,7 +186,7 @@ export function selectTabdealFapiMarkets(markets, {
     depthMarketCap: cap,
     rotationSlot: normalizedSlot,
     rotationGroupCount: groupCount,
-    marketsPerGroup: groupSize,
+    marketsPerGroup: slots,
     fullUniverseCycles: groupCount
   };
 }
