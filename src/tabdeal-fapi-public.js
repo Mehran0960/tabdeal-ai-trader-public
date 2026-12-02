@@ -198,7 +198,9 @@ async function requestJson(fetchImpl, url, timeoutMs) {
       accept: "application/json",
       "user-agent": "tabdeal-fapi-public-research/1.0"
     },
-    signal: AbortSignal.timeout(timeoutMs)
+    signal: globalThis.AbortSignal?.timeout
+      ? globalThis.AbortSignal.timeout(timeoutMs)
+      : undefined
   });
   if (!response?.ok) {
     throw new Error("http_" + (response?.status ?? "unknown"));
