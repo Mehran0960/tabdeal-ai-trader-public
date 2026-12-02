@@ -51,9 +51,9 @@ Fee data must be interpreted per account, market and tier.
 The minimum expected gross move must exceed round-trip commissions, spread, slippage/latency, partial-fill and any venue-specific execution costs with a safety margin. Maker fees only apply when an order actually rests and fills as maker; a limit price by itself does not guarantee maker treatment. Exir documents a `post_only` option, which is a research candidate only until order lifecycle and fill behavior are safely validated.
 
 Public references:
-- Nobitex fees: https://nobitex.ir/fee/
-- Exir flat-fee market notice: https://www.exir.io/
-- Exir API documentation: https://docs.exir.io/
+- Nobitex fees: https://nobitex.company/pricing/
+- Exir flat-fee market notice: https://www.exir.io/announcement/flat-fee-markets/
+- Exir API documentation: https://apidocs.exir.io/
 - Wallex API docs: https://docs.wallex.ir/
 - Bitpin API/SDK: https://github.com/bitpin-dev/bitpin-sdk
 
