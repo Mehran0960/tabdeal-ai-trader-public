@@ -4,6 +4,7 @@ import {
   buildTabdealOfficialOhlcvUrl,
   fetchTabdealOfficialOhlcv,
   normalizeTabdealOfficialOhlcvPayload,
+  parseTabdealOfficialOhlcvJson,
   resolveTabdealChartMarket,
   TABDEAL_OFFICIAL_OHLCV_INTERVALS,
   TABDEAL_OFFICIAL_OHLCV_PROFILES,
@@ -201,7 +202,7 @@ test("fetcher uses only public GET and attaches an auditable status", async () =
       calls.push({url: String(url), options});
       return {
         ok: true, status: 200,
-        json: async () => ({data: [row(9000)]})
+        text: async () => JSON.stringify({data: [row(9000)]})
       };
     }
   });
@@ -229,4 +230,57 @@ test("research collection profiles include intraday and multi-horizon native Tab
   assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "15").lookbackDays, 90);
   assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "240").lookbackDays, 202);
   assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "1D").lookbackDays, 402);
+});
+
+test("preserves exact decimal lexemes from JSON without IEEE-754 rounding", () => {
+  const raw = '{"chart_enabled":true,"data":[{"time":1234567890,"open":60000.12345678901234567890,"high":60000.12345678901234567892,"low":60000.12345678901234567889,"close":60000.12345678901234567891,"volume":0.000000000000000000123456}],"label":"literal 123:456"}';
+  const parsed = parseTabdealOfficialOhlcvJson(raw);
+  assert.equal(parsed.data[0].time, "1234567890");
+  assert.equal(parsed.data[0].open, "60000.12345678901234567890");
+  assert.equal(parsed.data[0].volume, "0.000000000000000000123456");
+  assert.equal(parsed.label, "literal 123:456");
+});
+
+test("validates and stores high-precision OHLCV values using exact decimal comparisons", () => {
+  const result = normalizeTabdealOfficialOhlcvPayload({
+    data: [row(9000, {
+      open: "60000.12345678901234567890",
+      high: "60000.12345678901234567892",
+      low: "60000.12345678901234567889",
+      close: "60000.12345678901234567891",
+      volume: "0.000000000000000000123456"
+    })]
+  }, {
+    symbol: "BTCUSDT", chartSymbol: "BTC_USDT",
+    baseAsset: "BTC", quoteAsset: "USDT", quoteUnit: "USDT",
+    resolution: "1", capturedAtMs: 10_000_000
+  });
+  assert.equal(result.candles.length, 1);
+  assert.equal(result.candles[0].open, "60000.12345678901234567890");
+  assert.equal(result.candles[0].close, "60000.12345678901234567891");
+  assert.equal(result.candles[0].volume, "0.000000000000000000123456");
+
+  assert.throws(() => normalizeTabdealOfficialOhlcvPayload({
+    data: [row(9000, {
+      open: "60000.12345678901234567890",
+      high: "60000.12345678901234567890",
+      low: "60000.12345678901234567880",
+      close: "60000.12345678901234567891",
+      volume: "0.000000000000000000123456"
+    })]
+  }, {
+    symbol: "BTCUSDT", chartSymbol: "BTC_USDT",
+    baseAsset: "BTC", quoteAsset: "USDT", quoteUnit: "USDT",
+    resolution: "1", capturedAtMs: 10_000_000
+  }), /ohlc_relationship_invalid/);
+});
+
+test("rejects empty or non-decimal raw OHLCV strings instead of coercing them to zero", () => {
+  assert.throws(() => normalizeTabdealOfficialOhlcvPayload({
+    data: [row(9000, {open: "", volume: " "})]
+  }, {
+    symbol: "BTCUSDT", chartSymbol: "BTC_USDT",
+    baseAsset: "BTC", quoteAsset: "USDT", quoteUnit: "USDT",
+    resolution: "1", capturedAtMs: 10_000_000
+  }), /row_fields_invalid/);
 });
