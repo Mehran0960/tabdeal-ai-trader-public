@@ -41,7 +41,7 @@ At this cadence, each Bitpin and Nobitex order-book/trade endpoint is called onc
 - `GET /health`: worker route and stored-row health.
 - `GET /summary?hours=24`: venue/pair aggregates over 1–168 hours.
 
-The fetch handler exposes no collection or order-trigger route. Collection runs only from the Cloudflare Cron trigger.
+The fetch handler exposes no collection or order-trigger route. Collection runs from the Cloudflare Cron trigger and a rate-limited read-only /collect trigger used by a five-minute GitHub Actions fallback. A D1 atomic cooldown lock permits at most one collection every four minutes, even if both triggers arrive together.
 
 ## Interpretation and promotion boundary
 
