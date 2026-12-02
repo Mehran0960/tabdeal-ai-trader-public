@@ -112,6 +112,18 @@ test("parses the actual live FAPI trade shape with sequence, amount, updated, si
   assert.equal(result.trade.orderId, null);
 });
 
+test("builds stable but non-colliding identities when live sequence numbers repeat", () => {
+  const base = {price:"100",updated:"2026-12-02 21:06:09.645000+00:00",sequence:59011324928,side_name:"Sell",symbol:"BTC_USDT"};
+  const first = parseTabdealFapiBroadcastTrade(JSON.stringify({trade:{...base,amount:"0.1"}}), "BTC_USDT", receivedAtMs);
+  const same = parseTabdealFapiBroadcastTrade(JSON.stringify({trade:{...base,amount:"0.1"}}), "BTC_USDT", receivedAtMs);
+  const second = parseTabdealFapiBroadcastTrade(JSON.stringify({trade:{...base,amount:"0.2"}}), "BTC_USDT", receivedAtMs);
+  assert.equal(first.status, "trade");
+  assert.equal(same.status, "trade");
+  assert.equal(second.status, "trade");
+  assert.equal(first.trade.dedupeKey, same.trade.dedupeKey);
+  assert.notEqual(first.trade.dedupeKey, second.trade.dedupeKey);
+});
+
 test("keeps live reported side separate from legacy taker-volume assumptions", () => {
   const parsed = [
     {symbol:"BTC_USDT",id:"100:1800000000100:100:0.1:BUY",sequence:"100",timeMs:1_800_000_000_100,price:"100",qty:"0.1",quoteQty:"10",buyer:null,maker:null,reportedSide:"BUY"},
