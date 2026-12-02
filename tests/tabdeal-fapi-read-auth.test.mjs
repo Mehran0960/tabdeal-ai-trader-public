@@ -138,6 +138,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.balanceRead.usdtAvailableBalanceStatus,"positive");
   assert.equal(report.positionsRead.openPositionCount,0);
   assert.equal(report.leverageRead.symbolFormat,"COMPACT");
+  assert.deepEqual(report.leverageRead.symbolFormatProbes.map(x=>x.symbol),["BTCUSDT","BTC_USDT"]);
   assert.equal(report.leverageRead.symbolFormatProbes.length,2);
   assert.equal(report.leverageRead.allCoreSymbolsVerified,true);
   assert.equal(report.leverageRead.symbols.length,8);
@@ -149,6 +150,11 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.recentTradeHistory.queryWindow,"exchange_default");
   assert.equal(report.accountRead.schema.rootFieldNames.includes("assets"),true);
   assert.equal(report.balanceRead.schema.rowCount,1);
+  assert.equal(report.recentTradeHistory.symbols[0].status,"read");
+  assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/userTrades"))
+    .url.searchParams.has("startTime"),false);
+  assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/income"))
+    .url.searchParams.has("startTime"),false);
   assert.equal(report.executionReadiness.liveExecutionAllowed,false);
   assert.equal(report.safety.ordersSubmitted,false);
   assert.equal(report.safety.leverageChanged,false);
@@ -188,6 +194,7 @@ test("selects the underscore symbol format only when the compact format is rejec
   });
   assert.equal(report.leverageRead.symbolFormat,"UNDERSCORE");
   assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorClass,"symbol_or_market_rejected");
+  assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorCode,1208);
   assert.equal(report.leverageRead.allCoreSymbolsVerified,true);
   assert.ok(requestedSymbols.includes("BTC_USDT"));
   assert.ok(requestedSymbols.includes("ETH_USDT"));
@@ -217,6 +224,7 @@ test("does not fan out symbol-specific private reads when neither FAPI symbol fo
   });
   assert.equal(symbolSpecificCalls,2);
   assert.equal(report.leverageRead.symbolFormat,"NOT_VERIFIED");
+  assert.equal(report.leverageRead.symbolFormatProbes.every(x=>x.apiErrorClass==="symbol_or_market_rejected"),true);
   assert.equal(report.leverageRead.symbols.length,0);
   assert.ok(report.blockers.includes("private_fapi_symbol_format_not_verified"));
   assert.equal(report.executionReadiness.liveExecutionAllowed,false);
