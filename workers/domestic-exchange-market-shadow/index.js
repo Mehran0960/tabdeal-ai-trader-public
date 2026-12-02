@@ -148,7 +148,11 @@ function unwrapBook(venue,payload) {
   return value;
 }
 
-export function nobitexStatsKey(quote) {\n  return quote==="RIAL"?"btc-rls":"btc-usdt";\n}\n\nexport function statusForMarket(definition,payloads) {
+export function nobitexStatsKey(quote) {
+  return quote==="RIAL"?"btc-rls":"btc-usdt";
+}
+
+export function statusForMarket(definition,payloads) {
   const payload=bodyOf(payloads[definition.marketKey]?.payload);
   if (!payloads[definition.marketKey]?.ok || !payload) return "unknown";
   if (definition.venue==="EXIR") {
