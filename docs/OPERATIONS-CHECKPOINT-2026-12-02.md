@@ -188,3 +188,28 @@ The dual-market Paper portfolio still has zero completed trades, no open positio
 The latest candidates remain explicitly blocked from live execution by unqualified strategy families, unverified local book delta/recovery semantics, missing durable multi-market order lifecycle, and the absence of reconciled read-only account balances inside the opportunity engine. No live orders, cancellations, transfers, withdrawals, balance mutations, or permission changes were made in this follow-up.
 
 **Decision:** keep Shadow/Paper running with all thresholds unchanged. Do not force an entry, lower activity/spread gates, or enable live trading to manufacture an operational trade. Continue collecting prospective local data until the higher timeframes warm, then rerun point-in-time and untouched out-of-sample validation. A Paper trade should occur only after every existing eligibility gate passes; a live trade additionally requires all execution blockers to be closed.
+
+
+## Prospective data quality follow-up (06:02 UTC)
+
+### Signal markout update
+
+A read-only D1 aggregate at approximately 05:52 UTC contained 535 opportunity signal rows. Across the resolved forward price-observation horizons, there were zero net-positive observations at 5m, 15m or 60m. The aggregate mean net markouts were approximately -135.66 bps (5m), -136.81 bps (15m) and -135.27 bps (60m). These are not exchange fills, realized PnL or independent statistical observations; signals may overlap in time and symbol. They nevertheless provide no support for promoting the current short-horizon families.
+
+### Reconstructing missing ETHUSDT 1h context from local data
+
+The runtime had persisted 1m Tabdeal-local trade-derived candles but only a short 1h table history. A bounded historical repair was performed for ETHUSDT only, using the existing local 1m D1 rows:
+
+- Source: 4,602 persisted Tabdeal-local 1m rows covering 2026-11-29 00:00 UTC through the last fully closed hour at 2026-12-02 06:00 UTC.
+- Validation: each reconstructed hour required exactly 60 closed consecutive minutes, aligned to the UTC hour, one continuity epoch, valid OHLC ranges, explicit complete/no-trade minute semantics, positive traded-minute and total trade counts, positive summed base/quote volumes, and valid source update timestamps.
+- Outcome: 72 consecutive valid 1h candles from 2026-11-29 06:00 UTC through 2026-12-02 06:00 UTC; 53 missing rows inserted, 2 incomplete hour windows rejected, 0 invalid complete groups, and 0 all-no-trade groups.
+- Each reconstructed row's created_at_ms is the maximum updated_at_ms across its 60 source minutes, preserving the conservative time at which its source data became available. No external-venue prices, fabricated candles or account data were used.
+- The repair affected only the ETHUSDT 1h research-history table. It did not alter 1m sources, 4h/1d history, opportunity thresholds, paper risk, trading permissions, account balances or Worker code.
+
+This reconstruction is current-regime/history context only. Because some original 1m rows were captured after their minute close, reconstructed 1h rows must not be used as if they were all available at their historical candle close in backtests or point-in-time strategy validation. The separate prospective local validation clock remains governed by actual source update timestamps.
+
+The latest opportunity snapshot available at 06:00:23 UTC preceded this repair and therefore still reported 0/9 markets ready on 1h; it must not be cited as evidence that the repair failed. The next scheduled opportunity scan is the first valid check of runtime adoption. Paper promotion and live trading remain blocked independently by after-cost strategy results and execution-readiness gates.
+
+### Execution boundary
+
+The dual-market Paper portfolio remained at zero completed trades, zero realized/unrealized PnL and no open position at the last inspected snapshot. No exchange order, cancellation, transfer, withdrawal or fund movement occurred. Keep live execution disabled and all entry-quality thresholds unchanged.
