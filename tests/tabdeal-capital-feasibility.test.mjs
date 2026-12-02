@@ -23,7 +23,7 @@ test("USDT microcapital cannot meet the one-dollar minimum under the 20% exposur
   assert.equal(usdt.status,"checked");
   assert.equal(usdt.spotFreeQuote,1.98752008);
   assert.equal(usdt.maximumGrossExposure,0.39750402);
-  assert.equal(usdt.minimumActiveSpotOrder.notional,1);
+  assert.equal(usdt.lowestActiveSpotMinNotionalFilter.notional,1);
   assert.equal(usdt.capitalFeasibleForExchangeMinimum,false);
   assert.equal(usdt.minimumEquityRequiredAtCurrentExposureLimit,5);
   assert.equal(usdt.additionalQuoteEquityRequired,3.01247992);
@@ -43,8 +43,8 @@ test("IRT is kept in Toman and the 50,000 minimum exceeds the 20% exposure cap",
   assert.equal(irt.quoteUnit,"TOMAN");
   assert.equal(irt.spotFreeQuote,99985.51947251);
   assert.equal(irt.maximumGrossExposure,19997.1038945);
-  assert.equal(irt.minimumActiveSpotOrder.notional,50000);
-  assert.equal(irt.minimumActiveSpotOrder.sampleSymbols.length,2);
+  assert.equal(irt.lowestActiveSpotMinNotionalFilter.notional,50000);
+  assert.equal(irt.lowestActiveSpotMinNotionalFilter.sampleSymbols.length,2);
   assert.equal(irt.capitalFeasibleForExchangeMinimum,false);
   assert.equal(irt.minimumEquityRequiredAtCurrentExposureLimit,250000);
   assert.equal(irt.additionalQuoteEquityRequired,150014.48052749);
@@ -65,8 +65,8 @@ test("ignores inactive and non-Spot markets when determining exchange minimum",(
       market("BTCUSDT","USDT","1")
     ]
   });
-  assert.equal(result.assets.USDT.minimumActiveSpotOrder.notional,1);
-  assert.deepEqual(result.assets.USDT.minimumActiveSpotOrder.sampleSymbols,["BTCUSDT"]);
+  assert.equal(result.assets.USDT.lowestActiveSpotMinNotionalFilter.notional,1);
+  assert.deepEqual(result.assets.USDT.lowestActiveSpotMinNotionalFilter.sampleSymbols,["BTCUSDT"]);
   assert.equal(result.assets.USDT.capitalFeasibleForExchangeMinimum,true);
   assert.equal(result.assets.USDT.reason,"minimum_exchange_order_fits_capital_only");
   assert.equal(result.assets.USDT.tradeApproved,false);
@@ -106,4 +106,19 @@ test("never combines USDT and IRT balances and never treats the funding view as 
   assert.equal(result.assets.USDT.spotFreeQuote,2);
   assert.equal(result.assets.IRT.spotFreeQuote,100000);
   assert.equal(TABDEAL_MICROCAPITAL_FEASIBILITY_POLICY.maxGrossExposurePctEquity,20);
+});
+
+
+test("a verified zero Spot balance is reported as infeasible rather than unavailable",()=>{
+  const result=assessTabdealMicroCapitalFeasibility({
+    nowMs:Date.parse("2026-12-02T01:00:00Z"),
+    spotBalances:{USDT:{status:"verified",free:"0"}},
+    exchangeInfo:[market("BTCUSDT","USDT","1")]
+  });
+  const usdt=result.assets.USDT;
+  assert.equal(usdt.status,"checked");
+  assert.equal(usdt.spotFreeQuote,0);
+  assert.equal(usdt.maximumGrossExposure,0);
+  assert.equal(usdt.capitalFeasibleForExchangeMinimum,false);
+  assert.equal(usdt.additionalQuoteEquityRequired,5);
 });
