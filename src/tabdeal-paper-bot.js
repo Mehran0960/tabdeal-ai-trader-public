@@ -335,7 +335,7 @@ export function createTabdealPaperBotState({initialCapitalUsdt = TABDEAL_PAPER_B
   };
 }
 
-export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()} = {}) {
+export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now(), allowNewEntries = true} = {}) {
   if (!Number.isSafeInteger(nowMs) || !Array.isArray(signals)) fail("paper_bot_tick_input_invalid");
   const current = state === undefined || state === null
     ? createTabdealPaperBotState({nowMs})
@@ -478,6 +478,26 @@ export function evaluateTabdealPaperBotTick({state, signals, nowMs = Date.now()}
     reason: current.haltReason || "paper_bot_kill_switch_active", risk,
     liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
   };
+
+  // Legacy USDT Paper ledger is now monitor-only. Preserve management of any
+  // historical open position above, but never allocate another virtual entry
+  // while the dual-market portfolio is the single authoritative Paper book.
+  if (allowNewEntries !== true) {
+    for (const input of normalized) {
+      const candleOpenMs = Number(input.candle?.minuteOpenMs);
+      if (Number.isSafeInteger(candleOpenMs) && candleOpenMs > 0) {
+        current.lastProcessedCandleBySymbol[input.symbol] = Math.max(
+          candleOpenMs, Number(current.lastProcessedCandleBySymbol[input.symbol] || 0)
+        );
+      }
+    }
+    current.lastRunAtMs = nowMs;
+    return {
+      state: current, events, changed: true, action: "WAIT",
+      reason: "paper_bot_new_entries_disabled_authoritative_dual_market_portfolio",
+      risk, liveTradingEnabled: false, exchangeOrdersCreated: 0, fundsMoved: false
+    };
+  }
 
   const candidates = [];
   const rejectedEntryReasons = [];
