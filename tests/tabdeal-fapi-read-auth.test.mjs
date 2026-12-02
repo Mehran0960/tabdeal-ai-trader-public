@@ -52,6 +52,11 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
   assert.equal(openOrdersRequest.method,"GET");
   assert.equal(new URL(openOrdersRequest.url).pathname,"/r/fapi/v1/openOrders");
   assert.equal(new URL(openOrdersRequest.url).searchParams.get("limit"),"100");
+  const dynamicMarketOpenOrdersRequest = buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/openOrders",
+    params:{symbol:"LINK_USDT",limit:100},timestamp:fixedTime
+  });
+  assert.equal(new URL(dynamicMarketOpenOrdersRequest.url).searchParams.get("symbol"),"LINK_USDT");
   assert.throws(() => buildTabdealSignedFapiReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/v1/openOrders",
     params:{limit:101},timestamp:fixedTime
@@ -127,9 +132,19 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     calls.push({url:parsed,options});
     assert.equal(options.method,"GET");
     assert.equal(options.redirect,"error");
-    assert.ok(options.headers["X-MBX-APIKEY"]);
     let body;
-    if(parsed.pathname.endsWith("/v3/account")){
+    if(parsed.pathname.endsWith("/v1/exchangeInfo")){
+      assert.equal(options.headers["X-MBX-APIKEY"],undefined);
+      body={symbols:[
+        ...TABDEAL_FAPI_AUDIT_SYMBOLS.map(symbol=>({
+          symbol,baseAsset:symbol.slice(0,-4),quoteAsset:"USDT",status:"TRADING"
+        })),
+        {symbol:"LINKUSDT",baseAsset:"LINK",quoteAsset:"USDT",status:"TRADING"},
+        {symbol:"BTCIRT",baseAsset:"BTC",quoteAsset:"IRT",status:"TRADING"},
+        {symbol:"NEWUSDT",baseAsset:"NEW",quoteAsset:"USDT",status:"BREAK"}
+      ]};
+    } else if(parsed.pathname.endsWith("/v3/account")){
+      assert.ok(options.headers["X-MBX-APIKEY"]);
       body={canTrade:true,canDeposit:true,canWithdraw:true,assets:[{
         asset:"USDT",walletBalance:"12.3456",availableBalance:"10.5",
         marginBalance:"11.9",crossWalletBalance:"12.3456"
@@ -151,7 +166,8 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
         {tranId:3,asset:"USDT",amount:"50.0",type:2,status:"PENDING",timestamp:fixedTime-500}
       ];
     } else if(parsed.pathname.endsWith("/v1/openOrders")){
-      body=[];
+      body=parsed.searchParams.get("symbol")==="LINK_USDT"
+        ?[{status:"NEW"}]:[];
     } else if(parsed.pathname.endsWith("/v1/leverage")){
       body={symbol:parsed.searchParams.get("symbol"),leverage:10};
     } else if(parsed.pathname.endsWith("/v1/userTrades")){
@@ -166,12 +182,12 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     apiKey:"test-key",apiSecret:"test-secret",fetchImpl,nowMs:fixedTime
   });
 
-  assert.equal(calls.length,6+TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.length+
-    TABDEAL_FAPI_AUDIT_SYMBOLS.length+
-    (TABDEAL_FAPI_AUDIT_SYMBOLS.length-1)+TABDEAL_FAPI_AUDIT_SYMBOLS.length);
+  assert.equal(calls.length,32,JSON.stringify(calls.map(call=>call.url.pathname)));
   assert.ok(calls.every(call=>call.options.method==="GET"));
-  assert.ok(calls.every(call=>call.url.pathname.startsWith("/r/fapi/")));
-  assert.ok(calls.every(call=>call.url.searchParams.has("signature")));
+  const privateCalls=calls.filter(call=>!call.url.pathname.endsWith("/v1/exchangeInfo"));
+  assert.ok(privateCalls.every(call=>call.url.pathname.startsWith("/r/fapi/")));
+  assert.ok(privateCalls.every(call=>call.url.searchParams.has("signature")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/exchangeInfo")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/account")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/balance")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/positionRisk")));
@@ -193,11 +209,15 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.balanceRead.usdtAvailableBalanceStatus,"positive");
   assert.equal(report.positionsRead.openPositionCount,0);
   assert.equal(report.openOrdersRead.status,"read");
-  assert.equal(report.openOrdersRead.openOrderCount,0);
-  assert.equal(report.openOrdersRead.symbols.length,TABDEAL_FAPI_AUDIT_SYMBOLS.length);
-  assert.ok(report.openOrdersRead.symbols.every(row=>
-    row.status==="read"&&row.openOrderCount===0
-  ));
+  assert.equal(report.openOrdersRead.marketUniverseStatus,"read");
+  assert.equal(report.openOrdersRead.activeUsdtMarketCount,TABDEAL_FAPI_AUDIT_SYMBOLS.length+1);
+  assert.equal(report.openOrdersRead.queriedSymbolCount,TABDEAL_FAPI_AUDIT_SYMBOLS.length+1);
+  assert.equal(report.openOrdersRead.verifiedSymbolCount,TABDEAL_FAPI_AUDIT_SYMBOLS.length+1);
+  assert.equal(report.openOrdersRead.failedSymbolCount,0);
+  assert.equal(report.openOrdersRead.openOrderCount,1);
+  assert.deepEqual(report.openOrdersRead.symbolsWithOpenOrders,[{
+    symbol:"LINK_USDT",openOrderCount:1,statusCounts:[{status:"NEW",count:1}]
+  }]);
   assert.equal(report.leverageRead.symbolFormat,"COMPACT");
   assert.deepEqual(report.leverageRead.symbolFormatProbes.map(x=>x.symbol),["BTCUSDT","BTC_USDT"]);
   assert.equal(report.leverageRead.symbolFormatProbes.length,2);
