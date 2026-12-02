@@ -4,7 +4,8 @@ import {createHmac} from "node:crypto";
 import {
   buildTabdealSignedFapiReadRequest,
   runTabdealFapiReadOnlyAudit,
-  TABDEAL_FAPI_AUDIT_SYMBOLS
+  TABDEAL_FAPI_AUDIT_SYMBOLS,
+  TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS
 } from "../src/tabdeal-fapi-read-auth.js";
 
 const fixedTime = 1_800_000_000_000;
@@ -44,6 +45,12 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
     apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
     params:{symbol:"BTC_IRT"},timestamp:fixedTime
   }),/symbol_not_allowlisted/);
+  const underscoreVariant = buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
+    params:{symbol:"BTC_USDT"},timestamp:fixedTime
+  });
+  assert.equal(new URL(underscoreVariant.url).searchParams.get("symbol"),"BTC_USDT");
+  assert.ok(TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.includes("BTC_USDT"));
   assert.throws(() => buildTabdealSignedFapiReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
     params:{symbol:"BTCUSDT",leverage:100},timestamp:fixedTime
@@ -113,7 +120,8 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     apiKey:"test-key",apiSecret:"test-secret",fetchImpl,nowMs:fixedTime
   });
 
-  assert.equal(calls.length,4+TABDEAL_FAPI_AUDIT_SYMBOLS.length*2);
+  assert.equal(calls.length,4+TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.length+
+    (TABDEAL_FAPI_AUDIT_SYMBOLS.length-1)+TABDEAL_FAPI_AUDIT_SYMBOLS.length);
   assert.ok(calls.every(call=>call.options.method==="GET"));
   assert.ok(calls.every(call=>call.url.pathname.startsWith("/r/fapi/")));
   assert.ok(calls.every(call=>call.url.searchParams.has("signature")));
@@ -129,6 +137,8 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.balanceRead.usdtAssetStatus,"present");
   assert.equal(report.balanceRead.usdtAvailableBalanceStatus,"positive");
   assert.equal(report.positionsRead.openPositionCount,0);
+  assert.equal(report.leverageRead.symbolFormat,"COMPACT");
+  assert.equal(report.leverageRead.symbolFormatProbes.length,2);
   assert.equal(report.leverageRead.allCoreSymbolsVerified,true);
   assert.equal(report.leverageRead.symbols.length,8);
   assert.equal(report.recentTradeHistory.symbols[0].feeSamples,2);
@@ -136,6 +146,9 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.recentTradeHistory.symbols[0].effectiveMakerFeeBps,2);
   assert.equal(report.recentTradeHistory.symbols[0].effectiveTakerFeeBps,10);
   assert.equal(report.incomeHistory.incomeTypes.length,2);
+  assert.equal(report.recentTradeHistory.queryWindow,"exchange_default");
+  assert.equal(report.accountRead.schema.rootFieldNames.includes("assets"),true);
+  assert.equal(report.balanceRead.schema.rowCount,1);
   assert.equal(report.executionReadiness.liveExecutionAllowed,false);
   assert.equal(report.safety.ordersSubmitted,false);
   assert.equal(report.safety.leverageChanged,false);
@@ -145,6 +158,68 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     assert.equal(serialized.includes(secret),false,"sensitive value leaked: "+secret);
   }
   assert.equal(serialized.includes("signature"),false);
+});
+
+test("selects the underscore symbol format only when the compact format is rejected",async()=>{
+  const requestedSymbols=[];
+  const report=await runTabdealFapiReadOnlyAudit({
+    apiKey:"test-key",apiSecret:"test-secret",nowMs:fixedTime,
+    fetchImpl:async url=>{
+      const parsed=new URL(url);
+      const path=parsed.pathname;
+      const symbol=parsed.searchParams.get("symbol");
+      if(path.endsWith("/v3/account")) return {ok:true,status:200,text:async()=>JSON.stringify({canTrade:true,assets:[]})};
+      if(path.endsWith("/v3/balance")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v3/positionRisk")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/income")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/leverage")){
+        requestedSymbols.push(symbol);
+        if(symbol==="BTCUSDT") return {
+          ok:false,status:400,text:async()=>JSON.stringify({code:1208,msg:"Symbol not found"})
+        };
+        return {ok:true,status:200,text:async()=>JSON.stringify({symbol,leverage:8})};
+      }
+      if(path.endsWith("/v1/userTrades")) {
+        requestedSymbols.push(symbol);
+        return {ok:true,status:200,text:async()=>"[]"};
+      }
+      throw new Error("unexpected_endpoint");
+    }
+  });
+  assert.equal(report.leverageRead.symbolFormat,"UNDERSCORE");
+  assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorClass,"symbol_or_market_rejected");
+  assert.equal(report.leverageRead.allCoreSymbolsVerified,true);
+  assert.ok(requestedSymbols.includes("BTC_USDT"));
+  assert.ok(requestedSymbols.includes("ETH_USDT"));
+  assert.equal(requestedSymbols.includes("ETHUSDT"),false);
+});
+
+test("does not fan out symbol-specific private reads when neither FAPI symbol format is accepted",async()=>{
+  let symbolSpecificCalls=0;
+  const report=await runTabdealFapiReadOnlyAudit({
+    apiKey:"test-key",apiSecret:"test-secret",nowMs:fixedTime,
+    fetchImpl:async url=>{
+      const parsed=new URL(url),path=parsed.pathname;
+      if(path.endsWith("/v3/account")) return {ok:true,status:200,text:async()=>JSON.stringify({canTrade:true})};
+      if(path.endsWith("/v3/balance")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v3/positionRisk")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/income")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/leverage")) {
+        symbolSpecificCalls++;
+        return {ok:false,status:400,text:async()=>JSON.stringify({code:1208,msg:"Unsupported symbol"})};
+      }
+      if(path.endsWith("/v1/userTrades")) {
+        symbolSpecificCalls++;
+        return {ok:true,status:200,text:async()=>"[]"};
+      }
+      throw new Error("unexpected_endpoint");
+    }
+  });
+  assert.equal(symbolSpecificCalls,2);
+  assert.equal(report.leverageRead.symbolFormat,"NOT_VERIFIED");
+  assert.equal(report.leverageRead.symbols.length,0);
+  assert.ok(report.blockers.includes("private_fapi_symbol_format_not_verified"));
+  assert.equal(report.executionReadiness.liveExecutionAllowed,false);
 });
 
 test("fails closed when any required private read returns an HTTP error",async()=>{
