@@ -9,8 +9,6 @@ on:
       - "src/international-market-history.js"
       - "scripts/append-international-market-history.mjs"
       - "tests/relative-asset-rotation.test.mjs"
-  schedule:
-    - cron: "10 */4 * * *"
   workflow_dispatch:
 
 permissions:
