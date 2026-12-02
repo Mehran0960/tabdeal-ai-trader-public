@@ -117,6 +117,16 @@ test("probe uses only unauthenticated GET requests and summarizes current pair r
   assert.equal(report.providers[1].spot.referenceQuantityMeetsKnownMinimum, false);
   assert.equal(report.providers[1].otc.referenceQuantityMeetsKnownMinimum, false);
   assert.equal(report.providers[2].referenceQuantityMeetsKnownMinimum, true);
+  const bitpin = report.providers.filter(row => row.provider === "Bitpin");
+  const nobitex = report.providers.filter(row => row.provider === "Nobitex");
+  assert.equal(bitpin.length, 2);
+  assert.equal(bitpin[0].marketListed, true);
+  assert.equal(bitpin[0].book.canFillReferenceQuantity, true);
+  assert.equal(bitpin[1].quoteUnit, "TOMAN");
+  assert.equal(nobitex.length, 2);
+  assert.equal(nobitex[0].book.canFillReferenceQuantity, true);
+  assert.equal(nobitex[1].quoteUnit, "RIAL");
+  assert.ok(nobitex[1].book.estimatedGrossToman > 0);
 });
 
 test("provider outages are represented as unknown rather than as tradable", async () => {
