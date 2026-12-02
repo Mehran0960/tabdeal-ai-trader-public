@@ -268,3 +268,68 @@ The CI workflow runs both `npm run check` and `npm test`. The latest inspected m
 - Price markouts are not fills or realized trading PnL.
 - The tournament's OOS result is a research screen, not proof of future profitability; its market data and retrospective selection limitations are stated above.
 - This is an operational snapshot. Re-read the live readiness and Paper routes before any release decision.
+
+
+---
+
+## Post-deployment addendum — 2026-12-02 14:52 UTC
+
+### Main-branch changes and deployed Worker
+
+The following changes were merged into `main`:
+
+- PR #229: readiness now explicitly gates on the active dual-market Paper ledger.
+- PR #228: this operational audit and release roadmap.
+- PR #230: the dual-market USDT/Toman Paper ledger is the sole Paper entry authority; legacy USDT and IRT ledgers are monitor-only; a read-only consolidated portfolio endpoint was added.
+
+Main-branch CI for merge commit `f74c13f79dd33e92e377a457c7a8400e5fe02c14` completed successfully. The PR #230 head also passed the full test suite: **637 passed, 0 failed**.
+
+Cloudflare Worker `tabdeal-mvp-shadow` was then deployed as version **85** (`03b1484a-853e-4f7e-b7f1-90ae66049eac`) at **14:45:45 UTC**, with 100% of production traffic assigned to that version.
+
+Post-deployment verification confirmed:
+
+- The one-minute cron remains `*/1 * * * *`.
+- D1 binding `DB` still points to `d97de02c-127c-41f8-b20f-43a7425d794e`.
+- The three existing Secret bindings remain attached by name and type. Secret values were not read.
+- Worker observability, compatibility date, and usage model remain unchanged.
+- Four scheduled invocations on version 85 (14:47–14:50 UTC) completed with outcome `ok`.
+
+### New read-only production endpoint
+
+`GET /market-data/portfolio` returned HTTP 200 on the deployed Worker.
+
+The response reports:
+
+- `tabdeal-dual-market-paper-v1` as the active authoritative Paper ledger.
+- USDT and TOMAN wallets as separate quote-unit accounts.
+- Legacy USDT and IRT ledgers as monitor-only, with new entries disabled.
+- No open positions in any of the three ledgers at the time checked.
+- `actualExchangeBalancesRead: false`, `liveTradingEnabled: false`, `exchangeOrdersCreated: 0`, and `fundsMoved: false`.
+
+The primary Paper wallet's virtual seed is 100 USDT and 30,000,000 Toman. Its latest observed state had one completed losing Paper trade, no open position, and approximately -0.5264 USDT-equivalent realized PnL. These are simulation values only; they are not the owner's exchange balance or realized live PnL.
+
+### Live readiness remains blocked
+
+The deployed `/market-data/readiness` endpoint still returns `overallStatus: "blocked"` and `decision: "WAIT"`.
+
+Passed gates: persistent legacy USDT Paper state, independent Toman Paper lifecycle, and the fresh dual-market Paper ledger.
+
+Remaining blockers:
+
+1. No strategy family passed the latest after-cost qualification tournament.
+2. The slow-trend history gate has only 4 contiguous local 4h candles against the 1,200 required.
+3. Order-book snapshot/delta/recovery semantics are not execution-grade.
+4. Durable live-order submit/fill/cancel/replace/restart reconciliation is not verified.
+5. Fresh free quote balances have not been verified for allocation.
+
+Live trading, account writes, and transfers remain disabled.
+
+### Current opportunity scan
+
+The 14:50 UTC dual-market scan evaluated 8 markets, found 0 ranked candidates and 0 Paper-eligible entries, and updated 3 forward markouts. It did not create an order or move funds. The existing Paper ledger continues to wait rather than manufacture a trade.
+
+### Outstanding market-universe freshness issue
+
+The dynamic Tabdeal watchlist was generated at 06:10:17 UTC and expired at 14:10:17 UTC. The latest Worker refresh attempts returned `tabdeal_dynamic_watchlist_stale_or_invalid_time`, so the runtime safely fell back to the six core symbols.
+
+The collector's latest successful GitHub Actions run was `46821929205` at 06:05–06:10 UTC. No later successful dynamic-universe refresh was observed during this review. The strict stale-data gate was not relaxed. Restoring fresh broad-universe discovery is the next operational task; until then the runtime must not claim that the full 499-market universe is being actively evaluated for Paper entries.
