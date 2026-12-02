@@ -228,3 +228,21 @@ The most recent read-only account audit recorded Maker and Taker commissions at 
 References: official Tabdeal API documentation, Spot order submission / parameter schema and Spot account information example. The account audit result is specific to this account and is separate from the documentation's illustrative account response.
 
 This finding does not change order code, order permissions, risk limits, or the live-trading kill switch.
+
+
+## Runtime confirmation after ETHUSDT 1h repair (06:05 UTC)
+
+The first scheduled dual-market scan after the strict 1h repair consumed the reconstructed history successfully:
+
+- Snapshot: `dual-market-v1:5987305`, generated 2026-12-02 06:05:19.768 UTC.
+- 9 markets evaluated; 0 ranked candidates; 0 Paper-eligible candidates.
+- 1h coverage improved to 1 ready market of 9. ETHUSDT was `ready` with 72 consecutive bars against the 50-bar requirement; its 1h regime was `transition` / neutral, not directional confirmation.
+- 4h and 1d remained insufficient for all 9 markets. Their history requirements were not relaxed.
+- The dual-market Paper state updated with this snapshot: 0 completed trades, 0 realized/unrealized PnL, no open position, and `no_eligible_paper_candidate`.
+- Execution remained Paper-only: live trading disabled, automatic live trading disabled, zero exchange orders and no funds moved.
+
+This confirms the local repair reached the production opportunity evaluator. It improves the quality of current ETHUSDT regime context; it does not create a strategy edge, backtest result, eligible entry or live authorization.
+
+### Forward markout update
+
+A later read-only aggregate contained 538 opportunity signal records. It had 489 resolved 5m markouts, 455 resolved 15m markouts and 439 resolved 60m markouts. There were zero net-positive outcomes in each resolved horizon; average net markouts were -135.66 bps (5m), -136.89 bps (15m) and -136.02 bps (60m). Signals may overlap in time and symbol, and markouts are future price observations rather than fills or realized PnL. Treat these as adverse diagnostic evidence, not an independent-trade statistical sample.
