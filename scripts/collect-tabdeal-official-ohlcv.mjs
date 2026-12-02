@@ -36,8 +36,8 @@ function candleKey(candle) {
   ].join("|");
 }
 
-function monthFor(openTimeMs) {
-  return new Date(openTimeMs).toISOString().slice(0, 7);
+function dayFor(openTimeMs) {
+  return new Date(openTimeMs).toISOString().slice(0, 10);
 }
 
 function sleep(ms) {
@@ -78,12 +78,12 @@ function activeMarketMap(payload, symbols) {
   return output;
 }
 
-async function readArchiveState(historyDir) {
+export async function readArchiveState(historyDir) {
   const current = new Map();
   const files = [];
   try {
     files.push(...(await readdir(historyDir))
-      .filter(name => /^\d{4}-\d{2}\.jsonl$/.test(name)).sort());
+      .filter(name => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).sort());
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
   }
@@ -119,8 +119,8 @@ async function readArchiveState(historyDir) {
   return current;
 }
 
-async function appendArchive(candles, current, historyDir) {
-  const additionsByMonth = new Map();
+export async function appendArchive(candles, current, historyDir) {
+  const additionsByDay = new Map();
   let duplicates = 0;
   let revisions = 0;
 
@@ -132,8 +132,8 @@ async function appendArchive(candles, current, historyDir) {
       duplicates++;
       continue;
     }
-    const month = monthFor(candle.openTimeMs);
-    if (!additionsByMonth.has(month)) additionsByMonth.set(month, []);
+    const day = dayFor(candle.openTimeMs);
+    if (!additionsByDay.has(day)) additionsByDay.set(day, []);
     const record = previous
       ? {
           ...candle,
@@ -143,7 +143,7 @@ async function appendArchive(candles, current, historyDir) {
         }
       : {...candle, recordType: "candle"};
     if (previous) revisions++;
-    additionsByMonth.get(month).push(record);
+    additionsByDay.get(day).push(record);
     current.set(key, {
       fingerprint: nextFingerprint,
       capturedAtMs: candle.capturedAtMs,
@@ -153,8 +153,8 @@ async function appendArchive(candles, current, historyDir) {
 
   await mkdir(historyDir, {recursive: true});
   const appendedFiles = [];
-  for (const [month, rows] of additionsByMonth) {
-    const outputPath = path.join(historyDir, month + ".jsonl");
+  for (const [day, rows] of additionsByDay) {
+    const outputPath = path.join(historyDir, day + ".jsonl");
     let existing = "";
     try {
       existing = await readFile(outputPath, "utf8");
@@ -167,10 +167,10 @@ async function appendArchive(candles, current, historyDir) {
       existing + (existing && !existing.endsWith("\n") ? "\n" : "") + addition,
       "utf8"
     );
-    appendedFiles.push({month, recordCount: rows.length});
+    appendedFiles.push({date: day, recordCount: rows.length});
   }
   return {
-    appendedRecordCount: [...additionsByMonth.values()].reduce((sum, rows) => sum + rows.length, 0),
+    appendedRecordCount: [...additionsByDay.values()].reduce((sum, rows) => sum + rows.length, 0),
     duplicateRecordCount: duplicates,
     revisionRecordCount: revisions,
     appendedFiles
@@ -284,6 +284,10 @@ async function collect({
   ].join("\n"));
   const archive = await appendArchive(candles, current, historyDir);
   const successfulSeries = series.filter(row => row.status === "ok");
+  const unavailableSeries = series.filter(row => row.status === "market_unavailable");
+  const failedSeries = series.filter(row =>
+    row.status !== "ok" && row.status !== "market_unavailable"
+  );
   return {
     schemaVersion: 1,
     provider: "TABDEAL_OFFICIAL_OHLCV_ARCHIVE",
@@ -297,10 +301,11 @@ async function collect({
     summary: {
       requestedSeries: symbols.length * profiles.length,
       successfulSeries: successfulSeries.length,
-      failedSeries: series.filter(row => row.status !== "ok").length,
+      failedSeries: failedSeries.length,
       unavailableMarkets: errors.filter(row =>
         row.code === "market_missing_inactive_duplicate_or_non_spot"
       ).length,
+      unavailableSeries: unavailableSeries.length,
       closedCandlesReceived: candles.length,
       continuousSeries: successfulSeries.filter(row => row.continuous === true).length,
       seriesWithGaps: successfulSeries.filter(row => row.continuous === false).length,
@@ -377,7 +382,9 @@ async function main() {
   if (process.env.GITHUB_STEP_SUMMARY) {
     await appendFile(process.env.GITHUB_STEP_SUMMARY, summary + "\n", "utf8");
   }
-  if (!report.summary.successfulSeries) process.exitCode = 1;
+  if (!report.summary.successfulSeries || report.summary.failedSeries > 0) {
+    process.exitCode = 1;
+  }
 }
 
 if (process.argv[1] && import.meta.url === new URL("file://" + process.argv[1]).href) {
