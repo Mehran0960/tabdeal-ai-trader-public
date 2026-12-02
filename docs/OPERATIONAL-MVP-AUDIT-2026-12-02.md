@@ -333,3 +333,51 @@ The 14:50 UTC dual-market scan evaluated 8 markets, found 0 ranked candidates an
 The dynamic Tabdeal watchlist was generated at 06:10:17 UTC and expired at 14:10:17 UTC. The latest Worker refresh attempts returned `tabdeal_dynamic_watchlist_stale_or_invalid_time`, so the runtime safely fell back to the six core symbols.
 
 The collector's latest successful GitHub Actions run was `46821929205` at 06:05–06:10 UTC. No later successful dynamic-universe refresh was observed during this review. The strict stale-data gate was not relaxed. Restoring fresh broad-universe discovery is the next operational task; until then the runtime must not claim that the full 499-market universe is being actively evaluated for Paper entries.
+
+
+---
+
+## Post-deployment addendum — Worker v86 and dynamic universe recovery (2026-12-02 15:09 UTC)
+
+### Cache-bypass correction
+
+PR #233 was merged after CI passed **637 tests, 0 failures**. The dynamic watchlist's public raw-GitHub request now uses `cache: "no-store"`; its worker test asserts that option. The strict source timestamp, market-quality and safety validator was not relaxed.
+
+Cloudflare Worker **version 86** (`535b9199-8892-452a-983e-0774e982a702`) was deployed at **15:06:52 UTC** with 100% traffic. The active multipart Worker source contains the no-store fetch option. D1 binding, three Secret bindings (names/types only), compatibility date, observability and one-minute cron remain unchanged.
+
+The first observed scheduled invocation on version 86 was **15:08:05 UTC**, outcome `ok`, cron `*/1 * * * *`. It logged `TABDEAL_DYNAMIC_WATCHLIST` as `cached_no_candidates`, with `dynamicSymbolCount: 0` and `lastErrorCode: null`.
+
+### Fresh 501-market capture
+
+GitHub Actions run [46908572669](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46908572669) completed successfully at **15:02:41 UTC** and committed updated data to `signal-history`.
+
+The sanitized capture report for **15:01:05 UTC** recorded:
+
+| Measure | Result |
+|---|---:|
+| Eligible Tabdeal Spot USDT markets discovered | 501 |
+| Local Tabdeal order books fetched successfully | 501 / 501 |
+| Book candidates after local liquidity/spread checks | 57 |
+| Recent-trade activity windows completed | 57 / 57 |
+| New symbols qualifying all activity gates | 0 |
+| New 4h Binance history candles | 6,492 across 347 symbols |
+| Symbols with local-only coverage | 154 |
+| Source/parse errors | 0 |
+| Append-only history records added | 6,993 |
+| Duplicate history records | 0 |
+
+Activity rejections among the 57 book candidates: 54 had a latest trade older than the 3-minute freshness limit, 2 had insufficient trade count, and 1 had insufficient 5-minute quote turnover. Therefore the newly published watchlist correctly has status `no_market_passed_book_and_activity_gates`, zero dynamic symbols, and a source validity window through **2026-12-02 23:01:53 UTC**.
+
+This is not a scanner failure: the 501-market public-data universe and books were captured completely, but no additional symbol passed the live activity gates. The runtime correctly remains on the six core symbols and does not fabricate fresh activity.
+
+### Latest operational snapshot
+
+At **15:09 UTC**, the production `/market-data/portfolio`, `/market-data/readiness`, and `/market-data/opportunities` endpoints all returned HTTP 200.
+
+- The dual-market Paper ledger remained the single authority; no position was open.
+- It still had one completed losing virtual trade and approximately -0.5264 USDT-equivalent realized Paper PnL.
+- Legacy USDT and IRT ledgers remained monitor-only; no new legacy entries were permitted.
+- Readiness remained `blocked` / `WAIT`: no qualified strategy, insufficient 4h history, unverified execution-grade order-book recovery, incomplete durable live-order lifecycle, and unverified free balances.
+- Live trading remained disabled; no exchange orders were created and no funds were moved.
+
+The no-store change repairs stale-source recovery, not trading economics. The zero-symbol dynamic result is retained as a strict quality outcome; no freshness threshold or strategy gate was loosened.
