@@ -1,0 +1,154 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  TABDEAL_FAPI_BROADCAST_WS_URL,
+  parseTabdealFapiBroadcastTrade,
+  aggregateTabdealFapiTrades,
+  collectTabdealFapiBroadcastTrades
+} from "../src/tabdeal-fapi-broadcast.js";
+
+const receivedAtMs = 1_800_000_000_500;
+
+function trade(overrides = {}) {
+  return {
+    symbol: "BTCUSDT",
+    id: 101,
+    orderId: 9001,
+    price: "65000.25",
+    qty: "0.010",
+    quoteQty: "650.0025",
+    commission: "0.26",
+    commissionAsset: "USDT",
+    time: 1_800_000_000_100,
+    buyer: true,
+    maker: false,
+    ...overrides
+  };
+}
+
+class FakeWebSocket {
+  static instances = [];
+  constructor(url) {
+    this.url = url;
+    this.listeners = new Map();
+    this.sent = [];
+    this.readyState = 1;
+    FakeWebSocket.instances.push(this);
+    queueMicrotask(() => this.emit("open", {}));
+  }
+  addEventListener(type, handler) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(handler);
+    this.listeners.set(type, list);
+  }
+  emit(type, event) {
+    for (const handler of this.listeners.get(type) ?? []) handler(event);
+  }
+  send(message) {
+    this.sent.push(message);
+    if (message !== "BTC_USDT") return;
+    queueMicrotask(() => {
+      this.emit("message", {data: JSON.stringify({trade: trade({id: 101})})});
+      this.emit("message", {data: JSON.stringify({trade: trade({
+        id: 102,
+        price: "65010.00",
+        qty: "0.020",
+        quoteQty: "1300.20",
+        time: 1_800_000_000_200,
+        buyer: false
+      })})});
+      this.emit("message", {data: JSON.stringify({trade: trade({id: 102})})});
+    });
+  }
+  close(code = 1000, reason = "closed") {
+    this.readyState = 3;
+    this.emit("close", {code, reason});
+  }
+}
+
+test("parses the documented FAPI broadcast trade envelope and preserves decimal strings", () => {
+  const result = parseTabdealFapiBroadcastTrade(
+    JSON.stringify({trade: trade()}),
+    "BTC_USDT",
+    receivedAtMs
+  );
+  assert.equal(result.status, "trade");
+  assert.equal(result.trade.id, "101");
+  assert.equal(result.trade.price, "65000.25");
+  assert.equal(result.trade.qty, "0.010");
+  assert.equal(result.trade.quoteQty, "650.0025");
+  assert.equal(result.trade.receiveLagMs, 400);
+  assert.equal(result.trade.commission, "0.26");
+  assert.equal(result.trade.buyer, true);
+});
+
+test("rejects malformed, mismatched and incomplete public trade events", () => {
+  assert.equal(parseTabdealFapiBroadcastTrade("{", "BTC_USDT", receivedAtMs).status, "malformed_json");
+  assert.equal(parseTabdealFapiBroadcastTrade(
+    JSON.stringify({trade: trade({symbol: "ETHUSDT"})}), "BTC_USDT", receivedAtMs
+  ).status, "symbol_mismatch");
+  assert.equal(parseTabdealFapiBroadcastTrade(
+    JSON.stringify({trade: trade({price: "NaN"})}), "BTC_USDT", receivedAtMs
+  ).status, "invalid_trade_fields");
+  assert.equal(parseTabdealFapiBroadcastTrade(
+    JSON.stringify({error: "bad subscription"}), "BTC_USDT", receivedAtMs
+  ).status, "server_error");
+});
+
+test("aggregates observed trades into explicitly partial one-minute candles", () => {
+  const candles = aggregateTabdealFapiTrades([
+    {symbol:"BTC_USDT",id:"2",timeMs:1_800_000_000_200,price:"65010",qty:"0.02",quoteQty:"1300.2",buyer:false,maker:false,receiveLagMs:20},
+    {symbol:"BTC_USDT",id:"1",timeMs:1_800_000_000_100,price:"65000",qty:"0.01",quoteQty:"650",buyer:true,maker:false,receiveLagMs:10}
+  ]);
+  assert.equal(candles.length, 1);
+  assert.equal(candles[0].open, "65000");
+  assert.equal(candles[0].close, "65010");
+  assert.equal(candles[0].high, "65010");
+  assert.equal(candles[0].low, "65000");
+  assert.equal(candles[0].baseVolume, "0.03");
+  assert.equal(candles[0].quoteVolume, "1950.2");
+  assert.equal(candles[0].tradeCount, 2);
+  assert.equal(candles[0].takerBuyBaseVolume, "0.01");
+  assert.equal(candles[0].takerSellBaseVolume, "0.02");
+  assert.equal(candles[0].coverage, "partial_sampled_trade_tape");
+});
+
+test("uses one separate public broadcast socket per market and sends plain-text symbols", async () => {
+  FakeWebSocket.instances = [];
+  const report = await collectTabdealFapiBroadcastTrades({
+    symbols: ["BTC_USDT"],
+    durationMs: 5_000,
+    WebSocketImpl: FakeWebSocket,
+    clock: () => receivedAtMs,
+    wait: async () => {}
+  });
+  const socket = FakeWebSocket.instances[0];
+  assert.equal(socket.url, TABDEAL_FAPI_BROADCAST_WS_URL);
+  assert.deepEqual(socket.sent, ["BTC_USDT"]);
+  assert.equal(report.quality.connectedSymbolCount, 1);
+  assert.equal(report.quality.totalTradeCount, 2);
+  assert.equal(report.quality.totalDuplicateTradeCount, 1);
+  assert.equal(report.candles.length, 1);
+  assert.equal(report.candles[0].tradeCount, 2);
+  assert.equal(report.quality.historyContinuity, "not_established_sampled_capture_windows");
+  assert.equal(report.safety.apiKeyUsed, false);
+  assert.equal(report.safety.placesOrders, false);
+  assert.equal(report.safety.changesLeverage, false);
+  assert.equal(report.safety.movesFunds, false);
+  assert.equal(socket.readyState, 3);
+});
+
+test("rejects bad symbol sets and unbounded capture durations", async () => {
+  await assert.rejects(collectTabdealFapiBroadcastTrades({
+    symbols: ["BTCUSDT"], durationMs: 5_000, WebSocketImpl: FakeWebSocket
+  }), /symbol_not_allowlisted/);
+  await assert.rejects(collectTabdealFapiBroadcastTrades({
+    symbols: ["BTC_USDT"], durationMs: 300_000, WebSocketImpl: FakeWebSocket
+  }), /duration_invalid/);
+});
+
+test("rejects duplicate symbol subscriptions", async () => {
+  await assert.rejects(collectTabdealFapiBroadcastTrades({
+    symbols: ["BTC_USDT", "BTC_USDT"], durationMs: 5_000, WebSocketImpl: FakeWebSocket
+  }), /symbol_not_allowlisted/);
+});
