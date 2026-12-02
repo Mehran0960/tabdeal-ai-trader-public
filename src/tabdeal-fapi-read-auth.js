@@ -602,7 +602,7 @@ export async function runTabdealFapiReadOnlyAudit({
     })
   ]);
 
-  let leverageResults = [];
+  let leverageResultRows = [];
   let tradeResults = [];
   let openOrderResults = [];
   let openOrderAuditUniverse={
@@ -610,21 +610,87 @@ export async function runTabdealFapiReadOnlyAudit({
     activeUsdtMarketCount:0,symbols:[]
   };
   if (selectedFormatProbe) {
-    leverageResults = selectedSymbols.map(symbol => {
-      if (symbol === selectedFormatProbe.symbol) return selectedFormatProbe._raw;
-      return null;
-    });
-    const missingLeverageIndexes = leverageResults
-      .map((result,index)=>result?null:index).filter(index=>index!==null);
-    const fetchedLeverages = await Promise.all(missingLeverageIndexes.map(index =>
-      readFapiGet({apiKey,apiSecret,path:"/v1/leverage",params:{symbol:selectedSymbols[index]},fetchImpl})
-    ));
-    for(let i=0;i<missingLeverageIndexes.length;i++) leverageResults[missingLeverageIndexes[i]]=fetchedLeverages[i];
+    // Symbol aliases may differ by market. Probe the BTC-preferred format first,
+    // then retry the alternate documented/live-observed alias only when a
+    // symbol-specific GET fails. Every request remains read-only.
+    leverageResultRows = await Promise.all(symbols.map(async (compactSymbol,index) => {
+      const preferredSymbol = selectedSymbols[index];
+      if (preferredSymbol === selectedFormatProbe.symbol) {
+        return {
+          result:selectedFormatProbe._raw,
+          symbol:preferredSymbol,
+          symbolFormat,
+          fallbackAttempted:false,
+          fallbackStatus:null,
+          primaryHttpStatus:null,
+          primaryApiErrorCode:null,
+          primaryApiErrorClass:null,
+          fallbackHttpStatus:null,
+          fallbackApiErrorCode:null,
+          fallbackApiErrorClass:null
+        };
+      }
+      const primaryResult = await readFapiGet({
+        apiKey,apiSecret,path:"/v1/leverage",
+        params:{symbol:preferredSymbol},fetchImpl
+      });
+      if (primaryResult.ok) {
+        return {
+          result:primaryResult,
+          symbol:preferredSymbol,
+          symbolFormat,
+          fallbackAttempted:false,
+          fallbackStatus:null,
+          primaryHttpStatus:null,
+          primaryApiErrorCode:null,
+          primaryApiErrorClass:null,
+          fallbackHttpStatus:null,
+          fallbackApiErrorCode:null,
+          fallbackApiErrorClass:null
+        };
+      }
+      const fallbackFormat = symbolFormat === "UNDERSCORE" ? "COMPACT" : "UNDERSCORE";
+      const fallbackSymbol = fallbackFormat === "UNDERSCORE"
+        ? compactSymbol.slice(0,-4) + "_USDT"
+        : compactSymbol;
+      const fallbackResult = await readFapiGet({
+        apiKey,apiSecret,path:"/v1/leverage",
+        params:{symbol:fallbackSymbol},fetchImpl
+      });
+      if (fallbackResult.ok) {
+        return {
+          result:fallbackResult,
+          symbol:fallbackSymbol,
+          symbolFormat:fallbackFormat,
+          fallbackAttempted:true,
+          fallbackStatus:"verified",
+          primaryHttpStatus:primaryResult.httpStatus??null,
+          primaryApiErrorCode:primaryResult.apiErrorCode??null,
+          primaryApiErrorClass:primaryResult.apiErrorClass??null,
+          fallbackHttpStatus:fallbackResult.httpStatus??null,
+          fallbackApiErrorCode:fallbackResult.apiErrorCode??null,
+          fallbackApiErrorClass:fallbackResult.apiErrorClass??null
+        };
+      }
+      return {
+        result:primaryResult,
+        symbol:preferredSymbol,
+        symbolFormat,
+        fallbackAttempted:true,
+        fallbackStatus:"not_verified",
+        primaryHttpStatus:primaryResult.httpStatus??null,
+        primaryApiErrorCode:primaryResult.apiErrorCode??null,
+        primaryApiErrorClass:primaryResult.apiErrorClass??null,
+        fallbackHttpStatus:fallbackResult.httpStatus??null,
+        fallbackApiErrorCode:fallbackResult.apiErrorCode??null,
+        fallbackApiErrorClass:fallbackResult.apiErrorClass??null
+      };
+    }));
     const [tradeRows, publicUniverse] = await Promise.all([
-      Promise.all(selectedSymbols.map(symbol =>
+      Promise.all(leverageResultRows.map(row =>
         readFapiGet({
           apiKey,apiSecret,path:"/v1/userTrades",
-          params:{symbol},fetchImpl
+          params:{symbol:row.symbol},fetchImpl
         })
       )),
       readPublicFapiExchangeInfo({fetchImpl})
@@ -654,28 +720,45 @@ export async function runTabdealFapiReadOnlyAudit({
   const positionSummary = positionRisk.ok ? summarizePositions(positionRisk.data) :
     {status:"not_verified",openPositionCount:null,liquidationPriceCoverage:null};
   const leverages = selectedFormatProbe
-    ? leverageResults.map((result,index) => {
+    ? leverageResultRows.map(row => {
+        const result = row.result;
         const leverage = result?.ok ? Number(result.data?.leverage) : NaN;
         return {
-          symbol:selectedSymbols[index],
+          symbol:row.symbol,
+          symbolFormat:row.symbolFormat,
           status:Number.isInteger(leverage)&&leverage>0?"verified":"not_verified",
           currentLeverage:Number.isInteger(leverage)&&leverage>0?leverage:null,
           httpStatus:result?.httpStatus??null,
           apiErrorCode:result?.apiErrorCode??null,
-          apiErrorClass:result?.apiErrorClass??null
+          apiErrorClass:result?.apiErrorClass??null,
+          fallbackAttempted:row.fallbackAttempted,
+          fallbackStatus:row.fallbackStatus,
+          primaryHttpStatus:row.primaryHttpStatus,
+          primaryApiErrorCode:row.primaryApiErrorCode,
+          primaryApiErrorClass:row.primaryApiErrorClass,
+          fallbackHttpStatus:row.fallbackHttpStatus,
+          fallbackApiErrorCode:row.fallbackApiErrorCode,
+          fallbackApiErrorClass:row.fallbackApiErrorClass
         };
       })
     : [];
   const userTrades = selectedFormatProbe
     ? tradeResults.map((result,index) => ({
-        symbol:selectedSymbols[index],
+        symbol:leverageResultRows[index].symbol,
+        symbolFormat:leverageResultRows[index].symbolFormat,
         ...(result.ok?summarizeTrades(result.data):
           {status:"not_verified",tradeCount:null,feeSamples:0,effectiveFeeBps:null}),
-        httpStatus:result.httpStatus??null,
-        apiErrorCode:result.apiErrorCode??null,
-        apiErrorClass:result.apiErrorClass??null
+        httpStatus:result?.httpStatus??null,
+        apiErrorCode:result?.apiErrorCode??null,
+        apiErrorClass:result?.apiErrorClass??null
       }))
     : [];
+  const verifiedSymbolFormats = [...new Set(
+    leverages.filter(item=>item.status==="verified").map(item=>item.symbolFormat)
+  )];
+  const reportedSymbolFormat = verifiedSymbolFormats.length > 1
+    ? "MIXED"
+    : verifiedSymbolFormats[0] ?? symbolFormat;
   const incomeSummary = income.ok ? summarizeIncome(income.data) :
     {status:"not_verified",recordCount:null,incomeTypes:[]};
 
@@ -796,7 +879,8 @@ export async function runTabdealFapiReadOnlyAudit({
       ...positionSummary
     },
     leverageRead:{
-      symbolFormat,
+      symbolFormat:reportedSymbolFormat,
+      preferredSymbolFormat:symbolFormat,
       symbolFormatProbes:symbolFormatProbes.map(({_raw,...row})=>row),
       allCoreSymbolsVerified:allCoreLeverageVerified,
       symbols:leverages

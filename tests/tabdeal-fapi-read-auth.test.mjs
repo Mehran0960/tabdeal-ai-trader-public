@@ -324,6 +324,79 @@ test("does not fan out symbol-specific private reads when neither FAPI symbol fo
   assert.equal(report.executionReadiness.liveExecutionAllowed,false);
 });
 
+test("falls back per symbol when the preferred leverage alias returns a server error",async()=>{
+  const leverageRequests=[];
+  const tradeRequests=[];
+  const report=await runTabdealFapiReadOnlyAudit({
+    apiKey:"test-key",apiSecret:"test-secret",nowMs:fixedTime,
+    fetchImpl:async url=>{
+      const parsed=new URL(url),path=parsed.pathname,symbol=parsed.searchParams.get("symbol");
+      if(path.endsWith("/v3/account")) return {ok:true,status:200,text:async()=>JSON.stringify({canTrade:true})};
+      if(path.endsWith("/v3/balance")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v3/positionRisk")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/income")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/transfer")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/exchangeInfo")) return {
+        ok:true,status:200,text:async()=>JSON.stringify({symbols:TABDEAL_FAPI_AUDIT_SYMBOLS.map(item=>({
+          symbol:item,baseAsset:item.slice(0,-4),quoteAsset:"USDT",status:"TRADING"
+        }))})
+      };
+      if(path.endsWith("/v1/openOrders")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/leverage")){
+        leverageRequests.push(symbol);
+        if(symbol==="BTCUSDT") return {
+          ok:false,status:400,text:async()=>JSON.stringify({code:1208,msg:"Symbol not found"})
+        };
+        if(symbol==="BTC_USDT") return {
+          ok:true,status:200,text:async()=>JSON.stringify({symbol,leverage:100})
+        };
+        if(symbol==="ETH_USDT") return {
+          ok:false,status:500,text:async()=>JSON.stringify({code:1300,msg:"Internal server error"})
+        };
+        return {
+          ok:true,status:200,text:async()=>JSON.stringify({symbol,leverage:symbol==="ETHUSDT"?20:10})
+        };
+      }
+      if(path.endsWith("/v1/userTrades")){
+        tradeRequests.push(symbol);
+        return {ok:true,status:200,text:async()=>"[]"};
+      }
+      throw new Error("unexpected_endpoint:"+path);
+    }
+  });
+
+  assert.equal(report.leverageRead.symbolFormat,"MIXED");
+  assert.equal(report.leverageRead.preferredSymbolFormat,"UNDERSCORE");
+  assert.equal(report.leverageRead.allCoreSymbolsVerified,true);
+  const eth=report.leverageRead.symbols.find(row=>row.symbol==="ETHUSDT");
+  assert.deepEqual({
+    status:eth.status,
+    symbolFormat:eth.symbolFormat,
+    currentLeverage:eth.currentLeverage,
+    fallbackAttempted:eth.fallbackAttempted,
+    fallbackStatus:eth.fallbackStatus,
+    primaryHttpStatus:eth.primaryHttpStatus,
+    primaryApiErrorCode:eth.primaryApiErrorCode,
+    fallbackHttpStatus:eth.fallbackHttpStatus
+  },{
+    status:"verified",
+    symbolFormat:"COMPACT",
+    currentLeverage:20,
+    fallbackAttempted:true,
+    fallbackStatus:"verified",
+    primaryHttpStatus:500,
+    primaryApiErrorCode:1300,
+    fallbackHttpStatus:200
+  });
+  assert.ok(leverageRequests.includes("ETH_USDT"));
+  assert.ok(leverageRequests.includes("ETHUSDT"));
+  assert.ok(tradeRequests.includes("ETHUSDT"));
+  assert.equal(tradeRequests.includes("ETH_USDT"),false);
+  assert.equal(report.executionReadiness.liveExecutionAllowed,false);
+  assert.equal(report.safety.ordersSubmitted,false);
+  assert.equal(report.safety.leverageChanged,false);
+});
+
 test("fails closed when any required private read returns an HTTP error",async()=>{
   const report=await runTabdealFapiReadOnlyAudit({
     apiKey:"test-key",apiSecret:"test-secret",nowMs:fixedTime,
