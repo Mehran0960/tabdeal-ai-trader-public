@@ -1,20 +1,12 @@
 name: Tabdeal Continuous Spot Market Watch
 
 on:
+  # The Spot watcher is paused by default; this push-only hook cancels any
+  # previously queued/active Spot session when the pause policy is updated.
   push:
     branches: [main]
     paths:
-      - "src/tabdeal-live-market-watch.js"
-      - "scripts/tabdeal-live-market-watch.mjs"
-      - "tests/tabdeal-live-market-watch.test.mjs"
-      - "tests/tabdeal-live-market-watch-irt.test.mjs"
-      - "package.json"
       - ".github/workflows/tabdeal-live-market-watch.yml"
-  # Runs are 335 minutes long. Scheduling every five hours leaves at most one
-  # pending run in the serialized concurrency group; it starts when the active
-  # session ends instead of creating a large queue of stale runs.
-  schedule:
-    - cron: "0 */5 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -41,11 +33,11 @@ permissions:
 
 concurrency:
   group: tabdeal-live-market-watch
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   watch:
-    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
