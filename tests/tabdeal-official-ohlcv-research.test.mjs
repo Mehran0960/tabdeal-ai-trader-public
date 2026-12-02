@@ -8,7 +8,7 @@ import {
 
 const HOUR=60*60*1000;
 const INTERVAL=15*60*1000;
-const START=Date.UTC(2026,0,1,0,30);
+const START=Date.UTC(2026,0,1,0,10);
 const NOW=START+900*INTERVAL+5_000;
 
 function candle(symbol,quoteAsset,index,close,overrides={}){
@@ -43,7 +43,7 @@ test("normalizes exact official Tabdeal source, quote units and the non-UTC time
   assert.ok(group);
   assert.equal(group.available,true);
   assert.equal(group.quoteUnit,"TOMAN");
-  assert.equal(group.alignmentOffsetMinutes,15);
+  assert.equal(group.alignmentOffsetMinutes,10);
   assert.equal(group.volumeUsedForSignals,false);
   assert.equal(group.historicalBackfillOnly,true);
   assert.equal(group.prospectiveValidationEligible,false);
@@ -88,7 +88,7 @@ test("rejects different per-symbol timestamp phases instead of force-aligning",(
   const rows=rowsFor("USDT",900);
   const shifted=rows.filter(row=>row.symbol!=="SOLUSDT").concat(
     rows.filter(row=>row.symbol==="SOLUSDT").map(row=>({
-      ...row,openTimeMs:row.openTimeMs+60_000,closeTimeMs:row.closeTimeMs+60_000
+      ...row,openTimeMs:row.openTimeMs+60_000,closeTimeMs:row.closeTimeMs+60_000,capturedAtMs:row.capturedAtMs+60_000
     }))
   );
   const result=normalizeTabdealOfficialOhlcvResearchHistory(shifted,{nowMs:NOW});
