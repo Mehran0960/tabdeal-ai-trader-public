@@ -21,7 +21,8 @@ const ALLOWED_PATHS = new Set([
   "/v3/positionRisk",
   "/v1/leverage",
   "/v1/userTrades",
-  "/v1/income"
+  "/v1/income",
+  "/v1/transfer"
 ]);
 
 function isRecord(value) {
@@ -107,6 +108,29 @@ function pickParams(path, params) {
     if (params.limit !== undefined) {
       if (!Number.isInteger(params.limit) || params.limit < 1 || params.limit > 1000) {
         throw new Error("fapi_audit_limit_invalid");
+      }
+      result.limit = params.limit;
+    }
+    return result;
+  }
+  if (path === "/v1/transfer") {
+    allow([], ["startTime", "endTime", "limit"]);
+    const result = {};
+    for (const key of ["startTime", "endTime"]) {
+      if (params[key] !== undefined) {
+        if (!Number.isSafeInteger(params[key]) || params[key] <= 0) {
+          throw new Error("fapi_audit_" + key + "_invalid");
+        }
+        result[key] = params[key];
+      }
+    }
+    if (result.startTime !== undefined && result.endTime !== undefined &&
+        result.startTime > result.endTime) {
+      throw new Error("fapi_audit_transfer_time_range_invalid");
+    }
+    if (params.limit !== undefined) {
+      if (!Number.isInteger(params.limit) || params.limit < 1 || params.limit > 100) {
+        throw new Error("fapi_audit_transfer_limit_invalid");
       }
       result.limit = params.limit;
     }
@@ -352,6 +376,42 @@ function summarizeIncome(data) {
   };
 }
 
+function summarizeTransfers(data) {
+  const rows = Array.isArray(data) ? data :
+    Array.isArray(data?.transfers) ? data.transfers : null;
+  if (!rows) {
+    return {
+      status: "not_returned",
+      recordCount: null,
+      usdtInboundTransferCount: 0,
+      confirmedUsdtInboundTransferCount: 0,
+      latestConfirmedUsdtInboundTransferAt: null
+    };
+  }
+  const inbound = rows.filter(row =>
+    isRecord(row) &&
+    String(row.asset ?? "").trim().toUpperCase() === "USDT" &&
+    Number(row.type) === 2 &&
+    Number.isFinite(Number(row.amount)) &&
+    Number(row.amount) > 0
+  );
+  const confirmed = inbound.filter(row =>
+    String(row.status ?? "").trim().toUpperCase() === "CONFIRMED"
+  );
+  const latestTimestamp = confirmed.reduce((latest, row) => {
+    const value = Number(row.timestamp ?? row.time);
+    return Number.isSafeInteger(value) && value > latest ? value : latest;
+  }, 0);
+  return {
+    status: "read",
+    recordCount: rows.length,
+    usdtInboundTransferCount: inbound.length,
+    confirmedUsdtInboundTransferCount: confirmed.length,
+    latestConfirmedUsdtInboundTransferAt: latestTimestamp > 0
+      ? new Date(latestTimestamp).toISOString() : null
+  };
+}
+
 export async function runTabdealFapiReadOnlyAudit({
   apiKey = process.env.TABDEAL_API_KEY,
   apiSecret = process.env.TABDEAL_API_SECRET,
@@ -424,11 +484,16 @@ export async function runTabdealFapiReadOnlyAudit({
     : symbols;
 
   const startTime = nowMs - 30 * 24 * 60 * 60 * 1000;
-  const [account, balance, positionRisk, income] = await Promise.all([
+  const [account, balance, positionRisk, income, transfers] = await Promise.all([
     readFapiGet({apiKey, apiSecret, path: "/v3/account", fetchImpl}),
     readFapiGet({apiKey, apiSecret, path: "/v3/balance", fetchImpl}),
     readFapiGet({apiKey, apiSecret, path: "/v3/positionRisk", fetchImpl}),
-    readFapiGet({apiKey, apiSecret, path: "/v1/income", fetchImpl})
+    readFapiGet({apiKey, apiSecret, path: "/v1/income", fetchImpl}),
+    readFapiGet({
+      apiKey, apiSecret, path: "/v1/transfer",
+      params: {startTime: nowMs - 24 * 60 * 60 * 1000, endTime: nowMs, limit: 100},
+      fetchImpl
+    })
   ]);
 
   let leverageResults = [];
@@ -487,6 +552,13 @@ export async function runTabdealFapiReadOnlyAudit({
   const accountUsdt=accountAssets.filter(row=>
     String(row?.asset??"").trim().toUpperCase()==="USDT"
   );
+  const accountUsdtSummary = account.ok
+    ? findUsdtRow(accountAssets)
+    : {rowCount:null,status:"not_verified",availableStatus:"not_verified",walletStatus:"not_verified"};
+  const transferSummary = transfers.ok
+    ? summarizeTransfers(transfers.data)
+    : {status:"not_verified",recordCount:null,usdtInboundTransferCount:0,
+       confirmedUsdtInboundTransferCount:0,latestConfirmedUsdtInboundTransferAt:null};
   const blockers=[];
   if(!account.ok) blockers.push("fapi_account_read_failed");
   if(!balance.ok) blockers.push("fapi_balance_read_failed");
@@ -495,6 +567,9 @@ export async function runTabdealFapiReadOnlyAudit({
   if(accountData?.canTrade!==true) blockers.push("fapi_account_can_trade_not_verified");
   if(balanceSummary.status!=="present"||balanceSummary.availableStatus!=="positive") {
     blockers.push("positive_usdt_collateral_not_verified");
+  }
+  if(accountUsdtSummary.status!=="present"||accountUsdtSummary.availableStatus!=="positive") {
+    blockers.push("positive_usdt_collateral_not_verified_in_account_assets");
   }
   if(positionSummary.status!=="read") blockers.push("position_risk_not_verified");
   if(!selectedFormatProbe) blockers.push("private_fapi_symbol_format_not_verified");
@@ -524,7 +599,10 @@ export async function runTabdealFapiReadOnlyAudit({
       canTrade:typeof accountData?.canTrade==="boolean"?accountData.canTrade:null,
       canDeposit:typeof accountData?.canDeposit==="boolean"?accountData.canDeposit:null,
       canWithdraw:typeof accountData?.canWithdraw==="boolean"?accountData.canWithdraw:null,
-      accountUsdtAssetRows:accountUsdt.length
+      accountUsdtAssetRows:accountUsdt.length,
+      usdtAssetStatus:accountUsdtSummary.status,
+      usdtAvailableBalanceStatus:accountUsdtSummary.availableStatus,
+      usdtWalletBalanceStatus:accountUsdtSummary.walletStatus??"not_returned"
     },
     balanceRead:{
       ok:balance.ok,
@@ -563,6 +641,13 @@ export async function runTabdealFapiReadOnlyAudit({
       apiErrorCode:income.apiErrorCode??null,
       apiErrorClass:income.apiErrorClass??null,
       ...incomeSummary
+    },
+    transferHistory:{
+      queryWindow:"last_24_hours",
+      httpStatus:transfers.httpStatus??null,
+      apiErrorCode:transfers.apiErrorCode??null,
+      apiErrorClass:transfers.apiErrorClass??null,
+      ...transferSummary
     },
     exchangeMinimumOrder:{
       verified:false,

@@ -34,7 +34,7 @@ test("builds a correctly signed read-only FAPI account request", () => {
 
 test("supports only the explicit FAPI read endpoint and parameter allowlists", () => {
   for (const path of [
-    "/v1/order","/v1/transfer","/v1/positionSlTp","/v1/position",
+    "/v1/order","/v1/positionSlTp","/v1/position",
     "/v1/leverage/change","/withdraw","/account","/api/v1/order"
   ]) {
     assert.throws(() => buildTabdealSignedFapiReadRequest({
@@ -45,6 +45,18 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
     apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
     params:{symbol:"BTC_IRT"},timestamp:fixedTime
   }),/symbol_not_allowlisted/);
+  const transferHistoryRequest = buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/transfer",
+    params:{startTime:fixedTime-1000,endTime:fixedTime,limit:100},
+    timestamp:fixedTime
+  });
+  assert.equal(transferHistoryRequest.method,"GET");
+  assert.equal(new URL(transferHistoryRequest.url).pathname,"/r/fapi/v1/transfer");
+  assert.equal(new URL(transferHistoryRequest.url).searchParams.get("limit"),"100");
+  assert.throws(() => buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/transfer",
+    params:{limit:101},timestamp:fixedTime
+  }),/transfer_limit_invalid/);
   const underscoreVariant = buildTabdealSignedFapiReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
     params:{symbol:"BTC_USDT"},timestamp:fixedTime
@@ -103,7 +115,9 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     assert.ok(options.headers["X-MBX-APIKEY"]);
     let body;
     if(parsed.pathname.endsWith("/v3/account")){
-      body={canTrade:true,canDeposit:true,canWithdraw:true,assets:[{asset:"USDT"}]};
+      body={canTrade:true,canDeposit:true,canWithdraw:true,assets:[{
+        asset:"USDT",walletBalance:"12.3456",availableBalance:"10.5"
+      }]};
     } else if(parsed.pathname.endsWith("/v3/balance")){
       body=[{asset:"USDT",walletBalance:"12.3456",availableBalance:"10.5"}];
     } else if(parsed.pathname.endsWith("/v3/positionRisk")){
@@ -112,6 +126,12 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
       body=[
         {incomeType:"FUNDING_FEE",income:"-0.01",asset:"USDT"},
         {incomeType:"COMMISSION",income:"-0.08",asset:"USDT"}
+      ];
+    } else if(parsed.pathname.endsWith("/v1/transfer")){
+      body=[
+        {tranId:1,asset:"USDT",amount:"250.0",type:2,status:"CONFIRMED",timestamp:fixedTime},
+        {tranId:2,asset:"USDT",amount:"10.0",type:1,status:"CONFIRMED",timestamp:fixedTime-1000},
+        {tranId:3,asset:"USDT",amount:"50.0",type:2,status:"PENDING",timestamp:fixedTime-500}
       ];
     } else if(parsed.pathname.endsWith("/v1/leverage")){
       body={symbol:parsed.searchParams.get("symbol"),leverage:10};
@@ -127,7 +147,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     apiKey:"test-key",apiSecret:"test-secret",fetchImpl,nowMs:fixedTime
   });
 
-  assert.equal(calls.length,4+TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.length+
+  assert.equal(calls.length,5+TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.length+
     (TABDEAL_FAPI_AUDIT_SYMBOLS.length-1)+TABDEAL_FAPI_AUDIT_SYMBOLS.length);
   assert.ok(calls.every(call=>call.options.method==="GET"));
   assert.ok(calls.every(call=>call.url.pathname.startsWith("/r/fapi/")));
@@ -136,11 +156,15 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/balance")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/positionRisk")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/income")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/transfer")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/userTrades")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/leverage")));
 
   assert.equal(report.accountRead.ok,true);
   assert.equal(report.accountRead.canTrade,true);
+  assert.equal(report.accountRead.usdtAssetStatus,"present");
+  assert.equal(report.accountRead.usdtAvailableBalanceStatus,"positive");
+  assert.equal(report.accountRead.usdtWalletBalanceStatus,"positive");
   assert.equal(report.balanceRead.usdtAssetStatus,"present");
   assert.equal(report.balanceRead.usdtAvailableBalanceStatus,"positive");
   assert.equal(report.positionsRead.openPositionCount,0);
@@ -154,8 +178,14 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.recentTradeHistory.symbols[0].effectiveMakerFeeBps,2);
   assert.equal(report.recentTradeHistory.symbols[0].effectiveTakerFeeBps,10);
   assert.equal(report.incomeHistory.incomeTypes.length,2);
+  assert.equal(report.transferHistory.status,"read");
+  assert.equal(report.transferHistory.queryWindow,"last_24_hours");
+  assert.equal(report.transferHistory.usdtInboundTransferCount,2);
+  assert.equal(report.transferHistory.confirmedUsdtInboundTransferCount,1);
+  assert.equal(report.transferHistory.latestConfirmedUsdtInboundTransferAt,new Date(fixedTime).toISOString());
   assert.equal(report.recentTradeHistory.queryWindow,"exchange_default");
   assert.equal(report.accountRead.schema.rootFieldNames.includes("assets"),true);
+  assert.equal(report.transferHistory.status,"read");
   assert.equal(report.balanceRead.schema.rowCount,1);
   assert.equal(report.recentTradeHistory.symbols[0].status,"read");
   assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/userTrades"))
@@ -167,7 +197,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.safety.leverageChanged,false);
 
   const serialized=JSON.stringify(report);
-  for(const secret of ["12.3456","10.5","60000","0.001","-0.01","-0.08","test-secret"]) {
+  for(const secret of ["12.3456","10.5","250.0","10.0","50.0","60000","0.001","-0.01","-0.08","test-secret"]) {
     assert.equal(serialized.includes(secret),false,"sensitive value leaked: "+secret);
   }
   assert.equal(serialized.includes("signature"),false);
@@ -185,6 +215,7 @@ test("selects the underscore symbol format only when the compact format is rejec
       if(path.endsWith("/v3/balance")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v3/positionRisk")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v1/income")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/transfer")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v1/leverage")){
         requestedSymbols.push(symbol);
         if(symbol==="BTCUSDT") return {
@@ -272,6 +303,7 @@ test("does not promote Spot-only trade permission into FAPI permission",async()=
       };
       if(path.endsWith("/v3/positionRisk")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v1/income")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/transfer")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v1/leverage")) return {ok:true,status:200,text:async()=>JSON.stringify({leverage:10})};
       if(path.endsWith("/v1/userTrades")) return {ok:true,status:200,text:async()=>"[]"};
       return {ok:false,status:404,text:async()=>"{}"};
