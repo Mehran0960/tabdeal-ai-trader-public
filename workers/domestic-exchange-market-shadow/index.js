@@ -148,7 +148,7 @@ function unwrapBook(venue,payload) {
   return value;
 }
 
-export function statusForMarket(definition,payloads) {
+export function nobitexStatsKey(quote) {\n  return quote==="RIAL"?"btc-rls":"btc-usdt";\n}\n\nexport function statusForMarket(definition,payloads) {
   const payload=bodyOf(payloads[definition.marketKey]?.payload);
   if (!payloads[definition.marketKey]?.ok || !payload) return "unknown";
   if (definition.venue==="EXIR") {
@@ -173,7 +173,7 @@ export function statusForMarket(definition,payloads) {
     return market.tradable===true && market.suspended!==true?"active":"inactive";
   }
   if (definition.venue==="NOBITEX") {
-    const key=definition.quote==="RIAL"?"btc-rls":"btc-usdt";
+    const key=nobitexStatsKey(definition.quote);
     const market=payload?.stats?.[key];
     if (!market) return "unknown";
     if (market.isClosed===true) return "inactive";
@@ -197,7 +197,7 @@ function tickerFor(definition,payloads) {
     return row?.price??null;
   }
   if (definition.venue==="NOBITEX") {
-    const keyName=definition.quoteAsset==="RIAL"?"btc-rls":"btc-usdt";
+    const keyName=nobitexStatsKey(definition.quote);
     return payload?.stats?.[keyName]?.latest??null;
   }
   return null;
@@ -339,7 +339,7 @@ async function readSummary(env,hours=24) {
       "ROUND(MIN(spread_bps),2) AS min_spread_bps,"+
       "ROUND(AVG(bid_depth_5_quote),2) AS avg_bid_depth_5_quote,"+
       "ROUND(AVG(ask_depth_5_quote),2) AS avg_ask_depth_5_quote,"+
-      "ROUND(AVG(recent_trade_count),2) AS avg_recent_trade_count,"+
+      "MAX(latest_trade_time_ms) AS latest_trade_time_ms,"+
       "MAX(captured_at_ms) AS latest_capture_ms "+
       "FROM domestic_exchange_book_snapshots WHERE captured_at_ms>=? "+
       "GROUP BY venue,symbol,quote_unit ORDER BY venue,symbol"
@@ -353,7 +353,14 @@ async function readSummary(env,hours=24) {
     status:"read_only_public_market_shadow",
     generatedAt:new Date().toISOString(),
     lookbackHours:safeHours,
-    summary:rows.results??[],
+    summary:(rows.results??[]).map(row=>{
+      const latestTradeMs=Number(row.latest_trade_time_ms)||null;
+      return {
+        ...row,
+        latestTradeAt:latestTradeMs?new Date(latestTradeMs).toISOString():null,
+        latestTradeAgeSeconds:latestTradeMs?Math.max(0,Math.round((Date.now()-latestTradeMs)/1000)):null
+      };
+    }),
     storage:{latestCaptureAt:last?.latest_capture_ms?new Date(last.latest_capture_ms).toISOString():null,
       totalRows:Number(last?.total_rows)||0},
     safety:{publicGetOnly:true,credentialsUsed:false,privateEndpointsUsed:false,
