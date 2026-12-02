@@ -151,3 +151,40 @@ Live execution remains disabled. No market-order POST, order cancellation, trans
 2. Continue prospective local 1m/5m/15m trade-derived capture and allow 1h/4h/1d history to warm naturally. No fabricated backfill or external-venue prices as Tabdeal fills.
 3. Investigate the 40 bps-per-side cost hurdle and only retest strategy variants with pre-registered parameters and a fresh untouched validation window.
 4. Keep the Worker in Shadow/Paper and retain the current risk limits and all fail-closed gates.
+
+
+## Live Shadow/Paper follow-up (05:42 UTC)
+
+A fresh read-only production check confirms that the Worker remains scheduled every minute (cron: */1 * * * *) and continues to poll local trade data. The opportunity engine's latest stored scan at 05:40:08 UTC evaluated 9 markets (7 USDT, 2 IRT), ranked 2 candidates and admitted **0** candidates to Paper. The 1m, 5m and 15m candles were ready for all 9 markets; 1h, 4h and 1d were still waiting for all 9.
+
+### Candidate economics and blockers
+
+| Candidate | Signal family | Observed move | Estimated round-trip friction | Move less friction | Paper result |
+|---|---|---:|---:|---:|---|
+| DOGEUSDT | Short-term momentum | +27.59 bps | 117.25 bps | -89.66 bps | Rejected |
+| BNBUSDT | Volatility expansion | +14.83 bps | 112.51 bps | -97.68 bps | Rejected |
+
+The friction estimate includes the account's 40 bps fee per side plus the current spread/latency assumptions. Both observed moves are far below modeled round-trip costs. DOGE and BNB also failed recent trade-tape quality checks at the 05:40 snapshot. BNB's later Worker poll did succeed at 05:42:05 UTC and captured a new trade timestamped 05:41:44 UTC, but this does not retroactively change the 05:40 opportunity snapshot or qualify the strategy.
+
+The IRT markets remained blocked by spread_above_execution_limit. The engine reports successProbability as null because no strategy probability model has been calibrated; rank scores are research priorities, not win probabilities.
+
+### Recent local trade activity
+
+The latest available 60 one-minute candles per core/dynamic market showed the following activity. A no-trade minute is an explicit observed minute with no recorded local trade; it is not missing data.
+
+| Market | Trade-active minutes | No-trade minutes | Trades |
+|---|---:|---:|---:|
+| BTCUSDT | 27/60 | 33/60 | 37 |
+| BNBUSDT | 7/60 | 53/60 | 11 |
+| DOGEUSDT | 2/60 | 58/60 | 2 |
+| ETHUSDT | 3/60 | 57/60 | 3 |
+| SOLUSDT | 4/60 | 56/60 | 4 |
+| XRPUSDT | 5/60 | 55/60 | 5 |
+
+The dual-market Paper portfolio still has zero completed trades, no open position, and zero realized PnL. The latest stored Paper decision was no_eligible_paper_candidate; there were no Paper events to reconcile.
+
+### Execution boundary and next gate
+
+The latest candidates remain explicitly blocked from live execution by unqualified strategy families, unverified local book delta/recovery semantics, missing durable multi-market order lifecycle, and the absence of reconciled read-only account balances inside the opportunity engine. No live orders, cancellations, transfers, withdrawals, balance mutations, or permission changes were made in this follow-up.
+
+**Decision:** keep Shadow/Paper running with all thresholds unchanged. Do not force an entry, lower activity/spread gates, or enable live trading to manufacture an operational trade. Continue collecting prospective local data until the higher timeframes warm, then rerun point-in-time and untouched out-of-sample validation. A Paper trade should occur only after every existing eligibility gate passes; a live trade additionally requires all execution blockers to be closed.
