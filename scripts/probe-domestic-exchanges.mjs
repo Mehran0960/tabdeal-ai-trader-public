@@ -18,10 +18,15 @@ const rows = report.providers.map(provider => {
   const meets = provider.referenceQuantityMeetsKnownMinimum ??
     provider.spot?.referenceQuantityMeetsKnownMinimum ??
     provider.otc?.referenceQuantityMeetsKnownMinimum;
+  const listed = provider.marketListed ??
+    provider.spot?.marketListed ??
+    provider.otc?.marketListed;
   return "| " + provider.provider + " | " +
-    (provider.marketListed ? "yes" : "no/unknown") + " | " +
+    (provider.market ?? "BTCUSDT") + " | " +
+    (provider.quoteUnit ?? "USDT") + " | " +
+    (listed === undefined ? "unknown" : listed ? "yes" : "no") + " | " +
     (minQty ?? "unknown") + " BTC | " +
-    (minNotional ?? "unknown") + " USDT | " +
+    (minNotional ?? "unknown") + " " + (provider.quoteUnit ?? "USDT") + " | " +
     (book?.spreadBps === null || book?.spreadBps === undefined ? "unknown" : book.spreadBps.toFixed(2) + " bps") + " | " +
     (book?.status ?? "unavailable") + " | " +
     (meets === null || meets === undefined ? "unknown" : meets ? "yes" : "no") + " |";
@@ -34,8 +39,8 @@ const summary = [
   "- Mode: unauthenticated public GET only",
   "- Reference quantity: " + report.comparisonQuantityBtc + " BTC (illustrative; previous preflight quantity, not a current balance read)",
   "",
-  "| Venue | BTC/USDT listed | Min base quantity | Min quote notional | Spread | Book depth | Reference quantity meets known minimum? |",
-  "|---|---:|---:|---:|---:|---|---:|",
+  "| Venue | Market | Quote unit | Listed | Min base quantity | Min quote notional | Spread | Book depth | Reference quantity meets known minimum? |",
+  "|---|---|---|---:|---:|---:|---:|---|---:|",
   rows,
   "",
   "No private endpoints, API keys, order submission, cancellations, transfers or withdrawals were used."

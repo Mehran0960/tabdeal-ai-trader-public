@@ -1,6 +1,8 @@
 const EXIR_BASE = "https://api.exir.io/v2";
 const WALLEX_BASE = "https://api.wallex.ir/v1";
 const TABDEAL_BASE = "https://api1.tabdeal.org/r/api/v1";
+const BITPIN_BASE = "https://api.bitpin.org/api/v1";
+const NOBITEX_BASE = "https://apiv2.nobitex.ir";
 
 export const REFERENCE_BTC_QUANTITY = "0.000033";
 
@@ -40,7 +42,7 @@ function normalizeLevels(value) {
   }).sort((a, b) => b.price - a.price);
 }
 
-export function estimateSellBook(book, baseQuantity = REFERENCE_BTC_QUANTITY) {
+export function estimateSellBook(book, baseQuantity = REFERENCE_BTC_QUANTITY, quoteAsset = "USDT") {
   const quantity = positive(baseQuantity);
   const bids = normalizeLevels(book?.bids);
   const asks = normalizeLevels(book?.asks);
@@ -51,9 +53,12 @@ export function estimateSellBook(book, baseQuantity = REFERENCE_BTC_QUANTITY) {
       bestAsk: asks.length ? Math.min(...asks.map(level => level.price)) : null,
       spreadBps: null,
       referenceQuantityBtc: String(baseQuantity),
+      quoteAsset,
+      estimatedGrossQuote: null,
+      estimatedGrossUsdt: null,
+      estimatedGrossToman: null,
       visibleBidQuantityBtc: bids.reduce((sum, level) => sum + level.quantity, 0),
       canFillReferenceQuantity: false,
-      estimatedGrossUsdt: null,
       estimatedVwap: null
     };
   }
@@ -81,9 +86,14 @@ export function estimateSellBook(book, baseQuantity = REFERENCE_BTC_QUANTITY) {
     bestAsk,
     spreadBps,
     referenceQuantityBtc: String(baseQuantity),
+    quoteAsset,
     visibleBidQuantityBtc: visibleBidQuantity,
     canFillReferenceQuantity: canFill && !bookCrossed,
-    estimatedGrossUsdt: canFill ? gross : null,
+    estimatedGrossQuote: canFill ? gross : null,
+    estimatedGrossUsdt: canFill && quoteAsset === "USDT" ? gross : null,
+    estimatedGrossToman: canFill && (quoteAsset === "TOMAN" || quoteAsset === "IRT")
+      ? gross
+      : canFill && quoteAsset === "RIAL" ? gross / 10 : null,
     estimatedVwap: canFill ? gross / quantity : null
   };
 }
@@ -227,12 +237,110 @@ function assessTabdeal(payloads, depth, referenceQuantityBtc = REFERENCE_BTC_QUA
   };
 }
 
+function unwrapApiPayload(payload) {
+  if (isRecord(payload) && payload.body !== undefined) return payload.body;
+  return payload;
+}
+
+function payloadRows(payload) {
+  const value = unwrapApiPayload(payload);
+  if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.results)) return value.results;
+  if (Array.isArray(value?.data)) return value.data;
+  return [];
+}
+
+function bitpinBook(payload) {
+  const value = unwrapApiPayload(payload);
+  if (!isRecord(value)) return null;
+  return {bids:value.bids,asks:value.asks,timestamp:value.timestamp??null};
+}
+
+function nobitexBook(payload) {
+  const value = unwrapApiPayload(payload);
+  if (!isRecord(value) || value.status !== "ok") return null;
+  return {bids:value.bids,asks:value.asks,timestamp:value.lastUpdate??null};
+}
+
+function assessBitpinPair({symbol,quoteAsset,markets,tickers,book,trades},
+  referenceQuantityBtc=REFERENCE_BTC_QUANTITY) {
+  const marketRows=payloadRows(markets);
+  const tickerRows=payloadRows(tickers);
+  const market=marketRows.find(row=>String(row?.symbol??"").toUpperCase()===symbol)??null;
+  const ticker=tickerRows.find(row=>String(row?.symbol??"").toUpperCase()===symbol)??null;
+  const tradeRows=payloadRows(trades);
+  const execution=estimateSellBook(bitpinBook(book),referenceQuantityBtc,quoteAsset);
+  const listed=Boolean(market);
+  const active=listed&&market.tradable===true&&market.suspended!==true;
+  return {
+    provider:"Bitpin",
+    market:symbol,
+    quoteAsset,
+    quoteUnit:quoteAsset==="IRT"?"TOMAN":"USDT",
+    marketListed:listed,
+    marketActive:listed?active:null,
+    minimumBaseQuantityBtc:null,
+    minimumQuoteNotional:null,
+    pricePrecision:finite(market?.price_precision),
+    baseAmountPrecision:finite(market?.base_amount_precision),
+    quoteAmountPrecision:finite(market?.quote_amount_precision),
+    tickerLast:positive(ticker?.price),
+    tickerTimestamp:finite(ticker?.timestamp),
+    recentTradeCount:tradeRows.length,
+    book:execution,
+    api:{
+      markets:marketRows.length?"usable":"missing_or_invalid",
+      tickers:tickerRows.length?"usable":"missing_or_invalid",
+      orderbook:execution.status==="unavailable"?"missing_or_invalid":"usable",
+      trades:Array.isArray(unwrapApiPayload(trades))?"usable":"missing_or_invalid"
+    },
+    documentationCaveat:"Bitpin's official public SDK describes these market-data routes as unauthenticated. Public market metadata does not expose a verified minimum notional in the normalized response; do not infer one from precision fields."
+  };
+}
+
+function assessNobitexPair({symbol,quoteAsset,stats,book,trades},
+  referenceQuantityBtc=REFERENCE_BTC_QUANTITY) {
+  const statsBody=unwrapApiPayload(stats);
+  const statsMap=isRecord(statsBody?.stats)?statsBody.stats:{};
+  const statKey=quoteAsset==="RIAL"?"btc-rls":"btc-usdt";
+  const market=statsMap[statKey]??null;
+  const bookBody=nobitexBook(book);
+  const tradeBody=unwrapApiPayload(trades);
+  const tradeRows=Array.isArray(tradeBody?.trades)?tradeBody.trades:[];
+  const execution=estimateSellBook(bookBody,referenceQuantityBtc,quoteAsset);
+  return {
+    provider:"Nobitex",
+    market:symbol,
+    quoteAsset,
+    quoteUnit:quoteAsset,
+    marketListed:Boolean(market),
+    marketActive:market?market.isClosed!==true:null,
+    bestBid:positive(bookBody?.bids?.[0]?.[0]),
+    bestAsk:positive(bookBody?.asks?.[0]?.[0]),
+    tickerLast:positive(market?.latest),
+    tickerTimestamp:null,
+    baseVolume:positive(market?.volumeSrc),
+    quoteVolume:positive(market?.volumeDst),
+    recentTradeCount:tradeRows.length,
+    book:execution,
+    api:{
+      stats:market?"usable":"market_missing_or_stats_unavailable",
+      orderbook:execution.status==="unavailable"?"missing_or_invalid":"usable",
+      trades:Array.isArray(tradeBody?.trades)?"usable":"missing_or_invalid"
+    },
+    ...(quoteAsset==="RIAL"?{tomanConversion:{numerator:1,denominator:10,unit:"TOMAN"}}:{}),
+    documentationCaveat:quoteAsset==="RIAL"
+      ?"Nobitex's BTCIRT path and market stats use Rial-denominated prices; divide quote amounts by 10 before comparing with Toman venues."
+      :"Nobitex public market-data path is BTCUSDT; quote amounts are USDT."
+  };
+}
+
 async function getJson(fetchImpl, url, timeoutMs) {
   const started = Date.now();
   try {
     const response = await fetchImpl(url, {
       method: "GET",
-      headers: {accept: "application/json"},
+      headers: {accept: "application/json", "user-agent": "tabdeal-ai-trader-readonly-probe/1.0"},
       redirect: "follow",
       signal: AbortSignal.timeout(timeoutMs)
     });
@@ -283,13 +391,33 @@ export async function runDomesticExchangeProbe({
     exchangeInfo: TABDEAL_BASE + "/exchangeInfo",
     depth: TABDEAL_BASE + "/depth?symbol=BTCUSDT&limit=5"
   };
+  const bitpinUrls = {
+    markets: BITPIN_BASE + "/mkt/markets/",
+    tickers: BITPIN_BASE + "/mkt/tickers/",
+    bookBtcUsdt: BITPIN_BASE + "/mth/orderbook/BTC_USDT/?limit=50",
+    tradesBtcUsdt: BITPIN_BASE + "/mth/matches/BTC_USDT/?limit=50",
+    bookBtcIrt: BITPIN_BASE + "/mth/orderbook/BTC_IRT/?limit=50",
+    tradesBtcIrt: BITPIN_BASE + "/mth/matches/BTC_IRT/?limit=50"
+  };
+  const nobitexUrls = {
+    statsBtcUsdt: NOBITEX_BASE + "/market/stats?srcCurrency=btc&dstCurrency=usdt",
+    bookBtcUsdt: NOBITEX_BASE + "/v3/orderbook/BTCUSDT",
+    tradesBtcUsdt: NOBITEX_BASE + "/v2/trades/BTCUSDT",
+    statsBtcIrt: NOBITEX_BASE + "/market/stats?srcCurrency=btc&dstCurrency=rls",
+    bookBtcIrt: NOBITEX_BASE + "/v3/orderbook/BTCIRT",
+    tradesBtcIrt: NOBITEX_BASE + "/v2/trades/BTCIRT"
+  };
 
-  const [exirResults, wallexResults, tabdealResults] = await Promise.all([
+  const [exirResults, wallexResults, tabdealResults, bitpinResults, nobitexResults] = await Promise.all([
     Promise.all(Object.entries(exirUrls).map(async ([name, url]) => [name, await getJson(fetchImpl, url, timeoutMs)]))
       .then(rows => Object.fromEntries(rows)),
     Promise.all(Object.entries(wallexUrls).map(async ([name, url]) => [name, await getJson(fetchImpl, url, timeoutMs)]))
       .then(rows => Object.fromEntries(rows)),
     Promise.all(Object.entries(tabdealUrls).map(async ([name, url]) => [name, await getJson(fetchImpl, url, timeoutMs)]))
+      .then(rows => Object.fromEntries(rows)),
+    Promise.all(Object.entries(bitpinUrls).map(async ([name, url]) => [name, await getJson(fetchImpl, url, timeoutMs)]))
+      .then(rows => Object.fromEntries(rows)),
+    Promise.all(Object.entries(nobitexUrls).map(async ([name, url]) => [name, await getJson(fetchImpl, url, timeoutMs)]))
       .then(rows => Object.fromEntries(rows))
   ]);
 
@@ -310,10 +438,58 @@ export async function runDomesticExchangeProbe({
     exchangeInfo: tabdealResults.exchangeInfo.ok ? tabdealResults.exchangeInfo.payload : null
   }, tabdealResults.depth.ok ? tabdealResults.depth.payload : null, referenceQuantityBtc);
 
+  const bitpinMarkets = [
+    assessBitpinPair({
+      symbol:"BTC_USDT",quoteAsset:"USDT",
+      markets:bitpinResults.markets.ok?bitpinResults.markets.payload:null,
+      tickers:bitpinResults.tickers.ok?bitpinResults.tickers.payload:null,
+      book:bitpinResults.bookBtcUsdt.ok?bitpinResults.bookBtcUsdt.payload:null,
+      trades:bitpinResults.tradesBtcUsdt.ok?bitpinResults.tradesBtcUsdt.payload:null
+    },referenceQuantityBtc),
+    assessBitpinPair({
+      symbol:"BTC_IRT",quoteAsset:"IRT",
+      markets:bitpinResults.markets.ok?bitpinResults.markets.payload:null,
+      tickers:bitpinResults.tickers.ok?bitpinResults.tickers.payload:null,
+      book:bitpinResults.bookBtcIrt.ok?bitpinResults.bookBtcIrt.payload:null,
+      trades:bitpinResults.tradesBtcIrt.ok?bitpinResults.tradesBtcIrt.payload:null
+    },referenceQuantityBtc)
+  ];
+  const nobitexMarkets = [
+    assessNobitexPair({
+      symbol:"BTCUSDT",quoteAsset:"USDT",
+      stats:nobitexResults.statsBtcUsdt.ok?nobitexResults.statsBtcUsdt.payload:null,
+      book:nobitexResults.bookBtcUsdt.ok?nobitexResults.bookBtcUsdt.payload:null,
+      trades:nobitexResults.tradesBtcUsdt.ok?nobitexResults.tradesBtcUsdt.payload:null
+    },referenceQuantityBtc),
+    assessNobitexPair({
+      symbol:"BTCIRT",quoteAsset:"RIAL",
+      stats:nobitexResults.statsBtcIrt.ok?nobitexResults.statsBtcIrt.payload:null,
+      book:nobitexResults.bookBtcIrt.ok?nobitexResults.bookBtcIrt.payload:null,
+      trades:nobitexResults.tradesBtcIrt.ok?nobitexResults.tradesBtcIrt.payload:null
+    },referenceQuantityBtc)
+  ];
+
   const providers = [
     { ...exir, endpointChecks: callSummary(exirResults) },
     { ...wallex, endpointChecks: callSummary(wallexResults) },
-    { ...tabdeal, endpointChecks: callSummary(tabdealResults) }
+    { ...tabdeal, endpointChecks: callSummary(tabdealResults) },
+    ...bitpinMarkets.map((market,index)=>({
+      ...market,
+      endpointChecks:index===0?callSummary(bitpinResults):{
+        orderbook:callSummary({orderbook:bitpinResults.bookBtcIrt}).orderbook,
+        trades:callSummary({trades:bitpinResults.tradesBtcIrt}).trades,
+        markets:callSummary({markets:bitpinResults.markets}).markets,
+        tickers:callSummary({tickers:bitpinResults.tickers}).tickers
+      }
+    })),
+    ...nobitexMarkets.map((market,index)=>({
+      ...market,
+      endpointChecks:index===0?callSummary(nobitexResults):{
+        stats:callSummary({stats:nobitexResults.statsBtcIrt}).stats,
+        orderbook:callSummary({orderbook:nobitexResults.bookBtcIrt}).orderbook,
+        trades:callSummary({trades:nobitexResults.tradesBtcIrt}).trades
+      }
+    }))
   ];
 
   return {
