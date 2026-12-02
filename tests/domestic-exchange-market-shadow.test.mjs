@@ -530,3 +530,30 @@ test("default book sampler selects at most two markets per quote unit",()=>{
   assert.deepEqual(new Set(chosen.map(x=>x.quoteUnit)),new Set(["TOMAN","USDT"]));
   assert.ok(chosen.every(x=>x.listings.length===3));
 });
+
+
+test("trade freshness is anchored to book capture while sample age remains separate",()=>{
+  const capturedAt=1796231000000;
+  const now=capturedAt+10*60_000;
+  const rows=["BITPIN","NOBITEX"].map(venue=>({
+    venue,base_asset:"BTC",symbol:venue==="BITPIN"?"BTC_USDT":"BTCUSDT",
+    quote_unit:"USDT",raw_quote_asset:"USDT",captured_at_ms:capturedAt,
+    source_timestamp_ms:null,market_status:"active",book_status:"ready",
+    best_bid_raw:60000,best_ask_raw:60010,best_bid_comparable:60000,best_ask_comparable:60010,
+    spread_bps:1.666,bid_depth_5_quote_raw:1000,ask_depth_5_quote_raw:1000,
+    bid_depth_5_quote_comparable:1000,ask_depth_5_quote_comparable:1000,
+    quote_conversion_factor:1,selection_reason:"ROTATION",error_code:null,
+    trade_count:10,latest_trade_time_ms:capturedAt-15000,
+    trade_request_latency_ms:100,trade_http_status:200,trade_error_code:null
+  }));
+  const view=buildCrossVenueBookView({
+    latestRows:rows,latestCaptureMs:capturedAt,nowMs:now
+  });
+  assert.equal(view.groups[0].validBookVenueCount,2);
+  assert.equal(view.groups[0].freshTradeVenueCount,2);
+  assert.equal(view.groups[0].crossVenueResearchReady,true);
+  assert.equal(view.groups[0].listings[0].sampleAgeSeconds,600);
+  assert.equal(view.groups[0].listings[0].tradeAgeAtCaptureSeconds,15);
+  assert.equal(view.groups[0].listings[0].latestTradeAgeSeconds,615);
+  assert.equal(view.groups[0].listings[0].recentTradeFreshAtCapture,true);
+});
