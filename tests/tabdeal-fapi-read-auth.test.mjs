@@ -45,6 +45,21 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
     apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
     params:{symbol:"BTC_IRT"},timestamp:fixedTime
   }),/symbol_not_allowlisted/);
+  const openOrdersRequest = buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/openOrders",
+    params:{limit:100},timestamp:fixedTime
+  });
+  assert.equal(openOrdersRequest.method,"GET");
+  assert.equal(new URL(openOrdersRequest.url).pathname,"/r/fapi/v1/openOrders");
+  assert.equal(new URL(openOrdersRequest.url).searchParams.get("limit"),"100");
+  assert.throws(() => buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/openOrders",
+    params:{limit:101},timestamp:fixedTime
+  }),/open_orders_limit_invalid/);
+  assert.throws(() => buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/openOrders",
+    params:{symbol:"BTC_IRT"},timestamp:fixedTime
+  }),/symbol_not_allowlisted/);
   const transferHistoryRequest = buildTabdealSignedFapiReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/v1/transfer",
     params:{startTime:fixedTime-1000,endTime:fixedTime,limit:100},
@@ -133,6 +148,8 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
         {tranId:2,asset:"USDT",amount:"10.0",type:1,status:"CONFIRMED",timestamp:fixedTime-1000},
         {tranId:3,asset:"USDT",amount:"50.0",type:2,status:"PENDING",timestamp:fixedTime-500}
       ];
+    } else if(parsed.pathname.endsWith("/v1/openOrders")){
+      body=[];
     } else if(parsed.pathname.endsWith("/v1/leverage")){
       body={symbol:parsed.searchParams.get("symbol"),leverage:10};
     } else if(parsed.pathname.endsWith("/v1/userTrades")){
@@ -147,7 +164,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     apiKey:"test-key",apiSecret:"test-secret",fetchImpl,nowMs:fixedTime
   });
 
-  assert.equal(calls.length,5+TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.length+
+  assert.equal(calls.length,6+TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.length+
     (TABDEAL_FAPI_AUDIT_SYMBOLS.length-1)+TABDEAL_FAPI_AUDIT_SYMBOLS.length);
   assert.ok(calls.every(call=>call.options.method==="GET"));
   assert.ok(calls.every(call=>call.url.pathname.startsWith("/r/fapi/")));
@@ -157,6 +174,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/positionRisk")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/income")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/transfer")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/openOrders")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/userTrades")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/leverage")));
 
@@ -168,6 +186,9 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.balanceRead.usdtAssetStatus,"present");
   assert.equal(report.balanceRead.usdtAvailableBalanceStatus,"positive");
   assert.equal(report.positionsRead.openPositionCount,0);
+  assert.equal(report.openOrdersRead.status,"read");
+  assert.equal(report.openOrdersRead.openOrderCount,0);
+  assert.deepEqual(report.openOrdersRead.statusCounts,[]);
   assert.equal(report.leverageRead.symbolFormat,"COMPACT");
   assert.deepEqual(report.leverageRead.symbolFormatProbes.map(x=>x.symbol),["BTCUSDT","BTC_USDT"]);
   assert.equal(report.leverageRead.symbolFormatProbes.length,2);
@@ -216,6 +237,7 @@ test("selects the underscore symbol format only when the compact format is rejec
       if(path.endsWith("/v3/positionRisk")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v1/income")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v1/transfer")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/openOrders")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v1/leverage")){
         requestedSymbols.push(symbol);
         if(symbol==="BTCUSDT") return {
@@ -304,6 +326,7 @@ test("does not promote Spot-only trade permission into FAPI permission",async()=
       if(path.endsWith("/v3/positionRisk")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v1/income")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v1/transfer")) return {ok:true,status:200,text:async()=>"[]"};
+      if(path.endsWith("/v1/openOrders")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v1/leverage")) return {ok:true,status:200,text:async()=>JSON.stringify({leverage:10})};
       if(path.endsWith("/v1/userTrades")) return {ok:true,status:200,text:async()=>"[]"};
       return {ok:false,status:404,text:async()=>"{}"};
