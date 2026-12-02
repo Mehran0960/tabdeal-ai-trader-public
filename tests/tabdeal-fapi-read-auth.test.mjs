@@ -184,9 +184,10 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     apiKey:"test-key",apiSecret:"test-secret",fetchImpl,nowMs:fixedTime
   });
 
-  assert.equal(calls.length,8+TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.length+
+  assert.equal(calls.length,5+TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS.length+
     TABDEAL_FAPI_AUDIT_SYMBOLS.length+
-    (TABDEAL_FAPI_AUDIT_SYMBOLS.length-1)+TABDEAL_FAPI_AUDIT_SYMBOLS.length);
+    (TABDEAL_FAPI_AUDIT_SYMBOLS.length-1)+
+    TABDEAL_FAPI_AUDIT_SYMBOLS.length+2);
   assert.ok(calls.every(call=>call.options.method==="GET"));
   const privateCalls=calls.filter(call=>!call.url.pathname.endsWith("/v1/exchangeInfo"));
   assert.ok(privateCalls.every(call=>call.url.pathname.startsWith("/r/fapi/")));
