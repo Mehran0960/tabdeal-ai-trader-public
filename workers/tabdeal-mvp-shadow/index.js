@@ -419,6 +419,7 @@ export const TABDEAL_IRT_MIN_SIDE_DEPTH_MULTIPLE = 5;
 export const TABDEAL_IRT_MAX_USDTIRT_SPREAD_BPS = 5;
 
 const DYNAMIC_WATCHLIST_REFRESH_MS = 15 * 60_000;
+const DYNAMIC_WATCHLIST_STALE_RETRY_MS = 60_000;
 const MAX_DYNAMIC_PAPER_SYMBOLS = 2;
 const MAX_CONCURRENT_MARKET_POLLS = 6;
 const DYNAMIC_WATCHLIST_FETCH_TIMEOUT_MS = 6_000;
@@ -524,9 +525,16 @@ export async function readTabdealDynamicWatchlist(env, {
     Number(stored?.valid_until_ms) > nowMs &&
     cached.validUntilMs > nowMs;
   const lastAttemptAtMs = Number(stored?.last_attempt_at_ms) || 0;
+  // A stale-source response can race a successful upstream publication: the
+  // Worker may fetch the previous raw-file revision just before the collector
+  // pushes the new one. Retry that one error promptly; retain the normal
+  // backoff for network, schema, safety and other failures.
+  const retryDelayMs = stored?.last_error_code === "tabdeal_dynamic_watchlist_stale_or_invalid_time"
+    ? DYNAMIC_WATCHLIST_STALE_RETRY_MS
+    : DYNAMIC_WATCHLIST_REFRESH_MS;
   const refreshCoolingDown = lastAttemptAtMs > 0 &&
     nowMs >= lastAttemptAtMs &&
-    nowMs - lastAttemptAtMs < DYNAMIC_WATCHLIST_REFRESH_MS;
+    nowMs - lastAttemptAtMs < retryDelayMs;
 
   if (!refresh || refreshCoolingDown) {
     return {

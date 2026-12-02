@@ -336,3 +336,61 @@ test("caches a valid no-candidate result briefly instead of recording a schema e
   assert.equal(third.status, "refreshed_empty");
   assert.equal(fetchCount, 2);
 });
+
+
+test("retries a stale dynamic source shortly after publication may have advanced", async () => {
+  const db = dynamicWatchlistDb();
+  let fetchCount = 0;
+  const stalePayload = {
+    ...validPayload(),
+    generatedAt: new Date(NOW - 9 * 60 * 60_000).toISOString(),
+    validUntil: new Date(NOW - 60 * 60_000).toISOString()
+  };
+  const fetchImpl = async () => {
+    fetchCount++;
+    return {
+      ok: true,
+      json: async () => fetchCount === 1 ? stalePayload : validPayload()
+    };
+  };
+
+  const first = await readTabdealDynamicWatchlist({DB: db.DB}, {
+    nowMs: NOW, fetchImpl
+  });
+  assert.equal(first.status, "core_only");
+  assert.match(first.lastErrorCode, /stale_or_invalid_time/);
+  assert.equal(fetchCount, 1);
+
+  const beforeRetry = await readTabdealDynamicWatchlist({DB: db.DB}, {
+    nowMs: NOW + 59_000, fetchImpl
+  });
+  assert.equal(beforeRetry.status, "core_only");
+  assert.equal(fetchCount, 1);
+
+  const retry = await readTabdealDynamicWatchlist({DB: db.DB}, {
+    nowMs: NOW + 60_000, fetchImpl
+  });
+  assert.equal(retry.status, "refreshed");
+  assert.deepEqual(retry.dynamicSymbols, ["SUIUSDT"]);
+  assert.equal(fetchCount, 2);
+});
+
+test("keeps the normal fifteen-minute backoff for non-stale refresh failures", async () => {
+  const db = dynamicWatchlistDb();
+  let fetchCount = 0;
+  const fetchImpl = async () => {
+    fetchCount++;
+    return {ok: false, status: 503, json: async () => ({})};
+  };
+  const first = await readTabdealDynamicWatchlist({DB: db.DB}, {
+    nowMs: NOW, fetchImpl
+  });
+  assert.equal(first.status, "core_only");
+  assert.equal(db.row.last_error_code, "dynamic_watchlist_http_503");
+
+  const second = await readTabdealDynamicWatchlist({DB: db.DB}, {
+    nowMs: NOW + 60_000, fetchImpl
+  });
+  assert.equal(second.status, "core_only");
+  assert.equal(fetchCount, 1);
+});
