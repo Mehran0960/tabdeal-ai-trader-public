@@ -122,6 +122,19 @@ The separate BTC slow-trend screen remained negative (-1.13% OOS) with one compl
 
 The next research step is point-in-time universe validation using timestamped local liquidity snapshots, rather than backtesting only the most recently liquid symbols. Keep all current execution, Paper-promotion, and risk gates unchanged.
 
+## Worker adoption and live BNB trade-tape check (05:34 UTC)
+
+The Worker subsequently fetched and accepted the published BNBUSDT watchlist entry:
+
+- Watchlist source timestamp: 2026-12-02 05:22:42.763 UTC.
+- Worker cache now references that source, selects `BNBUSDT`, and has no refresh error.
+- The BNB trade poll completed at 2026-12-02 05:34:04.730 UTC. The latest actual trade returned by the endpoint was timestamped 05:26:08.931 UTC; the poll result was `stale_latest_trade`. Continuity epoch and gap count remained zero. The public endpoint is reachable, but the latest trade is no longer recent enough for entry eligibility.
+- The recent local one-minute window contained 59 candles: 6 trade-active minutes, 53 explicit no-trade minutes and 9 trades in total. The no-trade ratio was approximately 89.8%, above the opportunity engine's 75% ceiling. BNB remains data capture only.
+- The most recent dual-market opportunity snapshot visible at 05:34 UTC was generated at 05:30:14.266 UTC, before the BNB Worker poll. It evaluated 9 markets, ranked one DOGEUSDT candidate blocked by `trade_tape_too_sparse`, and had zero Paper-eligible candidates. Do not claim that this snapshot evaluates BNB.
+- The dual-market Paper portfolio still had zero completed trades and no open position. Its recorded maximum drawdown was 0.4333% on virtual equity; this is a paper-state metric, not a result from live funds.
+
+The dynamic watchlist refresh was expedited only by resetting its cached `last_attempt_at_ms` timestamp after verifying the source generation and absence of a refresh error. It caused the next scheduled Worker execution to fetch the newly published public list; it did not alter candidate thresholds, trading permissions, risk limits, balances, or orders.
+
 ## Account and execution boundary
 
 The read-only account audit confirmed that signed Spot account access works, `canTrade=true`, and Maker/Taker commissions are each 40 bps per side. It also found duplicate USDT and IRT balance rows with no account/wallet discriminator fields. The balances therefore remain ambiguous and must not be summed or selected heuristically.
