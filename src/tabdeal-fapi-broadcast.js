@@ -437,8 +437,9 @@ export async function collectTabdealFapiBroadcastTrades({
           state.parseStatusCounts[parsed.status] = (state.parseStatusCounts[parsed.status] || 0) + 1;
           if (state.messageSamples.length < 4) state.messageSamples.push({dataKind, decodedType:typeof decoded, status:parsed.status, preview});
           if (parsed.status === "trade") {
-            if (state.seenTradeIds.has(parsed.trade.id)) { state.duplicateTradeCount++; return; }
-            state.seenTradeIds.add(parsed.trade.id);
+            const dedupeKey = parsed.trade.dedupeKey ?? parsed.trade.id;
+            if (state.seenTradeIds.has(dedupeKey)) { state.duplicateTradeCount++; return; }
+            state.seenTradeIds.add(dedupeKey);
             if (state.trades.length < MAX_TRADES_PER_SYMBOL) state.trades.push(parsed.trade);
             else state.truncated = true;
           } else if (parsed.status === "malformed_json" || parsed.status === "invalid_trade_fields" ||
