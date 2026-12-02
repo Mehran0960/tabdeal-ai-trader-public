@@ -146,6 +146,27 @@ test("Worker scheduled paper portfolio opens one virtual position and persists a
   assert.equal(stored.state.portfolioId,TABDEAL_PAPER_BOT_POLICY.portfolioId);
 });
 
+test("monitor-only Worker tick does not fetch candidate markets or open a legacy position",async()=> {
+  const db=paperDbMock(signalRow());
+  const env={DB:db.DB};
+  const requests=[];
+  const result=await runTabdealPaperBot(env,{
+    nowMs,allowNewEntries:false,
+    fetchImpl:async url=>{
+      requests.push(String(url));
+      throw new Error("monitor_only_without_position_must_not_fetch_market_data");
+    }
+  });
+  assert.equal(result.status,"evaluated");
+  assert.equal(result.action,"WAIT");
+  assert.equal(result.reason,
+    "paper_bot_new_entries_disabled_authoritative_dual_market_portfolio");
+  assert.equal(result.openPosition,null);
+  assert.equal(result.events,0);
+  assert.equal(requests.length,0);
+  assert.equal(db.inspect().state.position,null);
+});
+
 test("Worker paper portfolio skips overlapping cron tick while lease is held",async()=>{
   const db=paperDbMock(signalRow());
   const env={DB:db.DB};
