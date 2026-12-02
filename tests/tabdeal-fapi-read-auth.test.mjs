@@ -195,7 +195,12 @@ test("selects the underscore symbol format only when the compact format is rejec
   assert.equal(report.leverageRead.symbolFormat,"UNDERSCORE");
   assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorClass,"symbol_or_market_rejected");
   assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorCode,1208);
-  assert.equal(report.leverageRead.allCoreSymbolsVerified,true);
+  assert.equal(report.leverageRead.allCoreSymbolsVerified,true,JSON.stringify({
+    selectedFormat:report.leverageRead.symbolFormat,
+    probe:report.leverageRead.symbolFormatProbes.map(x=>({symbol:x.symbol,status:x.status,httpStatus:x.httpStatus,code:x.apiErrorCode})),
+    symbols:report.leverageRead.symbols.map(x=>({symbol:x.symbol,status:x.status,httpStatus:x.httpStatus,code:x.apiErrorCode,leverage:x.currentLeverage})),
+    requestedSymbols
+  }));
   assert.ok(requestedSymbols.includes("BTC_USDT"));
   assert.ok(requestedSymbols.includes("ETH_USDT"));
   assert.equal(requestedSymbols.includes("ETHUSDT"),false);
