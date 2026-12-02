@@ -62,6 +62,140 @@ INSERT INTO domestic_exchange_book_snapshots (
 ON CONFLICT(venue,symbol,captured_at_ms) DO NOTHING
 `;
 
+
+const MIN_RESEARCH_WINDOW_HOURS = 166;
+const MIN_RESEARCH_SNAPSHOTS = Math.ceil(7 * 24 * 12 * 0.9);
+const MIN_VALID_BOOK_PERCENT = 95;
+
+function finiteNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function comparableQuoteUnit(rawUnit) {
+  const unit = String(rawUnit ?? "").toUpperCase();
+  if (unit === "RIAL") return {unit:"TOMAN",factor:0.1,conversion:"RIAL_TO_TOMAN_DIVIDE_BY_10"};
+  if (unit === "TOMAN" || unit === "USDT") return {unit,factor:1,conversion:"IDENTITY"};
+  return {unit:unit || "UNKNOWN",factor:null,conversion:"UNSUPPORTED"};
+}
+
+export function buildVenueComparison(summary, nowMs = Date.now()) {
+  const sourceRows = Array.isArray(summary?.summary) ? summary.summary : [];
+  const normalized = sourceRows.map(row => {
+    const quote = comparableQuoteUnit(row.quote_unit);
+    const snapshots = Math.max(0, finiteNumber(row.snapshots) ?? 0);
+    const validBooks = Math.max(0, finiteNumber(row.valid_books) ?? 0);
+    const validBookPercent = snapshots > 0
+      ? (finiteNumber(row.valid_book_pct) ?? (validBooks / snapshots * 100))
+      : 0;
+    const firstCaptureMs = finiteNumber(row.first_capture_ms);
+    const latestCaptureMs = finiteNumber(row.latest_capture_ms);
+    const sampleWindowHours = firstCaptureMs !== null && latestCaptureMs !== null
+      ? Math.max(0, (latestCaptureMs - firstCaptureMs) / 3_600_000)
+      : 0;
+    const latestTradeMs = finiteNumber(row.latest_trade_time_ms);
+    const latestTradeAgeSeconds = latestTradeMs !== null
+      ? Math.max(0, Math.round((nowMs - latestTradeMs) / 1000))
+      : null;
+    const latestMarketStatus = String(row.latest_market_status ?? "unknown").toLowerCase();
+    const blockers = [];
+    if (!quote.factor) blockers.push("unsupported_quote_unit");
+    if (sampleWindowHours < MIN_RESEARCH_WINDOW_HOURS) blockers.push("less_than_seven_days_of_observations");
+    if (snapshots < MIN_RESEARCH_SNAPSHOTS) blockers.push("insufficient_snapshot_count");
+    if (validBookPercent < MIN_VALID_BOOK_PERCENT) blockers.push("valid_book_coverage_below_95_percent");
+    if (latestMarketStatus !== "active") blockers.push("market_not_confirmed_active");
+    const factor = quote.factor ?? 1;
+    const rawBidDepth = finiteNumber(row.avg_bid_depth_5_quote);
+    const rawAskDepth = finiteNumber(row.avg_ask_depth_5_quote);
+    return {
+      venue: String(row.venue ?? "UNKNOWN"),
+      symbol: String(row.symbol ?? ""),
+      market: String(row.base_asset ?? "UNKNOWN").toUpperCase() + "/" + quote.unit,
+      baseAsset: String(row.base_asset ?? "UNKNOWN").toUpperCase(),
+      rawQuoteAsset: String(row.quote_asset ?? "UNKNOWN").toUpperCase(),
+      rawQuoteUnit: String(row.quote_unit ?? "UNKNOWN").toUpperCase(),
+      comparableQuoteUnit: quote.unit,
+      quoteNormalization: quote.conversion,
+      quoteNormalizationFactor: quote.factor,
+      snapshots,
+      validBooks,
+      validBookPercent: Number(validBookPercent.toFixed(2)),
+      sampleWindowHours: Number(sampleWindowHours.toFixed(2)),
+      averageSpreadBps: finiteNumber(row.avg_spread_bps),
+      averageBidDepth5QuoteRaw: rawBidDepth,
+      averageAskDepth5QuoteRaw: rawAskDepth,
+      averageBidDepth5ComparableQuote: rawBidDepth === null ? null : Number((rawBidDepth * factor).toFixed(2)),
+      averageAskDepth5ComparableQuote: rawAskDepth === null ? null : Number((rawAskDepth * factor).toFixed(2)),
+      averageRequestLatencyMs: finiteNumber(row.avg_latency_ms),
+      latestMarketStatus,
+      latestTradeAt: latestTradeMs === null ? null : new Date(latestTradeMs).toISOString(),
+      latestTradeAgeSeconds,
+      latestTradeFreshWithin180s: latestTradeAgeSeconds !== null && latestTradeAgeSeconds <= 180,
+      researchScreeningEligible: blockers.length === 0,
+      researchScreeningBlockers: blockers,
+      accountFeeVerified: false,
+      executableBookWalkAvailable: false,
+      executionEligible: false
+    };
+  });
+
+  const grouped = new Map();
+  for (const venue of normalized) {
+    if (!venue.baseAsset || venue.baseAsset === "UNKNOWN" || venue.comparableQuoteUnit === "UNKNOWN") continue;
+    const key = venue.market;
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(venue);
+  }
+
+  const groups = [...grouped.entries()].sort(([a],[b]) => a.localeCompare(b)).map(([market, venues]) => {
+    const eligibleCount = venues.filter(venue => venue.researchScreeningEligible).length;
+    return {
+      market,
+      comparableQuoteUnit: venues[0]?.comparableQuoteUnit ?? "UNKNOWN",
+      venueCount: venues.length,
+      researchEligibleVenueCount: eligibleCount,
+      comparisonReady: venues.length >= 2 && eligibleCount >= 2,
+      status: venues.length >= 2 && eligibleCount >= 2
+        ? "ready_for_research_comparison"
+        : "insufficient_venue_evidence",
+      venues: venues.sort((a,b) => a.venue.localeCompare(b.venue))
+    };
+  });
+
+  return {
+    status: "read_only_public_venue_comparison",
+    generatedAt: new Date(nowMs).toISOString(),
+    lookbackHours: finiteNumber(summary?.lookbackHours),
+    minimumEvidence: {
+      sampleWindowHours: MIN_RESEARCH_WINDOW_HOURS,
+      snapshotsPerMarket: MIN_RESEARCH_SNAPSHOTS,
+      validBookPercent: MIN_VALID_BOOK_PERCENT,
+      purpose: "research_comparison_only_not_live_execution"
+    },
+    decision: groups.some(group => group.comparisonReady)
+      ? "AT_LEAST_ONE_MARKET_HAS_MINIMUM_RESEARCH_EVIDENCE"
+      : "WAIT_FOR_MORE_COMPARABLE_MARKET_EVIDENCE",
+    groups,
+    limitations: {
+      accountSpecificFeesIncluded: false,
+      feeVerificationComplete: false,
+      orderBookLevelWalkIncluded: false,
+      queuePositionAndPartialFillModelIncluded: false,
+      venueRankingProduced: false,
+      liveRoutingAllowed: false,
+      note: "Spread and top-five depth are descriptive market observations, not net executable prices or proof of arbitrage."
+    },
+    safety: {
+      publicGetOnly: true,
+      credentialsUsed: false,
+      privateEndpointsUsed: false,
+      ordersPlaced: 0,
+      cancellationsSent: 0,
+      fundsMoved: false
+    }
+  };
+}
+
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const positive = value => {
   const number = Number(value);
@@ -337,16 +471,24 @@ async function readSummary(env,hours=24) {
   const cutoff=Date.now()-safeHours*3_600_000;
   const [rows,last]=await Promise.all([
     env.DB.prepare(
-      "SELECT venue,symbol,quote_unit,COUNT(*) AS snapshots,"+
-      "SUM(CASE WHEN book_status='ready' THEN 1 ELSE 0 END) AS valid_books,"+
-      "ROUND(AVG(spread_bps),2) AS avg_spread_bps,"+
-      "ROUND(MIN(spread_bps),2) AS min_spread_bps,"+
-      "ROUND(AVG(bid_depth_5_quote),2) AS avg_bid_depth_5_quote,"+
-      "ROUND(AVG(ask_depth_5_quote),2) AS avg_ask_depth_5_quote,"+
-      "MAX(latest_trade_time_ms) AS latest_trade_time_ms,"+
-      "MAX(captured_at_ms) AS latest_capture_ms "+
-      "FROM domestic_exchange_book_snapshots WHERE captured_at_ms>=? "+
-      "GROUP BY venue,symbol,quote_unit ORDER BY venue,symbol"
+      "SELECT s.venue,s.symbol,s.base_asset,s.quote_asset,s.quote_unit,"+
+      "COUNT(*) AS snapshots,"+
+      "SUM(CASE WHEN s.book_status='ready' THEN 1 ELSE 0 END) AS valid_books,"+
+      "ROUND(100.0*SUM(CASE WHEN s.book_status='ready' THEN 1 ELSE 0 END)/COUNT(*),2) AS valid_book_pct,"+
+      "ROUND(AVG(s.spread_bps),2) AS avg_spread_bps,"+
+      "ROUND(MIN(s.spread_bps),2) AS min_spread_bps,"+
+      "ROUND(AVG(s.bid_depth_5_quote),2) AS avg_bid_depth_5_quote,"+
+      "ROUND(AVG(s.ask_depth_5_quote),2) AS avg_ask_depth_5_quote,"+
+      "ROUND(AVG(s.latency_ms),2) AS avg_latency_ms,"+
+      "MIN(s.captured_at_ms) AS first_capture_ms,"+
+      "MAX(s.latest_trade_time_ms) AS latest_trade_time_ms,"+
+      "MAX(s.captured_at_ms) AS latest_capture_ms,"+
+      "(SELECT latest.market_status FROM domestic_exchange_book_snapshots latest "+
+      "WHERE latest.venue=s.venue AND latest.symbol=s.symbol "+
+      "ORDER BY latest.captured_at_ms DESC LIMIT 1) AS latest_market_status "+
+      "FROM domestic_exchange_book_snapshots s WHERE s.captured_at_ms>=? "+
+      "GROUP BY s.venue,s.symbol,s.base_asset,s.quote_asset,s.quote_unit "+
+      "ORDER BY s.venue,s.symbol"
     ).bind(cutoff).all(),
     env.DB.prepare(
       "SELECT MAX(captured_at_ms) AS latest_capture_ms,COUNT(*) AS total_rows "+
@@ -404,6 +546,14 @@ export default {
     if (url.pathname==="/summary") {
       try { return json(await readSummary(env,url.searchParams.get("hours")??24)); }
       catch { return json({status:"unavailable",error:"summary_read_failed"},503); }
+    }
+    if (url.pathname==="/comparison") {
+      try {
+        const summary=await readSummary(env,url.searchParams.get("hours")??168);
+        return json(buildVenueComparison(summary));
+      } catch {
+        return json({status:"unavailable",error:"comparison_read_failed"},503);
+      }
     }
     return json({error:"not_found"},404);
   },
