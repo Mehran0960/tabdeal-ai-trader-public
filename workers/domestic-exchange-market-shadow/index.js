@@ -1,5 +1,6 @@
 const REQUEST_TIMEOUT_MS = 7_000;
 const RETENTION_DAYS = 30;
+const CAPTURE_COOLDOWN_MS = 4 * 60_000;
 const MAX_TRADE_ROWS = 100;
 const USER_AGENT = "domestic-exchange-market-shadow/1.0";
 
@@ -261,30 +262,60 @@ function makeSnapshot(definition,payloads,capturedAtMs) {
   ];
 }
 
-async function captureOnce(env) {
-  const keys=[...REQUEST_KEYS];
-  const values=await Promise.all(keys.map(key=>fetchPublicJson(ENDPOINTS[key])));
-  const payloads=Object.fromEntries(keys.map((key,index)=>[key,values[index]]));
-  const capturedAtMs=Date.now();
-  const snapshots=MARKETS.map(definition=>makeSnapshot(definition,payloads,capturedAtMs));
-  const statements=snapshots.map(row=>env.DB.prepare(INSERT_SQL).bind(...row));
-  await env.DB.batch(statements);
-  if (new Date(capturedAtMs).getUTCHours()===3 &&
-      new Date(capturedAtMs).getUTCMinutes()===0) {
-    await env.DB.prepare(
-      "DELETE FROM domestic_exchange_book_snapshots WHERE captured_at_ms < ?"
-    ).bind(capturedAtMs-RETENTION_DAYS*86_400_000).run();
+async function captureOnce(env,trigger="cron") {
+  const startedAtMs=Date.now();
+  const lock=await env.DB.prepare(
+    "INSERT INTO domestic_exchange_shadow_control (singleton_id,last_started_at_ms,last_status) "+
+    "VALUES (1,?,'running') ON CONFLICT(singleton_id) DO UPDATE SET "+
+    "last_started_at_ms=excluded.last_started_at_ms,last_finished_at_ms=NULL,"+
+    "last_status='running',last_error_code=NULL "+
+    "WHERE domestic_exchange_shadow_control.last_started_at_ms<=?"
+  ).bind(startedAtMs,startedAtMs-CAPTURE_COOLDOWN_MS).run();
+  if (Number(lock.meta?.changes||0)!==1) {
+    return {status:"cooldown",trigger,startedAtMs};
   }
-  const failures=snapshots.filter(row=>row[10]!=="ready").length;
-  console.info("DOMESTIC_EXCHANGE_SHADOW_CAPTURE",JSON.stringify({
-    capturedAt:new Date(capturedAtMs).toISOString(),
-    marketCount:snapshots.length,
-    bookFailures:failures,
-    requests:keys.length,
-    writes:snapshots.length,
-    liveOrders:0
-  }));
-  return {capturedAtMs,marketCount:snapshots.length,bookFailures:failures,requests:keys.length};
+  try {
+    const keys=[...REQUEST_KEYS];
+    const values=await Promise.all(keys.map(key=>fetchPublicJson(ENDPOINTS[key])));
+    const payloads=Object.fromEntries(keys.map((key,index)=>[key,values[index]]));
+    const capturedAtMs=Date.now();
+    const snapshots=MARKETS.map(definition=>makeSnapshot(definition,payloads,capturedAtMs));
+    const statements=snapshots.map(row=>env.DB.prepare(INSERT_SQL).bind(...row));
+    await env.DB.batch(statements);
+    if (new Date(capturedAtMs).getUTCHours()===3 &&
+        new Date(capturedAtMs).getUTCMinutes()===0) {
+      await env.DB.prepare(
+        "DELETE FROM domestic_exchange_book_snapshots WHERE captured_at_ms < ?"
+      ).bind(capturedAtMs-RETENTION_DAYS*86_400_000).run();
+    }
+    const failures=snapshots.filter(row=>row[10]!=="ready").length;
+    const finishedAtMs=Date.now();
+    await env.DB.prepare(
+      "UPDATE domestic_exchange_shadow_control SET last_finished_at_ms=?,"+
+      "last_status='complete',last_error_code=NULL WHERE singleton_id=1 AND last_started_at_ms=?"
+    ).bind(finishedAtMs,startedAtMs).run();
+    console.info("DOMESTIC_EXCHANGE_SHADOW_CAPTURE",JSON.stringify({
+      trigger,capturedAt:new Date(capturedAtMs).toISOString(),
+      marketCount:snapshots.length,bookFailures:failures,
+      requests:keys.length,writes:snapshots.length,liveOrders:0
+    }));
+    return {status:"complete",trigger,capturedAtMs,marketCount:snapshots.length,
+      bookFailures:failures,requests:keys.length};
+  } catch(error) {
+    const finishedAtMs=Date.now();
+    const raw=String(error?.message||"");
+    const errorCode=/^[a-z0-9_]+$/i.test(raw)?raw:"capture_failed";
+    try {
+      await env.DB.prepare(
+        "UPDATE domestic_exchange_shadow_control SET last_finished_at_ms=?,"+
+        "last_status='error',last_error_code=? WHERE singleton_id=1 AND last_started_at_ms=?"
+      ).bind(finishedAtMs,errorCode,startedAtMs).run();
+    } catch {}
+    console.error("DOMESTIC_EXCHANGE_SHADOW_CAPTURE_FAILED",JSON.stringify({
+      trigger,errorCode,liveOrders:0
+    }));
+    return {status:"error",trigger,errorCode};
+  }
 }
 
 function json(data,status=200) {
@@ -332,14 +363,29 @@ export default {
   async fetch(request,env) {
     const url=new URL(request.url);
     if (request.method!=="GET") return json({error:"method_not_allowed"},405);
+    if (url.pathname==="/collect") {
+      ctx.waitUntil(captureOnce(env,"http"));
+      return json({status:"accepted",mode:"public_market_shadow_only",
+        note:"Collection runs asynchronously; the database cooldown prevents duplicate runs.",
+        safety:{credentialsUsed:false,ordersPlaced:0,fundsMoved:false}},202);
+    }
     if (url.pathname==="/health") {
-      const row=await env.DB.prepare(
-        "SELECT COUNT(*) AS rows,MAX(captured_at_ms) AS latest_capture_ms "+
-        "FROM domestic_exchange_book_snapshots"
-      ).first();
+      const [row,run]=await Promise.all([
+        env.DB.prepare(
+          "SELECT COUNT(*) AS rows,MAX(captured_at_ms) AS latest_capture_ms "+
+          "FROM domestic_exchange_book_snapshots"
+        ).first(),
+        env.DB.prepare(
+          "SELECT last_started_at_ms,last_finished_at_ms,last_status,last_error_code "+
+          "FROM domestic_exchange_shadow_control WHERE singleton_id=1"
+        ).first()
+      ]);
       return json({status:"ok",mode:"public_market_shadow_only",
         snapshots:Number(row?.rows)||0,
         latestCaptureAt:row?.latest_capture_ms?new Date(row.latest_capture_ms).toISOString():null,
+        lastRun:run?{startedAt:new Date(run.last_started_at_ms).toISOString(),
+          finishedAt:run.last_finished_at_ms?new Date(run.last_finished_at_ms).toISOString():null,
+          status:run.last_status,errorCode:run.last_error_code}:null,
         safety:{credentialsUsed:false,ordersPlaced:0,fundsMoved:false}});
     }
     if (url.pathname==="/summary") {
@@ -349,6 +395,6 @@ export default {
     return json({error:"not_found"},404);
   },
   async scheduled(_event,env,ctx) {
-    ctx.waitUntil(captureOnce(env));
+    ctx.waitUntil(captureOnce(env,"cron"));
   }
 };
