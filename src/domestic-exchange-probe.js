@@ -59,7 +59,6 @@ export function estimateSellBook(book, baseQuantity = REFERENCE_BTC_QUANTITY, qu
       estimatedGrossToman: null,
       visibleBidQuantityBtc: bids.reduce((sum, level) => sum + level.quantity, 0),
       canFillReferenceQuantity: false,
-      estimatedGrossUsdt: null,
       estimatedVwap: null
     };
   }
