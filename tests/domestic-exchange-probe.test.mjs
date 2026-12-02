@@ -54,6 +54,44 @@ test("probe uses only unauthenticated GET requests and summarizes current pair r
     }]],
     ["https://api1.tabdeal.org/r/api/v1/depth?symbol=BTCUSDT&limit=5", {
       bids: [[59990, 0.1]], asks: [[60010, 0.1]]
+    }],
+    ["https://api.bitpin.org/api/v1/mkt/markets/", [
+      {symbol:"BTC_USDT",tradable:true,suspended:false,price_precision:2,base_amount_precision:6,quote_amount_precision:2},
+      {symbol:"BTC_IRT",tradable:true,suspended:false,price_precision:0,base_amount_precision:8,quote_amount_precision:0}
+    ]],
+    ["https://api.bitpin.org/api/v1/mkt/tickers/", [
+      {symbol:"BTC_USDT",price:"60000",timestamp:1796190000},
+      {symbol:"BTC_IRT",price:"6000000000",timestamp:1796190000}
+    ]],
+    ["https://api.bitpin.org/api/v1/mth/orderbook/BTC_USDT/?limit=50", {
+      bids:[["59990","0.1"]],asks:[["60010","0.1"]]
+    }],
+    ["https://api.bitpin.org/api/v1/mth/matches/BTC_USDT/?limit=50", [
+      {price:"60000",base_amount:"0.001",quote_amount:"60",time:1796190000}
+    ]],
+    ["https://api.bitpin.org/api/v1/mth/orderbook/BTC_IRT/?limit=50", {
+      bids:[["5999000000","0.1"]],asks:[["6001000000","0.1"]]
+    }],
+    ["https://api.bitpin.org/api/v1/mth/matches/BTC_IRT/?limit=50", [
+      {price:"6000000000",base_amount:"0.001",quote_amount:"6000000",time:1796190000}
+    ]],
+    ["https://apiv2.nobitex.ir/market/stats?srcCurrency=btc&dstCurrency=usdt", {
+      status:"ok",stats:{"btc-usdt":{isClosed:false,latest:"60000",volumeSrc:"20",volumeDst:"1200000"}}
+    }],
+    ["https://apiv2.nobitex.ir/v3/orderbook/BTCUSDT", {
+      status:"ok",lastUpdate:1796190000000,bids:[["59990","0.1"]],asks:[["60010","0.1"]]
+    }],
+    ["https://apiv2.nobitex.ir/v2/trades/BTCUSDT", {
+      status:"ok",trades:[{time:1796190000000,price:"60000",volume:"0.001",type:"buy"}]
+    }],
+    ["https://apiv2.nobitex.ir/market/stats?srcCurrency=btc&dstCurrency=rls", {
+      status:"ok",stats:{"btc-rls":{isClosed:false,latest:"60000000000",volumeSrc:"20",volumeDst:"1200000000000"}}
+    }],
+    ["https://apiv2.nobitex.ir/v3/orderbook/BTCIRT", {
+      status:"ok",lastUpdate:1796190000000,bids:[["59990000000","0.1"]],asks:[["60010000000","0.1"]]
+    }],
+    ["https://apiv2.nobitex.ir/v2/trades/BTCIRT", {
+      status:"ok",trades:[{time:1796190000000,price:"60000000000",volume:"0.001",type:"buy"}]
     }]
   ]);
   const requests = [];
@@ -70,7 +108,7 @@ test("probe uses only unauthenticated GET requests and summarizes current pair r
     fetchImpl,
     now: () => new Date("2026-11-28T00:00:00Z")
   });
-  assert.equal(requests.length, 11);
+  assert.equal(requests.length, 23);
   assert.equal(report.safety.privateEndpointsCalled, false);
   assert.equal(report.safety.apiKeysUsed, false);
   assert.equal(report.safety.ordersSubmitted, false);
@@ -90,4 +128,32 @@ test("provider outages are represented as unknown rather than as tradable", asyn
   assert.equal(report.providers[0].referenceQuantityMeetsKnownMinimum, null);
   assert.equal(report.providers[0].book.canFillReferenceQuantity, false);
   assert.equal(report.safety.ordersSubmitted, false);
+});
+
+test("adds unauthenticated Bitpin and Nobitex spot books with explicit quote units", async () => {
+  const report = await runDomesticExchangeProbe({
+    fetchImpl: async (url, init) => {
+      assert.equal(init.method, "GET");
+      assert.ok(init.headers["user-agent"]);
+      return {ok:false,status:404,json:async()=>({})};
+    }
+  });
+  const bitpin = report.providers.filter(row => row.provider === "Bitpin");
+  const nobitex = report.providers.filter(row => row.provider === "Nobitex");
+  assert.deepEqual(bitpin.map(row=>row.market),["BTC_USDT","BTC_IRT"]);
+  assert.deepEqual(nobitex.map(row=>row.market),["BTCUSDT","BTCIRT"]);
+  assert.equal(bitpin[1].quoteUnit,"TOMAN");
+  assert.equal(nobitex[1].quoteUnit,"RIAL");
+  assert.equal(report.safety.apiKeysUsed,false);
+  assert.equal(report.safety.ordersSubmitted,false);
+});
+
+test("Nobitex Rial book is explicitly converted to Toman only for normalized quote proceeds", () => {
+  const result = estimateSellBook({
+    bids:[["60000000000","0.001"]],
+    asks:[["60010000000","0.001"]]
+  },"0.000033","RIAL");
+  assert.equal(result.quoteAsset,"RIAL");
+  assert.ok(Math.abs(result.estimatedGrossToman-198000) < 1e-8);
+  assert.equal(result.estimatedGrossUsdt,null);
 });
