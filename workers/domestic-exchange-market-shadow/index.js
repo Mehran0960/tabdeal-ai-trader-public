@@ -148,7 +148,7 @@ function unwrapBook(venue,payload) {
   return value;
 }
 
-function statusForMarket(definition,payloads) {
+export function statusForMarket(definition,payloads) {
   const payload=bodyOf(payloads[definition.marketKey]?.payload);
   if (!payloads[definition.marketKey]?.ok || !payload) return "unknown";
   if (definition.venue==="EXIR") {
@@ -173,10 +173,12 @@ function statusForMarket(definition,payloads) {
     return market.tradable===true && market.suspended!==true?"active":"inactive";
   }
   if (definition.venue==="NOBITEX") {
-    const key=definition.quoteAsset==="RIAL"?"btc-rls":"btc-usdt";
+    const key=definition.quote==="RIAL"?"btc-rls":"btc-usdt";
     const market=payload?.stats?.[key];
-    if (!market) return "inactive";
-    return market.isClosed===true?"inactive":"active";
+    if (!market) return "unknown";
+    if (market.isClosed===true) return "inactive";
+    if (market.isClosed===false) return "active";
+    return "unknown";
   }
   return "unknown";
 }
