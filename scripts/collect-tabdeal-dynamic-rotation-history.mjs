@@ -54,7 +54,7 @@ async function main(){
   });
   const bookCandidates=rankTabdealLocalLiquidityCandidates({
     universe:capture.universe,books:capture.snapshot.tabdealBooks,
-    capturedAtMs:Date.parse(capture.snapshot.capturedAt),maxBookCandidates:60
+    capturedAtMs:Date.parse(capture.snapshot.capturedAt),maxBookCandidates:100
   });
   const tradeActivityCapture=await collectTabdealRecentTradeActivity({
     symbols:bookCandidates.candidates.map(row=>row.symbol),
@@ -63,7 +63,7 @@ async function main(){
   const watchlist=buildTabdealDynamicSpotWatchlist({
     universe:capture.universe,books:capture.snapshot.tabdealBooks,
     tradeActivity:tradeActivityCapture.activities,
-    capturedAtMs:Date.now(),maxSymbols:20,maxBookCandidates:60
+    capturedAtMs:Date.now(),maxSymbols:20,maxBookCandidates:100
   });
   const watchlistPath=path.join(stateDir,"latest-watchlist.json");
   await writeFile(watchlistPath,JSON.stringify(watchlist,null,2)+"\n","utf8");

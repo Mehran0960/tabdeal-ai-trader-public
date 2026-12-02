@@ -19,8 +19,8 @@ This is a discovery feed that bridges the full Tabdeal USDT Spot market universe
 ## Inputs and selection
 
 - The existing four-hour Tabdeal-first capture discovers the complete active Tabdeal USDT Spot universe and fetches local Tabdeal REST depth snapshots for up to 500 markets.
-- The builder ranks the top 60 additional book candidates by the weaker of local top-five bid/ask USDT depth, discounted by local spread.
-- For that bounded candidate pool, the collector makes rate-spaced public `GET /trades` requests directly to Tabdeal. It measures the number and quote notional of local trades in the last five minutes.
+- The builder ranks the top 100 additional book candidates by the weaker of local top-five bid/ask USDT depth, discounted by local spread.
+- For that bounded candidate pool, the collector makes up to 100 rate-spaced public GET /trades requests directly to Tabdeal. The wider pool searches deeper into the already-qualified local-liquidity ranking; it does not lower spread, depth, freshness, or trade-activity requirements. It measures the number and quote notional of local trades in the last five minutes.
 - The final shortlist selects up to two additional Canary symbols only when they have verified Spot/USDT rules, a fresh local book (≤15 minutes), spread ≤35 bps, at least 1,000 USDT top-five depth on both sides, a complete recent-trade window, at least two trades in five minutes, at least 100 USDT local quote turnover in five minutes, and a last trade no older than three minutes **after accounting for the age of the activity snapshot when the watchlist is finally generated**.
 - A full 1,000-row trade page whose oldest row remains inside the five-minute window is treated as truncated; the symbol is rejected rather than assuming the unseen trades are irrelevant.
 - The six existing core Paper symbols remain in the existing capture lane. IRT is excluded from this USDT shortlist. Binance turnover and external prices are not used in candidate scoring or eligibility.
@@ -67,3 +67,11 @@ disabled.
 - SUIUSDT began a new local trade-capture baseline. Its first poll returned `baseline_started`; no Paper signal or order was generated. Local indicator eligibility remains subject to 240-minute coverage, 60-/15-minute activity, freshness, and order-book gates.
 - The previous Worker had exceeded the D1 free-tier daily row-read limit on 2026-11-28. The new version removes redundant 240-candle reads on healthy one-minute polls and avoids duplicate five-minute signal evaluation. Full-day D1 consumption still needs observation; this is not yet a claim that the daily quota problem is permanently resolved.
 - Live trading remains disabled. No exchange order, cancellation, private-account read, transfer, or funds movement was performed by this rollout.
+
+
+## Wider qualified-liquidity sampling — 2026-12-02
+
+- The activity collector now samples up to **100** top-ranked markets that have already passed the same local Tabdeal book gates, instead of stopping at 60.
+- The runtime watchlist validator accepts the corresponding maximum rank of 100. The downstream watchlist still selects at most 20 symbols, and the production Worker still captures at most two dynamic symbols alongside its six core symbols.
+- No quality threshold was relaxed: the ≤35 bps spread, ≥1,000 USDT depth on both sides, ≤15-minute book age, complete 5-minute trade window, ≥2 trades, ≥100 USDT turnover, and ≤3-minute effective latest-trade age gates remain unchanged.
+- The expected incremental cost is at most 40 additional public GET /trades requests per two-hour collector run, rate-spaced by 100 ms. This affects the GitHub Actions public-data collector, not the Worker’s per-minute D1 polling budget.

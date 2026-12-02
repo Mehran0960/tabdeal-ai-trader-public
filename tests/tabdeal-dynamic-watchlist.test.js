@@ -103,10 +103,10 @@ test("validates the 20-symbol discovery ceiling but selects only the top two Pap
 });
 
 
-test("accepts selected symbols ranked anywhere in the 60-book-candidate shortlist", () => {
+test("accepts selected symbols ranked anywhere in the 100-book-candidate shortlist", () => {
   const ranked50 = {
     ...payload().symbols[0],
-    rank: 50,
+    rank: 100,
     symbol: "MINAUSDT",
     baseAsset: "MINA",
     spreadBps: 33.397559,
@@ -120,7 +120,7 @@ test("accepts selected symbols ranked anywhere in the 60-book-candidate shortlis
   assert.deepEqual(accepted.symbols, ["MINAUSDT"]);
   assert.equal(accepted.executionAllowed, false);
   assert.throws(() => validateTabdealRuntimeWatchlist(payload({
-    symbols:[{...ranked50,rank:61}]
+    symbols:[{...ranked50,rank:101}]
   }), {nowMs:NOW}), /symbol_quality_invalid/);
 });
 
