@@ -124,19 +124,24 @@ test("manual run route is authenticated and read-only routes reject writes", asy
 
 test("health and markets derive latest data from the most recent snapshot key", async () => {
   const FAPI_DATA = makeKV();
+  const date = new Date().toISOString().slice(0,10);
+  const olderMs = Date.parse(date+"T00:00:00.000Z");
+  const newerMs = olderMs + 120_000;
   const older = {
-    capturedAt:"2026-12-02T00:00:00.000Z",
+    capturedAt:new Date(olderMs).toISOString(),
+    status:"snapshot_complete_for_sampled_markets",
     marketUniverse:{symbols:[{symbol:"ETH_USDT"}],quoteAssets:["USDT"]},
     books:[]
   };
   const newer = {
-    capturedAt:"2026-12-02T00:02:00.000Z",
+    capturedAt:new Date(newerMs).toISOString(),
     status:"snapshot_complete_for_sampled_markets",
+    bookSummary:{validBooks:1,unavailableOrInvalidBooks:0,medianSpreadBps:0.1},
     marketUniverse:{symbols:[{symbol:"BTC_USDT"}],quoteAssets:["USDT"]},
     books:[]
   };
-  FAPI_DATA.values.set("fapi-snapshots/2026-12-02/0001796169600000",JSON.stringify(older));
-  FAPI_DATA.values.set("fapi-snapshots/2026-12-02/0001796169720000",JSON.stringify(newer));
+  FAPI_DATA.values.set("fapi-snapshots/"+date+"/"+String(olderMs).padStart(16,"0"),JSON.stringify(older));
+  FAPI_DATA.values.set("fapi-snapshots/"+date+"/"+String(newerMs).padStart(16,"0"),JSON.stringify(newer));
 
   const health = await worker.fetch(new Request("https://fapi-shadow.test/health"), {FAPI_DATA});
   const healthBody=await health.json();
