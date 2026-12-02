@@ -99,3 +99,20 @@ test("no setup can authorize or submit a live order from this risk calculator",(
   assert.equal(result.leverageChanged,false);
   assert.equal(result.fundsMoved,false);
 });
+
+
+test("rejects a TP target that cannot cover round-trip costs",()=>{
+  const result=evaluateLeveragedPaperSetup({...valid,
+    targetDistanceBps:10,
+    allInRoundTripCostsBps:12
+  });
+  assert.equal(result.paperEligible,false);
+  assert.ok(result.blockers.includes("target_does_not_cover_round_trip_costs"));
+  assert.ok(result.blockers.includes("break_even_probability_unavailable"));
+});
+
+test("rejects an attractive target when fee evidence is unverified",()=>{
+  const result=evaluateLeveragedPaperSetup({...valid,allInCostsVerified:false});
+  assert.equal(result.paperEligible,false);
+  assert.ok(result.blockers.includes("all_in_round_trip_costs_not_verified"));
+});
