@@ -622,6 +622,9 @@ export async function runTabdealFapiReadOnlyAudit({
           symbolFormat,
           fallbackAttempted:false,
           fallbackStatus:null,
+          primaryHttpStatus:null,
+          primaryApiErrorCode:null,
+          primaryApiErrorClass:null,
           fallbackHttpStatus:null,
           fallbackApiErrorCode:null,
           fallbackApiErrorClass:null
@@ -638,6 +641,9 @@ export async function runTabdealFapiReadOnlyAudit({
           symbolFormat,
           fallbackAttempted:false,
           fallbackStatus:null,
+          primaryHttpStatus:null,
+          primaryApiErrorCode:null,
+          primaryApiErrorClass:null,
           fallbackHttpStatus:null,
           fallbackApiErrorCode:null,
           fallbackApiErrorClass:null
@@ -658,9 +664,12 @@ export async function runTabdealFapiReadOnlyAudit({
           symbolFormat:fallbackFormat,
           fallbackAttempted:true,
           fallbackStatus:"verified",
-          fallbackHttpStatus:primaryResult.httpStatus??null,
-          fallbackApiErrorCode:primaryResult.apiErrorCode??null,
-          fallbackApiErrorClass:primaryResult.apiErrorClass??null
+          primaryHttpStatus:primaryResult.httpStatus??null,
+          primaryApiErrorCode:primaryResult.apiErrorCode??null,
+          primaryApiErrorClass:primaryResult.apiErrorClass??null,
+          fallbackHttpStatus:fallbackResult.httpStatus??null,
+          fallbackApiErrorCode:fallbackResult.apiErrorCode??null,
+          fallbackApiErrorClass:fallbackResult.apiErrorClass??null
         };
       }
       return {
@@ -669,6 +678,9 @@ export async function runTabdealFapiReadOnlyAudit({
         symbolFormat,
         fallbackAttempted:true,
         fallbackStatus:"not_verified",
+        primaryHttpStatus:primaryResult.httpStatus??null,
+        primaryApiErrorCode:primaryResult.apiErrorCode??null,
+        primaryApiErrorClass:primaryResult.apiErrorClass??null,
         fallbackHttpStatus:fallbackResult.httpStatus??null,
         fallbackApiErrorCode:fallbackResult.apiErrorCode??null,
         fallbackApiErrorClass:fallbackResult.apiErrorClass??null
@@ -721,6 +733,9 @@ export async function runTabdealFapiReadOnlyAudit({
           apiErrorClass:result?.apiErrorClass??null,
           fallbackAttempted:row.fallbackAttempted,
           fallbackStatus:row.fallbackStatus,
+          primaryHttpStatus:row.primaryHttpStatus,
+          primaryApiErrorCode:row.primaryApiErrorCode,
+          primaryApiErrorClass:row.primaryApiErrorClass,
           fallbackHttpStatus:row.fallbackHttpStatus,
           fallbackApiErrorCode:row.fallbackApiErrorCode,
           fallbackApiErrorClass:row.fallbackApiErrorClass
