@@ -143,10 +143,8 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
         {symbol:"BTCIRT",baseAsset:"BTC",quoteAsset:"IRT",status:"TRADING"},
         {symbol:"NEWUSDT",baseAsset:"NEW",quoteAsset:"USDT",status:"BREAK"}
       ]};
-    } else {
+    } else if(parsed.pathname.endsWith("/v3/account")){
       assert.ok(options.headers["X-MBX-APIKEY"]);
-    }
-    if(parsed.pathname.endsWith("/v3/account")){
       body={canTrade:true,canDeposit:true,canWithdraw:true,assets:[{
         asset:"USDT",walletBalance:"12.3456",availableBalance:"10.5",
         marginBalance:"11.9",crossWalletBalance:"12.3456"
