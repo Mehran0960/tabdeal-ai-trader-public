@@ -38,3 +38,22 @@ test("fails closed on unavailable, one-sided and crossed books",()=>{
   assert.equal(calculateBookMetrics([["100","1"]],[]).status,"unavailable");
   assert.equal(calculateBookMetrics([["101","1"]],[["100","1"]]).status,"crossed_book");
 });
+
+test("public collection route uses the bounded D1 cooldown and submits work to waitUntil",async()=>{
+  const statements=[];
+  const env={DB:{prepare(sql){
+    const row={sql,params:[],bind(...params){this.params=params;return this;},
+      async run(){return {meta:{changes:0}};}};
+    statements.push(row);
+    return row;
+  }}};
+  const pending=[];
+  const ctx={waitUntil(promise){pending.push(promise);}};
+  const response=await (await import("../workers/domestic-exchange-market-shadow/index.js"))
+    .default.fetch(new Request("https://collector.example/collect"),env,ctx);
+  assert.equal(response.status,202);
+  assert.equal(pending.length,1);
+  await Promise.all(pending);
+  assert.match(statements[0].sql,/domestic_exchange_shadow_control/);
+  assert.match(statements[0].sql,/last_started_at_ms/);
+});
