@@ -9,7 +9,6 @@ export const TABDEAL_FAPI_AUDIT_SYMBOL_VARIANTS = Object.freeze([
   "BTCUSDT",
   "BTC_USDT"
 ]);
-const CORE_BASE_ASSETS = Object.freeze(["BTC","ETH","XRP","BNB","SOL","TRX","ADA","DOGE"]);
 
 const ALLOWED_PATHS = new Set([
   "/v3/account",
@@ -418,7 +417,7 @@ export async function runTabdealFapiReadOnlyAudit({
     ? selectedFormatProbe.symbol.includes("_") ? "UNDERSCORE" : "COMPACT"
     : "NOT_VERIFIED";
   const selectedSymbols = symbolFormat === "UNDERSCORE"
-    ? CORE_BASE_ASSETS.map(asset => asset + "_USDT")
+    ? symbols.map(symbol => symbol.slice(0,-4) + "_USDT")
     : symbols;
 
   const startTime = nowMs - 30 * 24 * 60 * 60 * 1000;
@@ -557,6 +556,9 @@ export async function runTabdealFapiReadOnlyAudit({
     },
     incomeHistory:{
       queryWindow:"exchange_default",
+      httpStatus:income.httpStatus??null,
+      apiErrorCode:income.apiErrorCode??null,
+      apiErrorClass:income.apiErrorClass??null,
       ...incomeSummary
     },
     exchangeMinimumOrder:{
