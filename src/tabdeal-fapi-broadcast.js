@@ -134,9 +134,36 @@ export function parseTabdealFapiBroadcastTrade(raw, expectedSymbol, receivedAtMs
   };
 }
 
-function roundedDecimal(value) {
-  if (!Number.isFinite(value)) return "0";
-  return value.toFixed(18).replace(/0+$/, "").replace(/\.$/, "") || "0";
+function normalizePositiveDecimal(value) {
+  const [wholeRaw, fractionRaw = ""] = String(value).split(".");
+  const whole = wholeRaw.replace(/^0+(?=\\d)/, "") || "0";
+  const fraction = fractionRaw.replace(/0+$/, "");
+  return fraction ? whole + "." + fraction : whole;
+}
+
+function comparePositiveDecimals(left, right) {
+  const [leftWhole, leftFraction = ""] = normalizePositiveDecimal(left).split(".");
+  const [rightWhole, rightFraction = ""] = normalizePositiveDecimal(right).split(".");
+  if (leftWhole.length !== rightWhole.length) {
+    return leftWhole.length < rightWhole.length ? -1 : 1;
+  }
+  if (leftWhole !== rightWhole) return leftWhole < rightWhole ? -1 : 1;
+  const width = Math.max(leftFraction.length, rightFraction.length);
+  const a = leftFraction.padEnd(width, "0");
+  const b = rightFraction.padEnd(width, "0");
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
+function addPositiveDecimals(left, right) {
+  const [leftWhole, leftFraction = ""] = String(left).split(".");
+  const [rightWhole, rightFraction = ""] = String(right).split(".");
+  const scale = Math.max(leftFraction.length, rightFraction.length);
+  const leftUnits = BigInt(leftWhole + leftFraction.padEnd(scale, "0"));
+  const rightUnits = BigInt(rightWhole + rightFraction.padEnd(scale, "0"));
+  const total = (leftUnits + rightUnits).toString().padStart(scale + 1, "0");
+  if (scale === 0) return total;
+  const split = total.length - scale;
+  return normalizePositiveDecimal(total.slice(0, split) + "." + total.slice(split));
 }
 
 function compareTradeIds(left, right) {
@@ -183,11 +210,11 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
         high: trade.price,
         low: trade.price,
         close: trade.price,
-        baseVolume: 0,
-        quoteVolume: 0,
-        takerBuyBaseVolume: 0,
-        takerSellBaseVolume: 0,
-        makerBaseVolume: 0,
+        baseVolume: "0",
+        quoteVolume: "0",
+        takerBuyBaseVolume: "0",
+        takerSellBaseVolume: "0",
+        makerBaseVolume: "0",
         tradeCount: 0,
         firstTradeId: trade.id,
         lastTradeId: trade.id,
