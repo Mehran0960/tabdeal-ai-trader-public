@@ -11,8 +11,6 @@ on:
       - "tests/domestic-exchange-probe.test.mjs"
       - ".github/workflows/domestic-exchange-probe.yml"
   workflow_dispatch:
-  schedule:
-    - cron: "41 6 * * 1"
 
 permissions:
   contents: read
