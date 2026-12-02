@@ -26,6 +26,7 @@
     "domestic:probe": "node scripts/probe-domestic-exchanges.mjs",
     "fapi:probe": "node scripts/probe-tabdeal-fapi-public.mjs",
     "probe:pullmol": "node scripts/probe-pullmol-readonly.mjs",
-    "tabdeal:ohlcv": "node scripts/collect-tabdeal-official-ohlcv.mjs"
+    "tabdeal:ohlcv": "node scripts/collect-tabdeal-official-ohlcv.mjs",
+    "test:fapi": "node --test tests/tabdeal-fapi-public.test.mjs tests/leveraged-risk-gates.test.mjs"
   }
 }
