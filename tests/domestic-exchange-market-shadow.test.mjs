@@ -141,7 +141,8 @@ test("discovers active Bitpin, Nobitex and Tabdeal Spot markets with explicit qu
   assert.equal(nobitexRial[12],"RIAL");
   assert.equal(nobitexRial[13],180000000000);
   assert.equal(nobitexRial[14],0.1);
-  assert.ok(Math.abs(nobitexRial[15]-5.555555555555556)<1e-10);
+  const expectedSpread=(180000000000-179900000000)/((180000000000+179900000000)/2)*10000;
+  assert.ok(Math.abs(nobitexRial[15]-expectedSpread)<1e-10);
 
   const bitpinEth=snapshot.rows.find(row=>row[0]==="BITPIN"&&row[1]==="ETH_USDT");
   assert.equal(bitpinEth[7],"active");
