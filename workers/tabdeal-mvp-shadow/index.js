@@ -47,6 +47,12 @@ import {
   shouldRunTabdealFourHourBackfill
 } from "../../src/tabdeal-local-four-hour-candles.js";
 
+import {
+  ingestTabdealPublicChartHistory,
+  readTabdealPublicChartHistory,
+  shouldRunTabdealPublicChartHistoryIngest
+} from "../../src/tabdeal-public-ohlcv-history.js";
+
 import {assessTabdealMicroCapitalFeasibility} from "../../src/tabdeal-capital-feasibility.js";
 
 const KRAKEN_OHLC = "https://api.kraken.com/0/public/OHLC";
@@ -2940,6 +2946,26 @@ export default {
             exchangeOrdersPlaced:0,fundsMoved:false}},503);
       }
     }
+    if (url.pathname === "/market-data/chart-4h") {
+      const symbol=String(url.searchParams.get("symbol")||"BTCUSDT").trim().toUpperCase();
+      const rawLimit=url.searchParams.get("limit");
+      const limit=rawLimit===null?1200:Number(rawLimit);
+      if(!Number.isSafeInteger(limit)||limit<1||limit>1200){
+        return json({error:"chart_history_limit_invalid"},400);
+      }
+      try{
+        const watch=await readTabdealOperationalWatchlist(env,{refresh:false});
+        const allowed=new Set([...watch.symbols,...TABDEAL_IRT_PAPER_WATCHLIST]);
+        if(!allowed.has(symbol)||!/(USDT|IRT)$/.test(symbol)){
+          return json({error:"symbol_not_allowlisted"},400);
+        }
+        return json(await readTabdealPublicChartHistory(env,{symbol,nowMs:Date.now(),limit}));
+      }catch{
+        return json({provider:"TABDEAL",market:"SPOT",symbol,status:"unavailable",
+          historyReady:false,prospectiveReady:false,slowTrendReady:false,
+          researchOnly:true,executionEligible:false,liveTradingEnabled:false},503);
+      }
+    }
     if (url.pathname === "/market-data/readiness") {
       try {
         return json(await readTabdealMvpReadiness(env));
@@ -3166,6 +3192,43 @@ export default {
           console.info("TABDEAL_LOCAL_4H_BACKFILL "+JSON.stringify(result));
         }else if(result.status==="error"||result.status==="blocked"){
           console.warn("TABDEAL_LOCAL_4H_BACKFILL_SKIPPED "+JSON.stringify(result));
+        }
+      }
+    }
+    // Independently ingest Tabdeal's public chart OHLCV history after its
+    // native :30 UTC 4h close phase. This archive is research-only and is
+    // deliberately separate from trade-derived UTC-aligned candles.
+    if(shouldRunTabdealPublicChartHistoryIngest(event,Date.now())){
+      const chartHistorySymbols=[...new Set([...activeSymbols,...TABDEAL_IRT_PAPER_WATCHLIST])]
+        .filter(symbol=>String(symbol).endsWith("USDT")||String(symbol).endsWith("IRT"))
+        .slice(0,20);
+      for(const batch of chunkTabdealPaperSymbols(chartHistorySymbols,4)){
+        const results=await Promise.all(batch.map(async symbol=>{
+          try{
+            return await ingestTabdealPublicChartHistory(env,{
+              symbol,nowMs:Date.now(),lookbackDays:200
+            });
+          }catch(error){
+            return {status:"error",symbol,
+              reason:errorCode(error,"tabdeal_public_chart_history_ingest_failed")};
+          }
+        }));
+        for(const result of results){
+          const message={
+            symbol:result.symbol||null,status:result.status,
+            receivedCount:Number(result.receivedCount||0),
+            closedCount:Number(result.closedCount||0),
+            currentCandleExcludedCount:Number(result.currentCandleExcludedCount||0),
+            upsertStatementsSent:Number(result.upsertStatementsSent||0),
+            alignmentOffsetMinutes:result.alignmentOffsetMinutes??null,
+            reason:result.reason||null,
+            researchOnly:true,executionEligible:false
+          };
+          if(["ingested","no_new_closed_candles"].includes(result.status)){
+            console.info("TABDEAL_PUBLIC_CHART_HISTORY_INGEST "+JSON.stringify(message));
+          }else{
+            console.warn("TABDEAL_PUBLIC_CHART_HISTORY_INGEST_SKIPPED "+JSON.stringify(message));
+          }
         }
       }
     }
