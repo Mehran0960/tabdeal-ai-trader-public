@@ -68,6 +68,7 @@ const MIN_RESEARCH_SNAPSHOTS = Math.ceil(7 * 24 * 12 * 0.9);
 const MIN_VALID_BOOK_PERCENT = 95;
 
 function finiteNumber(value) {
+  if (value === null || value === undefined || value === "") return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -81,6 +82,7 @@ function comparableQuoteUnit(rawUnit) {
 
 export function buildVenueComparison(summary, nowMs = Date.now()) {
   const sourceRows = Array.isArray(summary?.summary) ? summary.summary : [];
+  const lookbackHours = finiteNumber(summary?.lookbackHours);
   const normalized = sourceRows.map(row => {
     const quote = comparableQuoteUnit(row.quote_unit);
     const snapshots = Math.max(0, finiteNumber(row.snapshots) ?? 0);
@@ -99,6 +101,7 @@ export function buildVenueComparison(summary, nowMs = Date.now()) {
       : null;
     const latestMarketStatus = String(row.latest_market_status ?? "unknown").toLowerCase();
     const blockers = [];
+    if ((lookbackHours ?? 0) < 168) blockers.push("requested_lookback_below_seven_days");
     if (!quote.factor) blockers.push("unsupported_quote_unit");
     if (sampleWindowHours < MIN_RESEARCH_WINDOW_HOURS) blockers.push("less_than_seven_days_of_observations");
     if (snapshots < MIN_RESEARCH_SNAPSHOTS) blockers.push("insufficient_snapshot_count");
@@ -165,7 +168,7 @@ export function buildVenueComparison(summary, nowMs = Date.now()) {
   return {
     status: "read_only_public_venue_comparison",
     generatedAt: new Date(nowMs).toISOString(),
-    lookbackHours: finiteNumber(summary?.lookbackHours),
+    lookbackHours,
     minimumEvidence: {
       sampleWindowHours: MIN_RESEARCH_WINDOW_HOURS,
       snapshotsPerMarket: MIN_RESEARCH_SNAPSHOTS,
