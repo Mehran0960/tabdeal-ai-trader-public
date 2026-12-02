@@ -274,7 +274,7 @@ export async function ingestTabdealPublicChartHistory(env, {
   }
 
   const toSeconds = Math.floor(nowMs / 1000);
-  const oldestAllowedSeconds = Math.floor((nowMs - lookbackDays * DAY_MS) / 1000);
+  const oldestAllowedSeconds = Math.floor((nowMs - lookbackDays * DAY_MS - FOUR_HOUR_MS) / 1000);
   const overlapSeconds = (2 * FOUR_HOUR_MS) / 1000;
   const fromSeconds = existingCount > 0
     ? Math.max(oldestAllowedSeconds, Math.floor(existingLatestOpenMs / 1000) - overlapSeconds)
@@ -309,13 +309,7 @@ export async function ingestTabdealPublicChartHistory(env, {
     "ON CONFLICT(symbol,candle_open_ms) DO UPDATE SET " +
     "candle_close_ms=excluded.candle_close_ms,open_price=excluded.open_price," +
     "high_price=excluded.high_price,low_price=excluded.low_price,close_price=excluded.close_price," +
-    "base_volume=excluded.base_volume,last_verified_at_ms=excluded.last_verified_at_ms " +
-    "WHERE tabdeal_public_chart_candles_4h.candle_close_ms!=excluded.candle_close_ms OR " +
-    "tabdeal_public_chart_candles_4h.open_price!=excluded.open_price OR " +
-    "tabdeal_public_chart_candles_4h.high_price!=excluded.high_price OR " +
-    "tabdeal_public_chart_candles_4h.low_price!=excluded.low_price OR " +
-    "tabdeal_public_chart_candles_4h.close_price!=excluded.close_price OR " +
-    "tabdeal_public_chart_candles_4h.base_volume!=excluded.base_volume"
+    "base_volume=excluded.base_volume,last_verified_at_ms=excluded.last_verified_at_ms"
   ).bind(
     market.symbol, candle.candle_open_ms, candle.candle_close_ms,
     candle.open_price, candle.high_price, candle.low_price, candle.close_price,
@@ -406,14 +400,20 @@ export async function readTabdealPublicChartHistory(env, {
     const phase = Number(row.alignment_offset_ms);
     const capturedAtMs = Number(row.first_captured_at_ms);
     const lastVerifiedAtMs = Number(row.last_verified_at_ms);
+    const openValue = decimalValue(row.open_price);
+    const highValue = decimalValue(row.high_price);
+    const lowValue = decimalValue(row.low_price);
+    const closeValue = decimalValue(row.close_price);
+    const volumeValue = decimalValue(row.base_volume, {allowZero: true});
     const valid = Number.isSafeInteger(openMs) && Number.isSafeInteger(closeMs) &&
       closeMs === openMs + FOUR_HOUR_MS && Number.isSafeInteger(phase) &&
       phase >= 0 && phase < FOUR_HOUR_MS && openMs % FOUR_HOUR_MS === phase &&
       Number.isSafeInteger(capturedAtMs) && capturedAtMs >= closeMs &&
       Number.isSafeInteger(lastVerifiedAtMs) && lastVerifiedAtMs >= capturedAtMs &&
       row.source === TABDEAL_PUBLIC_OHLCV_HISTORY_POLICY.source &&
-      [row.open_price,row.high_price,row.low_price,row.close_price,row.base_volume]
-        .every(value => decimalValue(value, {allowZero: value === row.base_volume}) !== null);
+      [openValue,highValue,lowValue,closeValue,volumeValue].every(Boolean) &&
+      highValue.number >= Math.max(openValue.number,closeValue.number,lowValue.number) &&
+      lowValue.number <= Math.min(openValue.number,closeValue.number,highValue.number);
     if (!valid) {
       consecutiveTailOpen = false;
       prospectiveTailOpen = false;
