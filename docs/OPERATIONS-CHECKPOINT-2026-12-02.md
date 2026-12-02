@@ -1,0 +1,92 @@
+# Tabdeal AI Trader — operations checkpoint (2026-12-02)
+
+## Executive status
+
+The dual-market Spot observation and research runtime is deployed and collecting data. The system is **not approved for live execution**. No strategy passed all research gates, and no exchange orders, cancellations, transfers, or withdrawals were performed during this checkpoint.
+
+## Production deployment
+
+- Worker: `tabdeal-mvp-shadow`
+- Deployed version: `3fe58873-11d1-4cb0-aa36-d5ec242cd255`
+- Deployment: `6fc463bf-e2f3-4d12-92e4-5e2c484a12ce`
+- Traffic allocation: 100%
+- Cron: `*/1 * * * *`
+- Existing D1 binding and the three secret bindings were preserved.
+- Two Worker modules were updated from the reviewed `main` branch: the dynamic watchlist validator (rank cap 100) and one-minute retry for stale public watchlist source timestamps. Other 13 Worker modules were preserved byte-for-byte.
+
+## Repository changes merged
+
+- PR [#200](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/200): duplicate USDT/IRT balance row schema diagnostics, exposing field names only.
+- PR [#210](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/210): expand public local-liquidity trade-activity discovery from 60 to 100 book-qualified candidates, without relaxing quality gates.
+- PR [#211](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/211): retry only stale dynamic-watchlist source failures after one minute; other refresh failures retain the 15-minute backoff.
+- Public Research CI passed after each merge.
+
+## Dynamic market discovery
+
+The successful history capture on 2026-12-02 recorded:
+
+- 499 active Tabdeal Spot USDT markets discovered; universe coverage complete.
+- 499 local Tabdeal order-book snapshots valid.
+- 81 markets passed the existing local book gates and were checked for recent local trades.
+- One market passed the complete recent-activity gates: `PEPEUSDT`, rank 24.
+- The accepted watchlist contains one dynamic symbol. It remains a data-capture and forward-Paper discovery candidate only; it is **not** a buy signal or an order authorization.
+- The deployed Worker accepted this new list and captured fresh PEPE trades. Its trade continuity epoch remained 0 with no recorded gap.
+
+The first live capture was not enough to qualify PEPE for opportunity Paper. At the 2026-12-02 05:03 UTC read-only audit, only 11 of the latest 61 one-minute candles contained trades and 50 were no-trade minutes. The resulting no-trade ratio (~82%) exceeded the opportunity engine's 75% ceiling. Its stored opportunity signals remained Paper-ineligible.
+
+## Dual-market opportunity scan
+
+The latest inspected production snapshot at 2026-12-02 05:05:20 UTC showed:
+
+- 9 markets evaluated (6 core USDT markets, 1 dynamic USDT market, 2 IRT markets).
+- 3 ranked candidates.
+- 0 Paper-eligible candidates.
+- 1m, 5m and 15m local history were ready for all 9 markets; 1h, 4h and 1d were still warming for all 9.
+- The top candidates were blocked by stale trade tape or excessive spread. Estimated round-trip friction was still greater than the observed short-horizon move.
+- No dual-market Paper trades were completed and no position was open.
+
+The separate IRT Paper canary contains one completed virtual BTCIRT trade (+191.6169 Toman realized) and one rejected entry; a single virtual trade is not a profitability sample. The legacy USDT Paper ledger contains only two virtual trades and is not sufficient evidence for strategy promotion.
+
+## Historical strategy validation
+
+The latest strategy-family tournament run [#46814057382](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/46814057382) completed successfully but reported `no_family_passed_all_gates`.
+
+- 4,405 synchronized 4h bars were available for the 20-symbol historical screen.
+- The relative-value family had a positive base-cost historical return (+35.39%) but a 34.82% maximum drawdown; its moderate-cost return was +3.30% with 45.71% maximum drawdown, and severe-cost return was -39.90%. It failed the risk/consistency/false-discovery promotion gates.
+- Momentum, hybrid, Donchian breakout and mean-reversion families lost heavily after modeled costs.
+- The separate BTC 200-day trend/cash screen returned -1.13% in its base-cost out-of-sample segment and contained only one completed round trip.
+- The separate 4h trend-pullback microcapital research remained research-only. All five symbols had negative base-cost out-of-sample and untouched holdout returns; for example BTCUSDT was -0.64% OOS and -2.29% in holdout.
+- These historical screens use Binance reference candles, not Tabdeal fills. They do not prove executable profitability.
+
+## Why the local-liquidity tournament shortlist is still warming
+
+The 2026-12-02 05:01 UTC tournament artifact shows 323 markets with sufficient historical bars but zero markets yet qualified for the local-liquidity shortlist. The book snapshots are present in append-only history; they are not missing.
+
+The blocker is temporal coverage: several core markets had three fresh samples spanning approximately 1 hour 54 minutes, just short of the registered 2-hour minimum. Many non-core markets had two recent samples only about five minutes apart because two collector runs occurred close together. The selector correctly rejects these samples rather than treating two near-simultaneous books as independent temporal evidence.
+
+Keep the existing thresholds unchanged:
+- at least two valid local book snapshots;
+- at least two hours between the earliest and latest selected samples;
+- latest book no older than 12 hours;
+- median spread no greater than 35 bps;
+- median two-sided top-five depth at least 1,000 USDT per side;
+- at least 2,000 closed 4h history bars.
+
+The normal two-hour collector cadence should add the missing temporal separation in subsequent snapshots. Do not lower this gate simply to make the tournament report appear ready.
+
+## Account and execution boundary
+
+The read-only account audit confirmed that signed Spot account access works, `canTrade=true`, and Maker/Taker commissions are each 40 bps per side. It also found duplicate USDT and IRT balance rows with no account/wallet discriminator fields. The balances therefore remain ambiguous and must not be summed or selected heuristically.
+
+Live execution remains disabled. No market-order POST, order cancellation, transfers, withdrawals, or fund movement were performed. Do not activate live orders until:
+1. a strategy passes untouched out-of-sample and prospective Tabdeal-local Paper gates after realistic costs;
+2. local book sequencing and recovery are execution-grade;
+3. USDT and IRT balances/quote units are unambiguous and separately reconciled;
+4. durable order submission, partial-fill, cancellation, uncertain-outcome and restart-recovery lifecycle tests pass.
+
+## Next engineering priorities
+
+1. Preserve the current local book and trade capture cadence until the two-hour sampling window is met; rerun the liquidity-ranked tournament using the newly separated samples.
+2. Continue prospective local 1m/5m/15m trade-derived capture and allow 1h/4h/1d history to warm naturally. No fabricated backfill or external-venue prices as Tabdeal fills.
+3. Investigate the 40 bps-per-side cost hurdle and only retest strategy variants with pre-registered parameters and a fresh untouched validation window.
+4. Keep the Worker in Shadow/Paper and retain the current risk limits and all fail-closed gates.
