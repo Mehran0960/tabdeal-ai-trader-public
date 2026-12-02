@@ -360,7 +360,7 @@ async function readSummary(env,hours=24) {
 }
 
 export default {
-  async fetch(request,env) {
+  async fetch(request,env,ctx) {
     const url=new URL(request.url);
     if (request.method!=="GET") return json({error:"method_not_allowed"},405);
     if (url.pathname==="/collect") {
