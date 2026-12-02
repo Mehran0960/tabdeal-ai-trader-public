@@ -58,10 +58,10 @@ Mandatory controls:
 
 - Resolve `BASE_QUOTE` only from exact active Spot `exchangeInfo` metadata; do not infer asset splits.
 - Preserve IRT as native Toman; never multiply or divide its prices by ten.
-- Treat Unix timestamps as seconds and validate every OHLCV field and high/low relationship.
+- Treat Unix timestamps as seconds; preserve raw decimal tokens from JSON as exact strings and validate OHLC relationships with decimal-safe comparisons.
 - Require ascending, unique timestamps; report gaps and never synthesize missing bars.
 - Exclude any current, incomplete candle.
-- Preserve raw `volume`, but label its denomination `UNVERIFIED` until Tabdeal confirms whether it is base or quote volume.
+- Preserve raw `volume` decimals exactly, but label its denomination `UNVERIFIED` until Tabdeal confirms whether it is base or quote volume.
 - Append changed historical bars as explicit revision records; do not overwrite old evidence.
 - Keep this archive separate from trade-derived local 1m/4h candles and from the prospective Paper signal ledger.
 
