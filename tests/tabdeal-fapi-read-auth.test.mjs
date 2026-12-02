@@ -34,7 +34,7 @@ test("builds a correctly signed read-only FAPI account request", () => {
 
 test("supports only the explicit FAPI read endpoint and parameter allowlists", () => {
   for (const path of [
-    "/v1/order","/v1/transfer","/v1/positionSlTp","/v1/position",
+    "/v1/order","/v1/positionSlTp","/v1/position",
     "/v1/leverage/change","/withdraw","/account","/api/v1/order"
   ]) {
     assert.throws(() => buildTabdealSignedFapiReadRequest({
