@@ -8,8 +8,8 @@ import {
 
 const HOUR=60*60*1000;
 const INTERVAL=15*60*1000;
-const START=Date.UTC(2026,0,1,0,15);
-const NOW=START+900*INTERVAL+INTERVAL+5_000;
+const START=Date.UTC(2026,0,1,0,30);
+const NOW=START+900*INTERVAL+5_000;
 
 function candle(symbol,quoteAsset,index,close,overrides={}){
   const openTimeMs=START+index*INTERVAL;
@@ -76,12 +76,12 @@ test("excludes forming bars, rejects invalid OHLC and keeps IRT separate from US
 
 test("never synthesizes bars and uses only the latest shared contiguous section",()=>{
   const rows=rowsFor("USDT",900);
-  const filtered=rows.filter(row=>row.symbol!=="SOLUSDT"||row.openTimeMs!==START+850*INTERVAL);
+  const filtered=rows.filter(row=>row.symbol!=="SOLUSDT"||row.openTimeMs!==START+10*INTERVAL);
   const result=normalizeTabdealOfficialOhlcvResearchHistory(filtered,{nowMs:NOW});
   const group=result.groups.find(row=>row.quoteAsset==="USDT");
   assert.equal(group.available,true);
-  assert.ok(group.latestContiguousBars<=850);
-  assert.equal(group.candlesBySymbol.SOLUSDT.some(row=>row.time===START+850*INTERVAL),false);
+  assert.equal(group.latestContiguousBars,889);
+  assert.equal(group.candlesBySymbol.SOLUSDT.some(row=>row.time===START+10*INTERVAL),false);
 });
 
 test("rejects different per-symbol timestamp phases instead of force-aligning",()=>{
