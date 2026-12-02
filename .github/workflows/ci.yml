@@ -1,5 +1,7 @@
 name: Public Research CI
 
+# Validate the read-only cross-venue order-book sampler, its D1 schema, and quote-unit conversion tests.
+
 # This workflow also validates read-only multi-venue universe discovery and D1 schema changes.
 
 on:
