@@ -555,6 +555,9 @@ export async function readTabdealDynamicWatchlist(env, {
     const response = await fetchImpl(TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY.sourceUrl, {
       method: "GET",
       headers: {accept: "application/json"},
+      // The publisher is updated by Actions; never serve an older raw GitHub
+      // revision from an intermediary cache during a stale-list recovery.
+      cache: "no-store",
       redirect: "follow",
       signal: AbortSignal.timeout(DYNAMIC_WATCHLIST_FETCH_TIMEOUT_MS)
     });
