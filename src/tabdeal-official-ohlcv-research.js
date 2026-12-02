@@ -1,3 +1,5 @@
+import {createHash} from "node:crypto";
+
 const SOURCE = "TABDEAL_OFFICIAL_OHLCV";
 const MIN_SYMBOLS = 3;
 const MAX_SYMBOLS = 20;
@@ -29,6 +31,11 @@ const STRATEGIES = Object.freeze([
 ]);
 
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+function officialCandleFingerprint(row){
+  return createHash("sha256").update([
+    row.open,row.high,row.low,row.close,row.volume
+  ].map(value=>String(value)).join("|")).digest("hex");
+}
 const finite = value => Number.isFinite(value);
 const positive = value => finite(value) && value > 0;
 const median = values => {
@@ -148,18 +155,38 @@ export function normalizeTabdealOfficialOhlcvResearchHistory(rows,{nowMs=Date.no
     // Exclude it before requiring capture time to be after its future close.
     if(openTimeMs+interval.ms>nowMs){ignoredRecordCount++;continue;}
     if(capturedAtMs<closeTimeMs){invalidRecordCount++;continue;}
-    if(row.recordType==="candle_revision")revisionRecordCount++;
     const key=[quote,resolution,symbol,openTimeMs].join("|");
     const revisionNumber=Number.isSafeInteger(Number(row.revisionNumber))
       ?Number(row.revisionNumber):0;
+    const fingerprint=officialCandleFingerprint(row);
     const candidate={quoteAsset:quote,quoteUnit:unit,resolution,interval,
       symbol,baseAsset:base,openTimeMs,closeTimeMs,open,high,low,close,
-      captureTimeMs:capturedAtMs,revisionNumber,source:SOURCE};
+      captureTimeMs:capturedAtMs,revisionNumber,fingerprint,source:SOURCE};
     const prior=latestByKey.get(key);
-    if(!prior||candidate.captureTimeMs>prior.captureTimeMs||
-       (candidate.captureTimeMs===prior.captureTimeMs&&candidate.revisionNumber>=prior.revisionNumber)){
+    if(!prior){
+      if(row.recordType!=="candle"||revisionNumber!==0){
+        invalidRecordCount++;
+        continue;
+      }
       latestByKey.set(key,candidate);
+      continue;
     }
+    if(fingerprint===prior.fingerprint){
+      if(row.recordType==="candle"){
+        continue;
+      }
+      invalidRecordCount++;
+      continue;
+    }
+    if(row.recordType!=="candle_revision"||
+       revisionNumber!==prior.revisionNumber+1||
+       row.supersedesFingerprint!==prior.fingerprint||
+       capturedAtMs<prior.captureTimeMs){
+      invalidRecordCount++;
+      continue;
+    }
+    revisionRecordCount++;
+    latestByKey.set(key,candidate);
   }
 
   const rawGroups=new Map();
