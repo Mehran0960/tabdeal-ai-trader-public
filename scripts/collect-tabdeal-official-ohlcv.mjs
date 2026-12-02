@@ -198,6 +198,14 @@ async function collect({
     const market = markets.get(symbol);
     if (!market) {
       errors.push({symbol, code: "market_missing_inactive_duplicate_or_non_spot"});
+      for (const profile of profiles) {
+        series.push({
+          symbol,
+          resolution: String(profile.resolution),
+          interval: profile.interval,
+          status: "market_unavailable"
+        });
+      }
       continue;
     }
 
@@ -289,7 +297,7 @@ async function collect({
     summary: {
       requestedSeries: symbols.length * profiles.length,
       successfulSeries: successfulSeries.length,
-      failedSeries: series.filter(row => row.status === "error").length,
+      failedSeries: series.filter(row => row.status !== "ok").length,
       unavailableMarkets: errors.filter(row =>
         row.code === "market_missing_inactive_duplicate_or_non_spot"
       ).length,
