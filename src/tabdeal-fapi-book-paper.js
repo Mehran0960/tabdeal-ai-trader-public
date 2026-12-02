@@ -291,8 +291,9 @@ export function runTabdealFapiBookPaperResearch(normalizedHistory,{
   const families=["BOOK_IMBALANCE","PRICE_MOMENTUM","IMBALANCE_PLUS_MOMENTUM"];
   const results=families.map(family=>calculateFamily(valid,family));
   const totalSnapshots=Object.values(valid).reduce((sum,rows)=>sum+rows.length,0);
-  const latestCaptures=Object.values(valid).flat().map(row=>row.capturedAtMs);
-  const latestCaptureMs=latestCaptures.length?Math.max(...latestCaptures):null;
+  const captureTimes=Object.values(valid).flat().map(row=>row.capturedAtMs);
+  const earliestCaptureMs=captureTimes.length?captureTimes.reduce((a,b)=>Math.min(a,b)):null;
+  const latestCaptureMs=captureTimes.length?captureTimes.reduce((a,b)=>Math.max(a,b)):null;
   const stale=latestCaptureMs===null||generatedAtMs-latestCaptureMs>20*MINUTE_MS;
   return {
     schemaVersion:1,
@@ -306,7 +307,7 @@ export function runTabdealFapiBookPaperResearch(normalizedHistory,{
       symbolCount:symbols.length,
       totalSnapshots,
       snapshotsBySymbol:Object.fromEntries(symbols.map(symbol=>[symbol,valid[symbol].length])),
-      earliestCaptureAt:latestCaptures.length?new Date(Math.min(...latestCaptures)).toISOString():null,
+      earliestCaptureAt:earliestCaptureMs?new Date(earliestCaptureMs).toISOString():null,
       latestCaptureAt:latestCaptureMs?new Date(latestCaptureMs).toISOString():null,
       latestDataStale:stale,
       continuity:"observed_5m_snapshots_only_no_interpolation"
