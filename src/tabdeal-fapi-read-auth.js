@@ -539,6 +539,7 @@ export async function runTabdealFapiReadOnlyAudit({
 
   let leverageResults = [];
   let tradeResults = [];
+  let openOrderResults = [];
   if (selectedFormatProbe) {
     leverageResults = selectedSymbols.map(symbol => {
       if (symbol === selectedFormatProbe.symbol) return selectedFormatProbe._raw;
@@ -550,12 +551,20 @@ export async function runTabdealFapiReadOnlyAudit({
       readFapiGet({apiKey,apiSecret,path:"/v1/leverage",params:{symbol:selectedSymbols[index]},fetchImpl})
     ));
     for(let i=0;i<missingLeverageIndexes.length;i++) leverageResults[missingLeverageIndexes[i]]=fetchedLeverages[i];
-    tradeResults = await Promise.all(selectedSymbols.map(symbol =>
-      readFapiGet({
-        apiKey,apiSecret,path:"/v1/userTrades",
-        params:{symbol},fetchImpl
-      })
-    ));
+    [tradeResults, openOrderResults] = await Promise.all([
+      Promise.all(selectedSymbols.map(symbol =>
+        readFapiGet({
+          apiKey,apiSecret,path:"/v1/userTrades",
+          params:{symbol},fetchImpl
+        })
+      )),
+      Promise.all(selectedSymbols.map(symbol =>
+        readFapiGet({
+          apiKey,apiSecret,path:"/v1/openOrders",
+          params:{symbol,limit:100},fetchImpl
+        })
+      ))
+    ]);
   }
 
   const accountData = account.ok ? account.data : null;
@@ -600,9 +609,26 @@ export async function runTabdealFapiReadOnlyAudit({
     ? summarizeTransfers(transfers.data)
     : {status:"not_verified",recordCount:null,usdtInboundTransferCount:0,
        confirmedUsdtInboundTransferCount:0,latestConfirmedUsdtInboundTransferAt:null};
-  const openOrdersSummary = openOrders.ok
-    ? summarizeOpenOrders(openOrders.data)
-    : {status:"not_verified",openOrderCount:null,statusCounts:[]};
+  const openOrderSymbolSummaries = selectedFormatProbe
+    ? openOrderResults.map((result,index)=>({
+        symbol:selectedSymbols[index],
+        ...(result.ok?summarizeOpenOrders(result.data):
+          {status:"not_verified",openOrderCount:null,statusCounts:[]}),
+        httpStatus:result.httpStatus??null,
+        apiErrorCode:result.apiErrorCode??null,
+        apiErrorClass:result.apiErrorClass??null
+      }))
+    : [];
+  const allOpenOrdersVerified = selectedFormatProbe !== null &&
+    openOrderSymbolSummaries.length === selectedSymbols.length &&
+    openOrderSymbolSummaries.every(row=>row.status==="read");
+  const openOrdersSummary = {
+    status:allOpenOrdersVerified?"read":"not_verified",
+    openOrderCount:allOpenOrdersVerified
+      ? openOrderSymbolSummaries.reduce((sum,row)=>sum+row.openOrderCount,0)
+      : null,
+    symbols:openOrderSymbolSummaries
+  };
   const blockers=[];
   if(!account.ok) blockers.push("fapi_account_read_failed");
   if(!balance.ok) blockers.push("fapi_balance_read_failed");
@@ -694,9 +720,6 @@ export async function runTabdealFapiReadOnlyAudit({
       ...transferSummary
     },
     openOrdersRead:{
-      httpStatus:openOrders.httpStatus??null,
-      apiErrorCode:openOrders.apiErrorCode??null,
-      apiErrorClass:openOrders.apiErrorClass??null,
       ...openOrdersSummary
     },
     exchangeMinimumOrder:{
