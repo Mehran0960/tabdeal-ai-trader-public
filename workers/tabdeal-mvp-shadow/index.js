@@ -2109,7 +2109,8 @@ async function readLatestPaperBotSignal(env, symbol) {
 }
 
 export async function runTabdealPaperBot(env, {
-  nowMs = Date.now(), fetchImpl = fetch, symbols = TABDEAL_PAPER_WATCHLIST
+  nowMs = Date.now(), fetchImpl = fetch, symbols = TABDEAL_PAPER_WATCHLIST,
+  allowNewEntries = true
 } = {}) {
   const requestedSymbols = normalizeTabdealPaperSymbols(symbols);
   const portfolioId = TABDEAL_PAPER_BOT_POLICY.portfolioId;
@@ -2139,8 +2140,10 @@ export async function runTabdealPaperBot(env, {
       throw new Error("paper_bot_persisted_state_invalid");
     }
 
+    // In monitor-only mode, fetch data only for an existing legacy position.
+    // Do not scan candidate symbols or consume public API quota for retired entries.
     const scanSymbols = [...new Set([
-      ...requestedSymbols,
+      ...(allowNewEntries === true ? requestedSymbols : []),
       ...(state.position?.symbol ? [String(state.position.symbol).toUpperCase()] : [])
     ])].filter(symbol => /^[A-Z0-9]{2,26}USDT$/.test(symbol));
     const latestRows = await Promise.all(
@@ -2211,7 +2214,9 @@ export async function runTabdealPaperBot(env, {
     }
 
     const evaluatedAtMs = Date.now();
-    const result = evaluateTabdealPaperBotTick({state,signals,nowMs:evaluatedAtMs});
+    const result = evaluateTabdealPaperBotTick({
+      state,signals,nowMs:evaluatedAtMs,allowNewEntries
+    });
     const statements = [];
     for (const event of result.events) {
       statements.push(env.DB.prepare(
