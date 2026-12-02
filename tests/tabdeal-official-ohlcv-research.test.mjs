@@ -113,8 +113,9 @@ test("chooses only long spot positions and respects market trend gates",()=>{
 });
 
 test("the historical screen runs 3 strategies across 3 explicit friction scenarios and never enables trading",()=>{
+  const strategyNowMs=START+1_300*INTERVAL+5_000;
   const result=runTabdealOfficialOhlcvStrategyResearch({
-    rows:rowsFor("USDT",900),nowMs:NOW
+    rows:rowsFor("USDT",1_300),nowMs:strategyNowMs
   });
   assert.equal(result.reportType,"TABDEAL_OFFICIAL_OHLCV_STRATEGY_RESEARCH");
   assert.equal(result.available,true);
