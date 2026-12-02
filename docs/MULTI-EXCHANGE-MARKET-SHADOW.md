@@ -42,7 +42,7 @@ At this cadence, each Bitpin and Nobitex order-book/trade endpoint is called onc
 - `GET /health`: worker route and stored-row health.
 - `GET /summary?hours=24`: venue/pair aggregates over 1–168 hours.
 
-The fetch handler exposes no collection or order-trigger route. Collection runs from the Cloudflare Cron trigger and a rate-limited read-only /collect trigger used by a five-minute GitHub Actions fallback. A D1 atomic cooldown lock permits at most one collection every four minutes, even if both triggers arrive together.
+The worker exposes no order, cancellation, or execution route. `GET /collect` is a public, read-only capture trigger used by the GitHub Actions fallback; Cloudflare Cron is the primary scheduler. A D1 atomic cooldown lock permits at most one collection every four minutes, even if multiple callers or both schedulers arrive together.
 
 ## Interpretation and promotion boundary
 
@@ -65,3 +65,8 @@ From the Cloudflare Worker egress in this run:
 - Exir and Wallex: HTTP 403 from this Worker egress; keep them unavailable in this collector rather than using a fallback price.
 
 This is only two early book snapshots, not a statistically useful venue ranking. The observed spreads moved materially between captures. The user-specific fee schedules outside Tabdeal and realized slippage remain unknown. No trades, balances or private endpoints were accessed.
+
+
+## Data-quality correction — 2026-12-02
+
+The Nobitex market-status parser now selects `btc-rls` for `BTCIRT` and `btc-usdt` for `BTCUSDT`, using the market's `isClosed` value explicitly. Missing market metadata or a missing `isClosed` flag is reported as `unknown`, never promoted to `active`. This prevents a quote-currency mismatch from incorrectly classifying a Rial market.
