@@ -37,16 +37,91 @@ function isRecord(value) {
 }
 
 function safeInteger(value) {
-  const number = Number(value);
+  const raw = typeof value === "string"
+    ? value.trim()
+    : typeof value === "number" && Number.isFinite(value)
+      ? String(value)
+      : "";
+  if (!/^\\d+$/.test(raw)) return null;
+  const number = Number(raw);
   return Number.isSafeInteger(number) ? number : null;
 }
 
 function decimalString(value, {allowZero = false} = {}) {
-  if (typeof value !== "string" && typeof value !== "number") return null;
-  if (typeof value === "string" && value.trim() === "") return null;
-  const number = Number(value);
-  if (!Number.isFinite(number) || (allowZero ? number < 0 : number <= 0)) return null;
-  return String(number);
+  const raw = typeof value === "string"
+    ? value.trim()
+    : typeof value === "number" && Number.isFinite(value)
+      ? String(value)
+      : "";
+  if (!/^\\d+(?:\\.\\d+)?$/.test(raw)) return null;
+  if (!allowZero && !/[1-9]/.test(raw)) return null;
+  return raw;
+}
+
+function compareDecimal(left, right) {
+  const [leftInteger, leftFraction = ""] = left.split(".");
+  const [rightInteger, rightFraction = ""] = right.split(".");
+  const normalizedLeftInteger = leftInteger.replace(/^0+(?=\\d)/, "");
+  const normalizedRightInteger = rightInteger.replace(/^0+(?=\\d)/, "");
+  if (normalizedLeftInteger.length !== normalizedRightInteger.length) {
+    return normalizedLeftInteger.length < normalizedRightInteger.length ? -1 : 1;
+  }
+  if (normalizedLeftInteger !== normalizedRightInteger) {
+    return normalizedLeftInteger < normalizedRightInteger ? -1 : 1;
+  }
+  const width = Math.max(leftFraction.length, rightFraction.length);
+  const a = leftFraction.padEnd(width, "0");
+  const b = rightFraction.padEnd(width, "0");
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+/**
+ * JSON.parse converts source decimal literals to IEEE-754 numbers and can lose
+ * exchange precision. Quote every JSON number token before parsing so the
+ * original numeric lexeme is retained exactly as a string.
+ */
+export function parseTabdealOfficialOhlcvJson(text) {
+  if (typeof text !== "string" || text.length > 20_000_000) {
+    fail("tabdeal_official_ohlcv_json_text_invalid");
+  }
+  let output = "";
+  let inString = false;
+  let escaped = false;
+
+  for (let index = 0; index < text.length;) {
+    const character = text[index];
+    if (inString) {
+      output += character;
+      if (escaped) escaped = false;
+      else if (character === "\\\\") escaped = true;
+      else if (character === '"') inString = false;
+      index++;
+      continue;
+    }
+    if (character === '"') {
+      inString = true;
+      output += character;
+      index++;
+      continue;
+    }
+    if (character === "-" || (character >= "0" && character <= "9")) {
+      const match = text.slice(index).match(/^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?/);
+      if (match) {
+        output += JSON.stringify(match[0]);
+        index += match[0].length;
+        continue;
+      }
+    }
+    output += character;
+    index++;
+  }
+
+  try {
+    return JSON.parse(output);
+  } catch {
+    fail("tabdeal_official_ohlcv_json_invalid");
+  }
 }
 
 function fail(code) {
@@ -205,12 +280,12 @@ export function normalizeTabdealOfficialOhlcvPayload(payload, {
         !open || !high || !low || !close || volume === null) {
       fail("tabdeal_official_ohlcv_row_fields_invalid");
     }
-    const openNumber = Number(open);
-    const highNumber = Number(high);
-    const lowNumber = Number(low);
-    const closeNumber = Number(close);
-    if (highNumber < Math.max(openNumber, closeNumber, lowNumber) ||
-        lowNumber > Math.min(openNumber, closeNumber, highNumber)) {
+    if (compareDecimal(high, open) < 0 ||
+        compareDecimal(high, close) < 0 ||
+        compareDecimal(high, low) < 0 ||
+        compareDecimal(low, open) > 0 ||
+        compareDecimal(low, close) > 0 ||
+        compareDecimal(low, high) > 0) {
       fail("tabdeal_official_ohlcv_ohlc_relationship_invalid");
     }
     if (timeSeconds * 1000 > capturedAtMs + 30_000) {
@@ -324,7 +399,7 @@ export async function fetchTabdealOfficialOhlcv({
   if (!response || !response.ok) {
     throw new Error("tabdeal_official_ohlcv_http_" + Number(response?.status || 0));
   }
-  const payload = await response.json();
+  const payload = parseTabdealOfficialOhlcvJson(await response.text());
   const normalized = normalizeTabdealOfficialOhlcvPayload(payload, {
     symbol,
     chartSymbol,
