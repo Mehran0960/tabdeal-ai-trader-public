@@ -173,6 +173,62 @@ test("daily summary and market history read only that day's bounded KV key set",
   assert.equal(FAPI_DATA.calls.lists.length,2);
 });
 
+test("batch market history reads daily KV keys only once for all requested symbols", async () => {
+  const FAPI_DATA = makeKV();
+  const date = "2026-12-02";
+  const quoteWalk = {
+    buy: {status:"visible_depth_covers_reference_notional",vwap:100.1,slippageBps:0.1},
+    sell: {status:"visible_depth_covers_reference_notional",vwap:99.9,slippageBps:0.1}
+  };
+  for (let i=0;i<3;i++) {
+    const report = {
+      capturedAt:new Date(Date.parse(date+"T00:00:00Z")+i*300000).toISOString(),
+      marketUniverse:{activeMarketCount:2,rotationSlot:i},
+      books:[
+        {symbol:"BTC_USDT",status:"valid",bestBid:99,bestAsk:101,midPrice:100,
+          spreadBps:200,depthImbalance:0.7,quoteNotionalWalks:{"2":quoteWalk}},
+        ...(i%2===0?[{symbol:"ETH_USDT",status:"valid",bestBid:49,bestAsk:51,midPrice:50,
+          spreadBps:400,depthImbalance:0.6,quoteNotionalWalks:{"2":quoteWalk}}]:[])
+      ]
+    };
+    FAPI_DATA.values.set("fapi-snapshots/"+date+"/"+String(i).padStart(4,"0"),JSON.stringify(report));
+  }
+
+  const response = await worker.fetch(new Request(
+    "https://fapi-shadow.test/snapshots-batch?date="+date+"&symbols=BTC_USDT,ETH_USDT"
+  ), {FAPI_DATA});
+  const body = await response.json();
+  assert.equal(response.status,200);
+  assert.equal(body.symbolCount,2);
+  assert.equal(body.snapshotRuns,3);
+  assert.equal(body.snapshotsBySymbol.BTC_USDT.length,3);
+  assert.equal(body.snapshotsBySymbol.ETH_USDT.length,2);
+  assert.equal(body.snapshotsBySymbol.BTC_USDT[0].book.quoteNotionalWalks["2"].buy.vwap,100.1);
+  assert.equal(FAPI_DATA.calls.lists.length,1);
+  assert.equal(FAPI_DATA.calls.gets.length,3);
+  assert.equal(FAPI_DATA.calls.puts.length,0);
+});
+
+test("batch market history rejects malformed, duplicate, oversized and non-GET requests", async () => {
+  const FAPI_DATA = makeKV();
+  const invalid = await worker.fetch(new Request(
+    "https://fapi-shadow.test/snapshots-batch?date=2026-12-02&symbols=BTC_USDT,BTC_USDT"
+  ), {FAPI_DATA});
+  assert.equal(invalid.status,400);
+  const tooMany = Array.from({length:121},(_,i)=>"X"+i+"_USDT").join(",");
+  const oversized = await worker.fetch(new Request(
+    "https://fapi-shadow.test/snapshots-batch?date=2026-12-02&symbols="+tooMany
+  ), {FAPI_DATA});
+  assert.equal(oversized.status,400);
+  const denied = await worker.fetch(new Request(
+    "https://fapi-shadow.test/snapshots-batch?date=2026-12-02&symbols=BTC_USDT",
+    {method:"POST"}
+  ), {FAPI_DATA});
+  assert.equal(denied.status,405);
+  assert.equal(FAPI_DATA.calls.lists.length,0);
+  assert.equal(FAPI_DATA.calls.puts.length,0);
+});
+
 
 test("scheduled event awaits collection and persists a first snapshot", async () => {
   const FAPI_DATA = makeKV();
