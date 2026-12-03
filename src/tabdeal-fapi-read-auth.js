@@ -125,8 +125,8 @@ function pickParams(path, params) {
       result.endTime = params.endTime;
     }
     if (params.limit !== undefined) {
-      if (!Number.isInteger(params.limit) || params.limit < 1 || params.limit > 1000) {
-        throw new Error("fapi_audit_limit_invalid");
+      if (!Number.isInteger(params.limit) || params.limit < 1 || params.limit > 100) {
+        throw new Error("fapi_audit_income_limit_invalid");
       }
       result.limit = params.limit;
     }
@@ -730,7 +730,7 @@ export async function runTabdealFapiReadOnlyAudit({
       readFapiGet({apiKey, apiSecret, path: "/v3/positionRisk", fetchImpl}),
       readFapiGet({
         apiKey, apiSecret, path: "/v1/income",
-        params: {startTime, endTime: nowMs, limit: 1000},
+        params: {startTime, endTime: nowMs, limit: 100},
         fetchImpl
       }),
       readFapiGet({
