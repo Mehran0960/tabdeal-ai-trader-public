@@ -18,6 +18,19 @@ The professional-leverage path is therefore **research-only** until a separate, 
 - [Five-minute core-book FAPI Paper research](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/47074001530): success; result appended to the `signal-history` branch.
 - [Signed read-only FAPI account audit](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/47074001506): request and reporting workflow succeeded, but important account fields remain unresolved.
 
+## Live Cloudflare collector audit
+
+Read-only Cloudflare account inspection on 2026-12-03 independently confirmed the production Worker configuration and actual KV timestamps:
+
+- Worker: `tabdeal-fapi-market-shadow`; active deployment carries 100% traffic.
+- Cron trigger: `*/5 * * * *` (every five minutes).
+- The KV namespace contained 115 timestamped snapshots for 2026-12-03 between 00:00:44 and 09:30:44 UTC. All 114 observed gaps were exactly five minutes; no one- or two-minute cadence was present.
+- Main-branch Worker code writes one immutable snapshot plus one `fapi/latest` pointer per collection run: two KV writes per run. At 288 runs/day, the expected total is 576 writes/day.
+- Cloudflare's [Workers KV pricing page](https://developers.cloudflare.com/kv/platform/pricing/) (updated 2026-10-30) lists 1,000 KV writes/day on the Free plan. The observed five-minute schedule therefore uses about 57.6% of that allowance, before any other KV writer.
+- The main-branch daily-history cap is 300 snapshots; 288 scheduled snapshots/day fit, with 12 extra slots. Do not increase collection frequency without a new budget and list-limit review.
+
+The open [PR #254](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/254) describes a two-minute cadence and 800-key cap, but it is not deployed and is stale relative to the verified five-minute production schedule. Do not merge it as-is. The current pointer costs an extra KV write but avoids a KV list operation on every `/health` and `/markets` lookup; at the measured cadence, that trade-off remains within the documented write allowance.
+
 ## Rotating-market sample
 
 The latest rotating-market report recorded:
@@ -83,7 +96,7 @@ The mismatch between positive wallet-level status and zero available collateral 
 ## Next implementation sequence
 
 - Keep the public GET-only collector and research reports running within verified free-tier quotas.
-- Finish and reconcile the KV write-budget change before increasing collector cadence. Do not deploy a faster cron solely from configuration assumptions; confirm actual snapshot timestamps and daily write count first.
+- Keep the verified five-minute collection cadence. Recheck actual timestamps and full KV write/list usage before any schedule or storage change; do not merge PR #254 as-is.
 - Extend the rotating sample with multi-day fee/funding stress tests, robust quantiles, and independent temporal holdouts.
 - Keep account audits read-only; no leverage changes or fund movements.
 - Retire or clearly label stale Spot-only status pages so they cannot be mistaken for the current FAPI readiness state.
