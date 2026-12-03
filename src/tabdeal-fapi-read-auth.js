@@ -26,6 +26,8 @@ const ALLOWED_PATHS = new Set([
   "/v1/userTrades",
   "/v1/income",
   "/v1/transfer",
+  "/v1/position",
+  "/v1/forceOrders",
   "/v1/openOrders"
 ]);
 
@@ -134,6 +136,50 @@ function pickParams(path, params) {
     }
     return result;
   }
+  if (path === "/v1/position") {
+    allow([], ["symbol", "startTime", "endTime", "limit"]);
+    const result = {};
+    if (params.symbol !== undefined) {
+      if (!isAllowlistedFapiUsdtSymbol(params.symbol)) {
+        throw new Error("fapi_audit_symbol_not_allowlisted");
+      }
+      result.symbol = params.symbol;
+    }
+    for (const key of ["startTime", "endTime"]) {
+      if (params[key] !== undefined) {
+        if (!Number.isSafeInteger(params[key]) || params[key] <= 0) {
+          throw new Error("fapi_audit_" + key + "_invalid");
+        }
+        result[key] = params[key];
+      }
+    }
+    if (result.startTime !== undefined && result.endTime !== undefined) {
+      if (result.startTime > result.endTime) {
+        throw new Error("fapi_audit_position_time_range_invalid");
+      }
+      if (result.endTime - result.startTime > 90 * 24 * 60 * 60 * 1000) {
+        throw new Error("fapi_audit_position_time_range_too_large");
+      }
+    }
+    if (params.limit !== undefined) {
+      if (!Number.isInteger(params.limit) || params.limit < 1 || params.limit > 100) {
+        throw new Error("fapi_audit_position_limit_invalid");
+      }
+      result.limit = params.limit;
+    }
+    return result;
+  }
+  if (path === "/v1/forceOrders") {
+    allow([], ["symbol"]);
+    const result = {};
+    if (params.symbol !== undefined) {
+      if (!isAllowlistedFapiUsdtSymbol(params.symbol)) {
+        throw new Error("fapi_audit_symbol_not_allowlisted");
+      }
+      result.symbol = params.symbol;
+    }
+    return result;
+  }
   if (path === "/v1/transfer") {
     allow([], ["startTime", "endTime", "limit"]);
     const result = {};
@@ -207,7 +253,10 @@ export function buildTabdealSignedFapiReadRequest({
 
 function safeApiErrorClass(data) {
   const code = Number(data?.code);
+  if (code === 1207) return "fapi_feature_disabled_or_time_range_error";
   if (code === 1208) return "fapi_invalid_symbol_or_asset";
+  if (code === 1209) return "fapi_collateral_or_order_constraints";
+  if (code === 1203) return "fapi_parameter_invalid";
   if (code === 1300) return "fapi_unknown_server_error";
   const message = String(data?.msg ?? data?.message ?? data?.detail ?? "").toLowerCase();
   if (/symbol|market|instrument/.test(message)) return "symbol_or_market_rejected";
@@ -448,20 +497,76 @@ function summarizeTrades(data) {
   };
 }
 
+function countField(rows, field, fallback = "UNKNOWN") {
+  const counts = new Map();
+  for (const row of rows) {
+    const value = String(row?.[field] ?? fallback).trim().toUpperCase().slice(0, 40) || fallback;
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([value, count]) => ({value, count}))
+    .sort((a, b) => a.value.localeCompare(b.value));
+}
+
 function summarizeIncome(data) {
   const rows = Array.isArray(data) ? data :
     Array.isArray(data?.rows) ? data.rows : null;
-  if (!rows) return {status: "not_returned", recordCount: null, incomeTypes: []};
-  const counts = new Map();
+  if (!rows) return {
+    status: "not_returned", recordCount: null, incomeTypes: [],
+    assetCounts: [], amountDirectionCounts: null
+  };
+  const amountDirectionCounts = {positive: 0, negative: 0, zero: 0, unreadable: 0};
   for (const row of rows) {
-    const type = String(row?.incomeType ?? "UNKNOWN").slice(0, 40);
-    counts.set(type, (counts.get(type) ?? 0) + 1);
+    const amount = Number(row?.income ?? row?.amount);
+    if (!Number.isFinite(amount)) amountDirectionCounts.unreadable++;
+    else if (amount > 0) amountDirectionCounts.positive++;
+    else if (amount < 0) amountDirectionCounts.negative++;
+    else amountDirectionCounts.zero++;
   }
   return {
     status: "read",
     recordCount: rows.length,
-    incomeTypes: [...counts.entries()].map(([incomeType, count]) => ({incomeType, count}))
-      .sort((a, b) => a.incomeType.localeCompare(b.incomeType))
+    incomeTypes: countField(rows, "incomeType"),
+    assetCounts: countField(rows, "asset"),
+    amountDirectionCounts
+  };
+}
+
+function summarizePositionHistory(data) {
+  const rows = Array.isArray(data) ? data :
+    Array.isArray(data?.positions) ? data.positions :
+      Array.isArray(data?.data) ? data.data : null;
+  if (!rows) return {
+    status: "not_returned", recordCount: null, activePositionCount: null,
+    stateCounts: [], sideCounts: []
+  };
+  const activePositionCount = rows.filter(row =>
+    row?.isActive === true ||
+    ["ACTIVE", "OPEN"].includes(String(row?.state ?? row?.status ?? "").toUpperCase())
+  ).length;
+  return {
+    status: "read",
+    recordCount: rows.length,
+    activePositionCount,
+    stateCounts: countField(rows, "state", "UNKNOWN"),
+    sideCounts: countField(rows, "side", "UNKNOWN")
+  };
+}
+
+function summarizeForceOrders(data) {
+  const rows = Array.isArray(data) ? data :
+    Array.isArray(data?.forceOrders) ? data.forceOrders :
+      Array.isArray(data?.orders) ? data.orders : null;
+  if (!rows) return {
+    status: "not_returned", recordCount: null, symbolCounts: [],
+    sideCounts: [], statusCounts: []
+  };
+  return {
+    status: "read",
+    recordCount: rows.length,
+    symbolCounts: countField(rows, "symbol"),
+    sideCounts: countField(rows, "side"),
+    statusCounts: countField(rows, "status")
   };
 }
 
@@ -595,17 +700,28 @@ export async function runTabdealFapiReadOnlyAudit({
     : symbols;
 
   const startTime = nowMs - 30 * 24 * 60 * 60 * 1000;
-  const [account, balance, positionRisk, income, transfers] = await Promise.all([
-    readFapiGet({apiKey, apiSecret, path: "/v3/account", fetchImpl}),
-    readFapiGet({apiKey, apiSecret, path: "/v3/balance", fetchImpl}),
-    readFapiGet({apiKey, apiSecret, path: "/v3/positionRisk", fetchImpl}),
-    readFapiGet({apiKey, apiSecret, path: "/v1/income", fetchImpl}),
-    readFapiGet({
-      apiKey, apiSecret, path: "/v1/transfer",
-      params: {startTime: nowMs - 24 * 60 * 60 * 1000, endTime: nowMs, limit: 100},
-      fetchImpl
-    })
-  ]);
+  const [account, balance, positionRisk, income, transfers, positionHistory, forceOrders] =
+    await Promise.all([
+      readFapiGet({apiKey, apiSecret, path: "/v3/account", fetchImpl}),
+      readFapiGet({apiKey, apiSecret, path: "/v3/balance", fetchImpl}),
+      readFapiGet({apiKey, apiSecret, path: "/v3/positionRisk", fetchImpl}),
+      readFapiGet({
+        apiKey, apiSecret, path: "/v1/income",
+        params: {startTime, endTime: nowMs, limit: 1000},
+        fetchImpl
+      }),
+      readFapiGet({
+        apiKey, apiSecret, path: "/v1/transfer",
+        params: {startTime: nowMs - 24 * 60 * 60 * 1000, endTime: nowMs, limit: 100},
+        fetchImpl
+      }),
+      readFapiGet({
+        apiKey, apiSecret, path: "/v1/position",
+        params: {startTime, endTime: nowMs, limit: 100},
+        fetchImpl
+      }),
+      readFapiGet({apiKey, apiSecret, path: "/v1/forceOrders", fetchImpl})
+    ]);
 
   let leverageResultRows = [];
   let tradeResults = [];
@@ -765,7 +881,13 @@ export async function runTabdealFapiReadOnlyAudit({
     ? "MIXED"
     : verifiedSymbolFormats[0] ?? symbolFormat;
   const incomeSummary = income.ok ? summarizeIncome(income.data) :
-    {status:"not_verified",recordCount:null,incomeTypes:[]};
+    {status:"not_verified",recordCount:null,incomeTypes:[],assetCounts:[],amountDirectionCounts:null};
+  const positionHistorySummary = positionHistory.ok
+    ? summarizePositionHistory(positionHistory.data)
+    : {status:"not_verified",recordCount:null,activePositionCount:null,stateCounts:[],sideCounts:[]};
+  const forceOrdersSummary = forceOrders.ok
+    ? summarizeForceOrders(forceOrders.data)
+    : {status:"not_verified",recordCount:null,symbolCounts:[],sideCounts:[],statusCounts:[]};
 
   const accountAssets = Array.isArray(accountData?.assets)?accountData.assets:[];
   const accountUsdt=accountAssets.filter(row=>
@@ -938,11 +1060,25 @@ export async function runTabdealFapiReadOnlyAudit({
       symbols:userTrades
     },
     incomeHistory:{
-      queryWindow:"exchange_default",
+      queryWindow:"last_30_days",
       httpStatus:income.httpStatus??null,
       apiErrorCode:income.apiErrorCode??null,
       apiErrorClass:income.apiErrorClass??null,
       ...incomeSummary
+    },
+    positionHistory:{
+      queryWindow:"last_30_days",
+      httpStatus:positionHistory.httpStatus??null,
+      apiErrorCode:positionHistory.apiErrorCode??null,
+      apiErrorClass:positionHistory.apiErrorClass??null,
+      ...positionHistorySummary
+    },
+    forceOrdersHistory:{
+      queryWindow:"exchange_default",
+      httpStatus:forceOrders.httpStatus??null,
+      apiErrorCode:forceOrders.apiErrorCode??null,
+      apiErrorClass:forceOrders.apiErrorClass??null,
+      ...forceOrdersSummary
     },
     transferHistory:{
       queryWindow:"last_24_hours",
