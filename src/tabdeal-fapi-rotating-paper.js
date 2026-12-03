@@ -5,7 +5,7 @@ const CORE_SYMBOLS = new Set([
 ]);
 
 export const TABDEAL_FAPI_ROTATING_PAPER_POLICY = Object.freeze({
-  version: "tabdeal-fapi-rotating-paper-v1",
+  version: "tabdeal-fapi-rotating-paper-v2",
   cohort: "non_core_rotating_usdt_markets",
   quoteAsset: "USDT",
   referenceQuoteNotional: 2,
@@ -17,9 +17,11 @@ export const TABDEAL_FAPI_ROTATING_PAPER_POLICY = Object.freeze({
   buyImbalanceThreshold: 0.65,
   sellImbalanceThreshold: 0.35,
   momentumThresholdBps: 8,
-  markoutHorizonsMinutes: Object.freeze([20, 40]),
+  lookbackSnapshotsFourHour: 12,
+  momentumThresholdFourHourBps: 30,
+  markoutHorizonsMinutes: Object.freeze([20, 40, 60, 240]),
   maximumMarkoutDelayMs: 4 * MINUTE_MS,
-  maximumOverlappingEntryMs: 40 * MINUTE_MS,
+  nonOverlappingMarkoutCooldown: true,
   staleAfterMs: 45 * MINUTE_MS,
   minimumIndependentOosTrades: 100,
   feeScheduleVerified: false,
@@ -149,8 +151,7 @@ export function normalizeTabdealFapiRotatingHistory(input, {
   };
 }
 
-function contiguousLookback(rows, index) {
-  const count = TABDEAL_FAPI_ROTATING_PAPER_POLICY.lookbackSnapshots;
+function contiguousLookback(rows, index, count = TABDEAL_FAPI_ROTATING_PAPER_POLICY.lookbackSnapshots) {
   if (index < count) return null;
   const window = rows.slice(index - count, index + 1);
   if (window.length !== count + 1) return null;
@@ -162,21 +163,21 @@ function contiguousLookback(rows, index) {
   return window;
 }
 
-function directionForFamily(family, current, lookback) {
+function directionForFamily(family, current, lookback, momentumThresholdBps) {
   const momentumBps = (current.midPrice / lookback.midPrice - 1) * 10_000;
   const imbalance = current.depthImbalance;
   const policy = TABDEAL_FAPI_ROTATING_PAPER_POLICY;
   if (family === "BOOK_IMBALANCE") {
     if (imbalance >= policy.buyImbalanceThreshold) return {side: "LONG", momentumBps};
     if (imbalance <= policy.sellImbalanceThreshold) return {side: "SHORT", momentumBps};
-  } else if (family === "PRICE_MOMENTUM") {
-    if (momentumBps >= policy.momentumThresholdBps) return {side: "LONG", momentumBps};
-    if (momentumBps <= -policy.momentumThresholdBps) return {side: "SHORT", momentumBps};
-  } else if (family === "IMBALANCE_PLUS_MOMENTUM") {
-    if (imbalance >= policy.buyImbalanceThreshold && momentumBps >= policy.momentumThresholdBps) {
+  } else if (family.startsWith("PRICE_MOMENTUM")) {
+    if (momentumBps >= momentumThresholdBps) return {side: "LONG", momentumBps};
+    if (momentumBps <= -momentumThresholdBps) return {side: "SHORT", momentumBps};
+  } else if (family.startsWith("IMBALANCE_PLUS_MOMENTUM")) {
+    if (imbalance >= policy.buyImbalanceThreshold && momentumBps >= momentumThresholdBps) {
       return {side: "LONG", momentumBps};
     }
-    if (imbalance <= policy.sellImbalanceThreshold && momentumBps <= -policy.momentumThresholdBps) {
+    if (imbalance <= policy.sellImbalanceThreshold && momentumBps <= -momentumThresholdBps) {
       return {side: "SHORT", momentumBps};
     }
   }
@@ -215,46 +216,69 @@ function markout(entry, exit, side) {
 
 function summarizeOutcomes(outcomes) {
   if (!outcomes.length) {
-    return {count: 0, wins: 0, losses: 0, winRate: null, meanAfterBookWalkBps: null,
-      medianAfterBookWalkBps: null, meanBreakEvenRoundTripFeeBps: null};
+    return {
+      count: 0, wins: 0, losses: 0, winRate: null,
+      meanAfterBookWalkBps: null, medianAfterBookWalkBps: null,
+      trimmedMeanAfterBookWalkBps: null, p10AfterBookWalkBps: null,
+      p25AfterBookWalkBps: null, p75AfterBookWalkBps: null,
+      p90AfterBookWalkBps: null, meanBreakEvenRoundTripFeeBps: null
+    };
   }
   const values = outcomes.map(row => row.grossAfterVisibleBookWalkBps).sort((a, b) => a - b);
   const wins = outcomes.filter(row => row.grossAfterVisibleBookWalkBps > 0).length;
   const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
-  const median = values.length % 2
-    ? values[(values.length - 1) / 2]
-    : (values[values.length / 2 - 1] + values[values.length / 2]) / 2;
+  const percentile = p => values[Math.min(values.length - 1, Math.floor((values.length - 1) * p))];
+  const trim = Math.floor(values.length * 0.1);
+  const trimmed = values.slice(trim, values.length - trim);
+  const trimmedMean = trimmed.reduce((sum, value) => sum + value, 0) / trimmed.length;
   return {
     count: outcomes.length,
     wins,
     losses: outcomes.length - wins,
     winRate: Number((wins / outcomes.length * 100).toFixed(2)),
     meanAfterBookWalkBps: Number(mean.toFixed(4)),
-    medianAfterBookWalkBps: Number(median.toFixed(4)),
+    medianAfterBookWalkBps: Number(percentile(0.5).toFixed(4)),
+    trimmedMeanAfterBookWalkBps: Number(trimmedMean.toFixed(4)),
+    p10AfterBookWalkBps: Number(percentile(0.1).toFixed(4)),
+    p25AfterBookWalkBps: Number(percentile(0.25).toFixed(4)),
+    p75AfterBookWalkBps: Number(percentile(0.75).toFixed(4)),
+    p90AfterBookWalkBps: Number(percentile(0.9).toFixed(4)),
     meanBreakEvenRoundTripFeeBps: Number(mean.toFixed(4))
   };
 }
 
-function calculateFamily(rowsBySymbol, family) {
+function calculateFamily(rowsBySymbol, {
+  family,
+  lookbackSnapshots = TABDEAL_FAPI_ROTATING_PAPER_POLICY.lookbackSnapshots,
+  momentumThresholdBps = TABDEAL_FAPI_ROTATING_PAPER_POLICY.momentumThresholdBps,
+  momentumLookbackMinutes = 60
+}) {
   const candidates = [];
-  const lastEntryAt = new Map();
+  const lastEntryBySymbolAndHorizon = new Map();
   for (const [symbol, rows] of Object.entries(rowsBySymbol)) {
-    for (let i = TABDEAL_FAPI_ROTATING_PAPER_POLICY.lookbackSnapshots; i < rows.length; i++) {
-      const window = contiguousLookback(rows, i);
+    for (let i = lookbackSnapshots; i < rows.length; i++) {
+      const window = contiguousLookback(rows, i, lookbackSnapshots);
       if (!window) continue;
       const current = window.at(-1);
       if (current.spreadBps > TABDEAL_FAPI_ROTATING_PAPER_POLICY.maximumSpreadBps) continue;
-      const decision = directionForFamily(family, current, window[0]);
+      const decision = directionForFamily(family, current, window[0], momentumThresholdBps);
       if (!decision) continue;
-      const previousEntry = lastEntryAt.get(symbol) ?? 0;
-      if (current.capturedAtMs - previousEntry <
-          TABDEAL_FAPI_ROTATING_PAPER_POLICY.maximumOverlappingEntryMs) continue;
-      lastEntryAt.set(symbol, current.capturedAtMs);
+
       const markouts = {};
       for (const horizon of TABDEAL_FAPI_ROTATING_PAPER_POLICY.markoutHorizonsMinutes) {
+        const key = symbol + "|" + horizon;
+        const previousEntry = lastEntryBySymbolAndHorizon.get(key) ?? 0;
+        if (TABDEAL_FAPI_ROTATING_PAPER_POLICY.nonOverlappingMarkoutCooldown &&
+            current.capturedAtMs - previousEntry < horizon * MINUTE_MS) {
+          markouts[horizon + "m"] = null;
+          continue;
+        }
         const exit = targetSnapshot(rows, i, horizon);
-        markouts[horizon + "m"] = exit ? markout(current, exit, decision.side) : null;
+        const outcome = exit ? markout(current, exit, decision.side) : null;
+        markouts[horizon + "m"] = outcome;
+        if (outcome) lastEntryBySymbolAndHorizon.set(key, current.capturedAtMs);
       }
+
       candidates.push({
         symbol,
         family,
@@ -262,25 +286,33 @@ function calculateFamily(rowsBySymbol, family) {
         entryAt: current.capturedAt,
         spreadBps: Number(current.spreadBps.toFixed(4)),
         depthImbalance: Number(current.depthImbalance.toFixed(4)),
-        momentum60mBps: Number(decision.momentumBps.toFixed(4)),
+        momentumLookbackMinutes,
+        momentumBps: Number(decision.momentumBps.toFixed(4)),
         referenceQuoteNotional: TABDEAL_FAPI_ROTATING_PAPER_POLICY.referenceQuoteNotional,
         markouts,
-        methodology: "20m_public_depth_snapshots_forward_markout_only"
+        methodology: "20m_public_depth_snapshots_non_overlapping_forward_markout_only"
       });
     }
   }
 
-  const outcomes20 = candidates.flatMap(row => row.markouts["20m"] ? [row.markouts["20m"]] : []);
-  const outcomes40 = candidates.flatMap(row => row.markouts["40m"] ? [row.markouts["40m"]] : []);
-  return {
+  const outcomes = Object.fromEntries(
+    TABDEAL_FAPI_ROTATING_PAPER_POLICY.markoutHorizonsMinutes.map(horizon => [
+      horizon,
+      candidates.flatMap(row => row.markouts[horizon + "m"] ? [row.markouts[horizon + "m"]] : [])
+    ])
+  );
+  const result = {
     family,
+    momentumLookbackMinutes,
+    momentumThresholdBps,
     candidateCount: candidates.length,
-    completed20m: outcomes20.length,
-    completed40m: outcomes40.length,
-    outcomes20m: summarizeOutcomes(outcomes20),
-    outcomes40m: summarizeOutcomes(outcomes40),
     latestCandidates: candidates.slice(-100)
   };
+  for (const horizon of TABDEAL_FAPI_ROTATING_PAPER_POLICY.markoutHorizonsMinutes) {
+    result["completed" + horizon + "m"] = outcomes[horizon].length;
+    result["outcomes" + horizon + "m"] = summarizeOutcomes(outcomes[horizon]);
+  }
+  return result;
 }
 
 export function runTabdealFapiRotatingPaperResearch(normalizedHistory, {
@@ -300,8 +332,38 @@ export function runTabdealFapiRotatingPaperResearch(normalizedHistory, {
       ? normalizedHistory.symbols[symbol].filter(row => row && Number.isSafeInteger(row.capturedAtMs))
       : []
   ]));
-  const strategies = ["BOOK_IMBALANCE", "PRICE_MOMENTUM", "IMBALANCE_PLUS_MOMENTUM"]
-    .map(family => calculateFamily(rowsBySymbol, family));
+  const strategies = [
+    {
+      family: "BOOK_IMBALANCE",
+      lookbackSnapshots: TABDEAL_FAPI_ROTATING_PAPER_POLICY.lookbackSnapshots,
+      momentumThresholdBps: TABDEAL_FAPI_ROTATING_PAPER_POLICY.momentumThresholdBps,
+      momentumLookbackMinutes: 60
+    },
+    {
+      family: "PRICE_MOMENTUM_1H",
+      lookbackSnapshots: TABDEAL_FAPI_ROTATING_PAPER_POLICY.lookbackSnapshots,
+      momentumThresholdBps: TABDEAL_FAPI_ROTATING_PAPER_POLICY.momentumThresholdBps,
+      momentumLookbackMinutes: 60
+    },
+    {
+      family: "IMBALANCE_PLUS_MOMENTUM_1H",
+      lookbackSnapshots: TABDEAL_FAPI_ROTATING_PAPER_POLICY.lookbackSnapshots,
+      momentumThresholdBps: TABDEAL_FAPI_ROTATING_PAPER_POLICY.momentumThresholdBps,
+      momentumLookbackMinutes: 60
+    },
+    {
+      family: "PRICE_MOMENTUM_4H",
+      lookbackSnapshots: TABDEAL_FAPI_ROTATING_PAPER_POLICY.lookbackSnapshotsFourHour,
+      momentumThresholdBps: TABDEAL_FAPI_ROTATING_PAPER_POLICY.momentumThresholdFourHourBps,
+      momentumLookbackMinutes: 240
+    },
+    {
+      family: "IMBALANCE_PLUS_MOMENTUM_4H",
+      lookbackSnapshots: TABDEAL_FAPI_ROTATING_PAPER_POLICY.lookbackSnapshotsFourHour,
+      momentumThresholdBps: TABDEAL_FAPI_ROTATING_PAPER_POLICY.momentumThresholdFourHourBps,
+      momentumLookbackMinutes: 240
+    }
+  ].map(spec => calculateFamily(rowsBySymbol, spec));
   const allRows = Object.values(rowsBySymbol).flat();
   const latestAt = allRows.length ? Math.max(...allRows.map(row => row.capturedAtMs)) : null;
   const stale = latestAt === null ||
