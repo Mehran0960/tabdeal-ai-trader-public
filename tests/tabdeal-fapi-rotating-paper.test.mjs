@@ -141,8 +141,14 @@ test("market collector uses GET only, excludes the eight core markets, and reads
       const parsed = new URL(url);
       calls.push({url: parsed, method: options.method});
       if (parsed.pathname === "/markets") return response({markets});
-      const symbol = parsed.searchParams.get("symbol");
-      return response({symbol, date: "2026-12-03", snapshots: history(symbol, 2)});
+      assert.equal(parsed.pathname, "/snapshots-batch");
+      const symbols = parsed.searchParams.get("symbols").split(",");
+      return response({
+        date: "2026-12-03",
+        symbolCount: symbols.length,
+        snapshotRuns: 2,
+        snapshotsBySymbol: Object.fromEntries(symbols.map(symbol => [symbol, history(symbol, 2)]))
+      });
     }
   });
   assert.deepEqual(fetched.symbols, rotatingSymbols);
@@ -150,7 +156,8 @@ test("market collector uses GET only, excludes the eight core markets, and reads
   assert.equal(fetched.sources.length, 2);
   assert.ok(calls.every(call => call.method === "GET"));
   assert.equal(calls.filter(call => call.url.pathname === "/markets").length, 1);
-  assert.equal(calls.filter(call => call.url.pathname === "/snapshots").length, 2);
+  assert.equal(calls.filter(call => call.url.pathname === "/snapshots-batch").length, 1);
+  assert.equal(fetched.batchEndpoint.listAndReadPasses,1);
 });
 
 test("runner writes a sanitized research report and never unlocks live execution", async () => {
@@ -169,8 +176,14 @@ test("runner writes a sanitized research report and never unlocks live execution
       if (parsed.pathname === "/markets") return response({
         markets: rotatingSymbols.map(symbol => ({symbol, status: "TRADING", quoteAsset: "USDT"}))
       });
-      const symbol = parsed.searchParams.get("symbol");
-      return response({symbol, date: "2026-12-03", snapshots: []});
+      assert.equal(parsed.pathname, "/snapshots-batch");
+      const symbols = parsed.searchParams.get("symbols").split(",");
+      return response({
+        date: "2026-12-03",
+        symbolCount: symbols.length,
+        snapshotRuns: 0,
+        snapshotsBySymbol: Object.fromEntries(symbols.map(symbol => [symbol, []]))
+      });
     },
     outputWriter: async (path, contents) => { written = contents; },
     directoryCreator: async () => {},
