@@ -1,6 +1,7 @@
 name: Tabdeal FAPI Signed Read-Only Account Audit
 
 on:
+  # Offset the recurring signed GET-only audit away from the top-of-hour queue.
   push:
     branches: [main]
     paths:
@@ -10,7 +11,7 @@ on:
       - "package.json"
       - ".github/workflows/tabdeal-fapi-readonly-audit.yml"
   schedule:
-    - cron: "0 */4 * * *"
+    - cron: "23 */4 * * *"
   workflow_dispatch:
 
 permissions:
