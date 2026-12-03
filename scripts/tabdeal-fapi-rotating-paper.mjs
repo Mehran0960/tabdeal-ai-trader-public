@@ -180,8 +180,15 @@ export async function runCli({
       candidates: item.candidateCount,
       completed20m: item.completed20m,
       completed40m: item.completed40m,
+      completed60m: item.completed60m,
+      completed240m: item.completed240m,
       mean20mBps: item.outcomes20m.meanAfterBookWalkBps,
-      mean40mBps: item.outcomes40m.meanAfterBookWalkBps
+      median20mBps: item.outcomes20m.medianAfterBookWalkBps,
+      trimmedMean20mBps: item.outcomes20m.trimmedMeanAfterBookWalkBps,
+      mean60mBps: item.outcomes60m.meanAfterBookWalkBps,
+      median60mBps: item.outcomes60m.medianAfterBookWalkBps,
+      mean240mBps: item.outcomes240m.meanAfterBookWalkBps,
+      median240mBps: item.outcomes240m.medianAfterBookWalkBps
     })),
     liveExecutionAllowed: report.promotionGate.liveExecutionAllowed,
     ordersSubmitted: report.safety.ordersSubmitted,

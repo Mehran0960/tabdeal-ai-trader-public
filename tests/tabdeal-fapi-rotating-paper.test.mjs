@@ -51,7 +51,7 @@ function history(symbol, count = 12, options = {}) {
 
 test("policy uses 20-minute observed rotating cadence and stays paper-only", () => {
   assert.equal(TABDEAL_FAPI_ROTATING_PAPER_POLICY.expectedSnapshotIntervalMs, 20 * 60_000);
-  assert.deepEqual(TABDEAL_FAPI_ROTATING_PAPER_POLICY.markoutHorizonsMinutes, [20, 40]);
+  assert.deepEqual(TABDEAL_FAPI_ROTATING_PAPER_POLICY.markoutHorizonsMinutes, [20, 40, 60, 240]);
   assert.equal(TABDEAL_FAPI_ROTATING_PAPER_POLICY.liveExecutionAllowed, false);
 });
 
@@ -83,7 +83,7 @@ test("scores 20m and 40m forward markouts using visible executable bid/ask VWAP"
   const report = runTabdealFapiRotatingPaperResearch(normalized, {
     generatedAtMs: start + 240 * 60_000
   });
-  const combined = report.strategies.find(row => row.family === "IMBALANCE_PLUS_MOMENTUM");
+  const combined = report.strategies.find(row => row.family === "IMBALANCE_PLUS_MOMENTUM_1H");
   assert.ok(combined.candidateCount > 0);
   assert.ok(combined.completed20m > 0);
   assert.ok(combined.completed40m > 0);
@@ -92,6 +92,38 @@ test("scores 20m and 40m forward markouts using visible executable bid/ask VWAP"
   assert.equal(combined.latestCandidates[0].markouts["20m"].positiveBeforeFees, true);
   assert.equal(report.promotionGate.liveExecutionAllowed, false);
   assert.equal(report.safety.ordersSubmitted, false);
+});
+
+test("4h momentum uses twelve observed 20m intervals and 4h outcomes do not overlap per symbol", () => {
+  const normalized = normalizeTabdealFapiRotatingHistory({
+    ZEC_USDT: history("ZEC_USDT", 30),
+    XAUT_USDT: history("XAUT_USDT", 30)
+  }, {symbols: rotatingSymbols, nowMs: start + 600 * 60_000});
+  const report = runTabdealFapiRotatingPaperResearch(normalized, {
+    generatedAtMs: start + 600 * 60_000
+  });
+  const fourHour = report.strategies.find(row => row.family === "PRICE_MOMENTUM_4H");
+  assert.equal(fourHour.momentumLookbackMinutes, 240);
+  assert.ok(fourHour.candidateCount > 0);
+  assert.equal(fourHour.completed240m, 2);
+  assert.equal(fourHour.outcomes240m.count, 2);
+  assert.ok(fourHour.latestCandidates.every(row => row.momentumLookbackMinutes === 240));
+});
+
+test("reports median, percentiles and trimmed mean to expose outlier-driven average returns", () => {
+  const normalized = normalizeTabdealFapiRotatingHistory({
+    ZEC_USDT: history("ZEC_USDT", 16),
+    XAUT_USDT: history("XAUT_USDT", 16)
+  }, {symbols: rotatingSymbols, nowMs: start + 320 * 60_000});
+  const report = runTabdealFapiRotatingPaperResearch(normalized, {
+    generatedAtMs: start + 320 * 60_000
+  });
+  const stats = report.strategies.find(row => row.family === "PRICE_MOMENTUM_1H").outcomes20m;
+  assert.ok(Object.hasOwn(stats, "p10AfterBookWalkBps"));
+  assert.ok(Object.hasOwn(stats, "p25AfterBookWalkBps"));
+  assert.ok(Object.hasOwn(stats, "p75AfterBookWalkBps"));
+  assert.ok(Object.hasOwn(stats, "p90AfterBookWalkBps"));
+  assert.ok(Object.hasOwn(stats, "trimmedMeanAfterBookWalkBps"));
 });
 
 test("does not mistake 5m core-cadence data for 20m rotating-market continuity", () => {
