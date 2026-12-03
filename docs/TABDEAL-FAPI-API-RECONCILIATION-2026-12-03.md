@@ -84,3 +84,96 @@ The official FAPI error table says code 1207 can indicate that professional leve
 - Official Postman collection: https://github.com/Tabdeal-Exchange/tabdeal-api-postman
 - Official Python SDK: https://github.com/Tabdeal-Exchange/tabdeal-python
 - Live public FAPI market metadata: https://api1.tabdeal.org/r/fapi/v1/exchangeInfo
+
+
+## Follow-up authenticated audit after full-universe expansion and income-limit correction — 2026-12-03 04:53 UTC
+
+The post-merge read-only audit ran against main commit `461ed438fa9279829ca5b89dab883de18dc1ef76` and completed successfully. Its sanitized artifact is GitHub Actions run 47038478339.
+
+### Verified account facts
+
+- Account and balance reads both returned HTTP 200; account reports `canTrade=true`, `canDeposit=true`, and `canWithdraw=true`.
+- USDT is present in the FAPI account asset list. In both account and balance responses, `availableBalance` is zero while wallet balance is positive. The account response also shows positive margin balance and cross-wallet balance.
+- Position-risk read returned zero open positions.
+- All 120 active public USDT markets were queried for open orders; 120/120 reads succeeded and zero open orders were observed.
+- Position history for the last 30 days returned zero records.
+- Force-order history returned zero records.
+- Transfer history returned three records, including two confirmed USDT transfers into professional leverage; the latest confirmed inbound transfer timestamp was 2026-12-02 22:31:50.680 UTC.
+- The eight core-market `userTrades` reads all returned HTTP 200, but each returned zero records. Therefore there is still no account-specific commission sample.
+
+### Leverage endpoint result
+
+The revised scanner queried every active market in the public directory:
+
+| Measure | Result |
+| --- | ---: |
+| Active public FAPI USDT markets | 120 |
+| Leverage reads attempted | 120 |
+| Leverage reads verified | 3 |
+| Leverage reads unresolved | 117 |
+| Core strategy symbols verified | No |
+
+The three verified settings were BTC_USDT = 100x, ADA_USDT = 10x, and SHIB_USDT = 100x. For most unresolved symbols, the preferred underscore request returned HTTP 500 / API code 1300, while the compact fallback returned HTTP 400 / code 1208. This pattern is not proof that the markets are unsupported: the same symbols exist in the current market directory, and the private open-order endpoint successfully read all 120 markets.
+
+### Income-history endpoint after request correction
+
+The income-history request was corrected from `limit=1000` to `limit=100`, matching the official documented maximum. The post-correction request still returned HTTP 500 / API code 1000. The request-size bug is fixed; the remaining failure is now an exchange-side response or another undocumented endpoint constraint, not the previous limit overflow.
+
+### Decision
+
+The account-level zero available collateral remains unexplained. No position, open order, 30-day position-history record, force-order-history record, or missing inbound transfer was found that accounts for it. FAPI live execution must remain disabled.
+
+### Updated support escalation questions
+
+1. Reconcile the account's zero `availableBalance` with its positive wallet/margin/cross-wallet balances, `canTrade=true`, zero open positions, zero open orders, and two confirmed inbound Spot-to-professional-leverage transfers.
+2. Explain why signed `GET /r/fapi/v1/leverage` verifies only BTC_USDT, ADA_USDT and SHIB_USDT, but returns HTTP 500/code 1300 for 117 other active public USDT markets; compact aliases return 1208. Please confirm the current supported symbol format for this private endpoint.
+3. Explain why `GET /r/fapi/v1/income?startTime=...&endTime=...&limit=100` still returns HTTP 500/code 1000 although 100 is within the documented 1–100 limit.
+4. Confirm whether the account/API key has permission to create and manage professional-leverage orders and position TP/SL, and whether a separate activation or risk-approval state is required. Please verify this server-side without asking us to submit an order.
+5. Provide the account's exact professional-leverage maker/taker commission schedule and current promotional fee unit, plus current minimum notional/quantity and maintenance-margin/liquidation tiers.
+
+
+## Live market-shadow and Paper-research review — 2026-12-03 05:16 UTC
+
+### Deployed Cloudflare Worker verification
+
+The deployed Cloudflare Worker `tabdeal-fapi-market-shadow` was inspected through its authenticated Cloudflare control-plane API (read-only GETs). The active deployment is version 4, with 100% traffic on version `04ab1639-6e1e-48cd-8f91-dce566fdc485`. The deployed source contains `MAX_DEPTH_MARKETS = 44`, depth concurrency 6, and a five-minute Cron Trigger. Its public health endpoint reported no recent error and a successful latest capture at 2026-12-03 05:15:44 UTC: 120 active markets, 12 valid books in the current rotation slot.
+
+The 12-book latest sample is expected, not a deployment mismatch: the selector retains eight core markets on every cycle and rotates 112 other markets across four groups. Three rotation groups have 36 additional markets (44 total each); the final group has four additional markets (12 total). The daily KV aggregation independently confirms this: after 64 five-minute collection runs on 2026-12-03, all eight core markets had 64 snapshots each and all 112 rotating markets had 16 each. The complete 120-market universe was captured; no Worker code or schedule change is needed.
+
+### Market-quality screen
+
+The 2026-12-03 aggregate contained 120 markets and 64 collection runs. Average observed spread counts:
+
+| Average spread threshold | Markets at or below threshold |
+| --- | ---: |
+| 1 bps | 3 |
+| 2 bps | 5 |
+| 3 bps | 19 |
+| 5 bps | 38 |
+| 7.5 bps | 80 |
+| 10 bps | 100 |
+
+Core-market average spreads were BTC 0.265 bps, ETH 0.233 bps, XRP 0.264 bps, BNB 2.032 bps, SOL 2.192 bps, TRX 2.428 bps, ADA 2.794 bps, and DOGE 3.455 bps. Among the rotating markets, ZEC, XAUT, HYPE, PAXG, AAVE and PEPE had the lowest observed average spreads in this early sample. These spread observations are only a preliminary liquidity screen; they do not prove executable size, fees, profitability, or market continuity.
+
+### Existing FAPI Paper evidence
+
+The only located GitHub Actions FAPI Book Paper run so far is run 46981239087, which evaluated 248 snapshots across the eight core markets over approximately 2 hours 20 minutes (31 snapshots per symbol). The run is a short initial sample, not a validated walk-forward holdout.
+
+| Strategy family | 5m mean after visible book walk | 5m win rate | 15m mean after visible book walk | 15m win rate |
+| --- | ---: | ---: | ---: | ---: |
+| Book imbalance | -1.36 bps | 32.14% | -9.08 bps | 22.22% |
+| Price momentum | +3.10 bps | 55.56% | +6.99 bps | 56.41% |
+| Imbalance + momentum | +3.49 bps | 40.00% | -5.19 bps | 40.00% |
+
+These results are before FAPI commissions and financing/funding costs; they are forward book markouts, not fills or realized Paper PnL. The price-momentum edge is small relative to the still-unverified FAPI fee schedule; it is not tradeable evidence. All promotion gates remain false, including the requirement for at least 100 independent out-of-sample outcomes and calibrated probability.
+
+The paper GitHub workflow declares a 30-minute schedule, but only one run was located in the current Actions history as of 05:16 UTC. The Cloudflare five-minute capture Worker is demonstrably active; the GitHub Paper summary cadence needs separate verification/follow-through. The raw Worker data is currently available for all markets on a 20-minute cadence for the rotating 112 and a five-minute cadence for the eight core symbols.
+
+### Next research iteration
+
+- Preserve the five-minute Worker capture and the 20-minute full-universe rotation; do not raise request volume without a specific need.
+- Keep the current eight-core five-minute Paper series.
+- Add a separate broad-universe 20-minute Paper/markout cohort for the 112 rotating markets, using their actual 20-minute sampling interval rather than interpolating them into five-minute bars.
+- Evaluate one-hour/four-hour public FAPI candle strategies for lower-turnover setups, with realistic commissions, funding and book-walk costs. Do not promote short-horizon price momentum on the current evidence.
+- Keep all FAPI live orders disabled until the account collateral, all relevant leverage reads, actual fee schedule, order permissions, minimum size, liquidation tiers and server-side stop semantics are verified.
+
