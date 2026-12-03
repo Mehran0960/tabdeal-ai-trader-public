@@ -16,8 +16,13 @@ on:
   workflow_dispatch:
     inputs:
       date:
-        description: UTC date to evaluate from public FAPI rotating-market history
+        description: Ending UTC date for the rolling research window
         required: false
+        type: string
+      days:
+        description: Number of UTC dates to combine (1-14; KV retains 14 days)
+        required: false
+        default: "7"
         type: string
 
 permissions:
@@ -49,20 +54,27 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_DATE: ${{ inputs.date }}
+          INPUT_DAYS: ${{ inputs.days }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_DATE" ]; then
             DATE="$INPUT_DATE"
           else
             DATE="$(date -u +%F)"
           fi
+          DAYS="${INPUT_DAYS:-7}"
           if ! [[ "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
             echo "Invalid UTC research date."
             exit 1
           fi
+          if ! [[ "$DAYS" =~ ^([1-9]|1[0-4])$ ]]; then
+            echo "Research days must be an integer from 1 to 14."
+            exit 1
+          fi
           echo "date=$DATE" >> "$GITHUB_OUTPUT"
-      - name: Evaluate observed 20-minute rotating-market markouts
+          echo "days=$DAYS" >> "$GITHUB_OUTPUT"
+      - name: Evaluate observed 20-minute rotating-market markouts across a point-in-time date range
         run: |
-          npm run fapi:rotating-paper -- --date "${{ steps.date.outputs.date }}" --output artifacts/tabdeal-fapi-rotating-paper/latest.json
+          npm run fapi:rotating-paper -- --date "${{ steps.date.outputs.date }}" --days "${{ steps.date.outputs.days }}" --output artifacts/tabdeal-fapi-rotating-paper/latest.json
       - name: Preserve sanitized research report
         if: always()
         uses: actions/upload-artifact@v4
