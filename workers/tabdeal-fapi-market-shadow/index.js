@@ -253,6 +253,18 @@ async function marketHistoryBatch(env, url) {
   if (!date) return json({error: "valid_utc_date_required"}, 400);
   if (symbolsValue.length > 6000) return json({error: "valid_symbols_required"}, 400);
 
+  // Validate explicit requests before any KV list/read operation. Malformed
+  // requests must not consume storage quota.
+  const explicitSymbols = symbolsValue ? symbolsValue.split(",") : null;
+  if (explicitSymbols && (
+    explicitSymbols.length < 1 ||
+    explicitSymbols.length > 120 ||
+    explicitSymbols.some(symbol => !/^[A-Z0-9]{1,18}_USDT$/.test(symbol)) ||
+    new Set(explicitSymbols).size !== explicitSymbols.length
+  )) {
+    return json({error: "valid_unique_usdt_symbols_required"}, 400);
+  }
+
   const keys = await listDailySnapshotKeys(env.FAPI_DATA, date);
   const reports = (await Promise.all(
     keys.map(item => env.FAPI_DATA.get(item.name, "json"))
@@ -266,15 +278,7 @@ async function marketHistoryBatch(env, url) {
       .filter(symbol => /^[A-Z0-9]{1,18}_USDT$/.test(symbol))
   ))].sort();
 
-  let symbols = observedSymbols;
-  if (symbolsValue) {
-    symbols = symbolsValue.split(",");
-    if (symbols.length < 1 || symbols.length > 120 ||
-        symbols.some(symbol => !/^[A-Z0-9]{1,18}_USDT$/.test(symbol)) ||
-        new Set(symbols).size !== symbols.length) {
-      return json({error: "valid_unique_usdt_symbols_required"}, 400);
-    }
-  }
+  const symbols = explicitSymbols ?? observedSymbols;
   if (symbols.length > 120) return json({error: "too_many_observed_usdt_symbols"}, 400);
 
   const requested = new Set(symbols);
