@@ -123,11 +123,36 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
   }),/param_not_allowlisted/);
 });
 
-test("classifies documented FAPI error codes",()=>{
-  const source = ${JSON.stringify(s)};
-  assert.match(source,/code === 1207\\) return "fapi_feature_disabled_or_time_range_error"/);
-  assert.match(source,/code === 1209\\) return "fapi_collateral_or_order_constraints"/);
-  assert.match(source,/code === 1203\\) return "fapi_parameter_invalid"/);
+test("classifies documented FAPI error codes from signed leverage responses",async()=>{
+  const cases = [
+    [1207,"fapi_feature_disabled_or_time_range_error"],
+    [1208,"fapi_invalid_symbol_or_asset"],
+    [1209,"fapi_collateral_or_order_constraints"],
+    [1203,"fapi_parameter_invalid"],
+    [1300,"fapi_unknown_server_error"]
+  ];
+  for (const [code, expected] of cases) {
+    const report = await runTabdealFapiReadOnlyAudit({
+      apiKey:"test-key",apiSecret:"test-secret",nowMs:fixedTime,
+      fetchImpl:async url=>{
+        const path = new URL(url).pathname;
+        if (path.endsWith("/v1/leverage")) {
+          return {ok:false,status:400,text:async()=>JSON.stringify({code,msg:"documented error"})};
+        }
+        if (path.endsWith("/v3/account")) {
+          return {ok:true,status:200,text:async()=>JSON.stringify({canTrade:true,assets:[]})};
+        }
+        if (path.endsWith("/v3/balance") || path.endsWith("/v3/positionRisk") ||
+            path.endsWith("/v1/income") || path.endsWith("/v1/transfer") ||
+            path.endsWith("/v1/position") || path.endsWith("/v1/forceOrders")) {
+          return {ok:true,status:200,text:async()=>"[]"};
+        }
+        throw new Error("unexpected_endpoint:"+path);
+      }
+    });
+    assert.equal(report.leverageRead.symbolFormat,"NOT_VERIFIED");
+    assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorClass,expected);
+  }
 });
 
 test("does not call the network when credentials are missing",async()=>{
