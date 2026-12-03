@@ -57,6 +57,13 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
     params:{symbol:"LINK_USDT",limit:100},timestamp:fixedTime
   });
   assert.equal(new URL(dynamicMarketOpenOrdersRequest.url).searchParams.get("symbol"),"LINK_USDT");
+  for (const symbol of ["Q_USDT","S_USDT","QUSDT","SUSDT","LINKUSDT"]) {
+    const request=buildTabdealSignedFapiReadRequest({
+      apiKey:"key",apiSecret:"secret",path:"/v1/leverage",
+      params:{symbol},timestamp:fixedTime
+    });
+    assert.equal(new URL(request.url).searchParams.get("symbol"),symbol);
+  }
   assert.throws(() => buildTabdealSignedFapiReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/v1/openOrders",
     params:{limit:101},timestamp:fixedTime
@@ -231,7 +238,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
         {tranId:3,asset:"USDT",amount:"50.0",type:2,status:"PENDING",timestamp:fixedTime-500}
       ];
     } else if(parsed.pathname.endsWith("/v1/openOrders")){
-      body=parsed.searchParams.get("symbol")==="LINK_USDT"
+      body=parsed.searchParams.get("symbol")==="LINKUSDT"
         ?[{status:"NEW"}]:[];
     } else if(parsed.pathname.endsWith("/v1/leverage")){
       body={symbol:parsed.searchParams.get("symbol"),leverage:10};
@@ -247,7 +254,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     apiKey:"test-key",apiSecret:"test-secret",fetchImpl,nowMs:fixedTime
   });
 
-  assert.equal(calls.length,34,JSON.stringify(calls.map(call=>call.url.pathname)));
+  assert.equal(calls.length,35,JSON.stringify(calls.map(call=>call.url.pathname)));
   assert.ok(calls.every(call=>call.options.method==="GET"));
   const privateCalls=calls.filter(call=>!call.url.pathname.endsWith("/v1/exchangeInfo"));
   assert.ok(privateCalls.every(call=>call.url.pathname.startsWith("/r/fapi/")));
@@ -283,13 +290,18 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.openOrdersRead.failedSymbolCount,0);
   assert.equal(report.openOrdersRead.openOrderCount,1);
   assert.deepEqual(report.openOrdersRead.symbolsWithOpenOrders,[{
-    symbol:"LINK_USDT",openOrderCount:1,statusCounts:[{status:"NEW",count:1}]
+    symbol:"LINKUSDT",openOrderCount:1,statusCounts:[{status:"NEW",count:1}]
   }]);
   assert.equal(report.leverageRead.symbolFormat,"COMPACT");
   assert.deepEqual(report.leverageRead.symbolFormatProbes.map(x=>x.symbol),["BTCUSDT","BTC_USDT"]);
   assert.equal(report.leverageRead.symbolFormatProbes.length,2);
+  assert.equal(report.leverageRead.marketUniverseStatus,"read");
+  assert.equal(report.leverageRead.activeUsdtMarketCount,TABDEAL_FAPI_AUDIT_SYMBOLS.length+1);
+  assert.equal(report.leverageRead.queriedMarketCount,TABDEAL_FAPI_AUDIT_SYMBOLS.length+1);
+  assert.equal(report.leverageRead.verifiedMarketCount,TABDEAL_FAPI_AUDIT_SYMBOLS.length+1);
   assert.equal(report.leverageRead.allCoreSymbolsVerified,true);
-  assert.equal(report.leverageRead.symbols.length,8);
+  assert.equal(report.leverageRead.allActiveMarketsVerified,true);
+  assert.equal(report.leverageRead.symbols.length,9);
   assert.equal(report.recentTradeHistory.symbols[0].feeSamples,2);
   assert.equal(report.recentTradeHistory.symbols[0].effectiveFeeBps,4.6667);
   assert.equal(report.recentTradeHistory.symbols[0].effectiveMakerFeeBps,2);
@@ -364,6 +376,8 @@ test("selects the underscore symbol format only when the compact format is rejec
     }
   });
   assert.equal(report.leverageRead.symbolFormat,"UNDERSCORE");
+  assert.equal(report.leverageRead.activeUsdtMarketCount,TABDEAL_FAPI_AUDIT_SYMBOLS.length);
+  assert.equal(report.leverageRead.allActiveMarketsVerified,true);
   assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorClass,"fapi_invalid_symbol_or_asset");
   assert.equal(report.leverageRead.symbolFormatProbes[0].apiErrorCode,1208);
   assert.equal(report.leverageRead.allCoreSymbolsVerified,true,JSON.stringify({
@@ -375,6 +389,7 @@ test("selects the underscore symbol format only when the compact format is rejec
   assert.ok(requestedSymbols.includes("BTC_USDT"));
   assert.ok(requestedSymbols.includes("ETH_USDT"));
   assert.equal(requestedSymbols.includes("ETHUSDT"),false);
+  assert.ok(report.leverageRead.allActiveMarketsVerified);
 });
 
 test("does not fan out symbol-specific private reads when neither FAPI symbol format is accepted",async()=>{
@@ -402,6 +417,7 @@ test("does not fan out symbol-specific private reads when neither FAPI symbol fo
   assert.equal(report.leverageRead.symbolFormat,"NOT_VERIFIED");
   assert.equal(report.leverageRead.symbolFormatProbes.every(x=>x.apiErrorClass==="fapi_invalid_symbol_or_asset"),true);
   assert.equal(report.leverageRead.symbols.length,0);
+  assert.equal(report.leverageRead.allActiveMarketsVerified,false);
   assert.ok(report.blockers.includes("private_fapi_symbol_format_not_verified"));
   assert.equal(report.executionReadiness.liveExecutionAllowed,false);
 });
