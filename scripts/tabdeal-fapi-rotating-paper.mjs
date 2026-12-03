@@ -13,6 +13,7 @@ const CORE_SYMBOLS = new Set([
   "BNB_USDT", "DOGE_USDT", "ADA_USDT", "TRX_USDT"
 ]);
 const SYMBOL_PATTERN = /^[A-Z0-9]{1,18}_USDT$/;
+const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
 function parseArgs(args) {
   const read = (name, fallback) => {
@@ -48,20 +49,6 @@ async function requestJson(fetchImpl, url) {
   }
 }
 
-async function mapWithConcurrency(items, concurrency, callback) {
-  const results = new Array(items.length);
-  let next = 0;
-  const workers = Array.from({length: Math.min(concurrency, items.length)}, async () => {
-    while (true) {
-      const index = next++;
-      if (index >= items.length) return;
-      results[index] = await callback(items[index], index);
-    }
-  });
-  await Promise.all(workers);
-  return results;
-}
-
 export async function collectTabdealFapiRotatingHistory({
   date = new Date().toISOString().slice(0, 10),
   baseUrl = DEFAULT_BASE_URL,
@@ -93,32 +80,46 @@ export async function collectTabdealFapiRotatingHistory({
 
   if (!symbols.length) throw new Error("rotating_paper_no_eligible_markets");
 
-  const results = await mapWithConcurrency(symbols, concurrency, async symbol => {
-    const url = root + "/snapshots?date=" + encodeURIComponent(date) +
-      "&symbol=" + encodeURIComponent(symbol);
-    try {
-      const response = await requestJson(fetchImpl, url);
-      if (!response.ok) {
-        return {symbol, status: "http_error", httpStatus: response.httpStatus, rows: []};
-      }
-      const data = response.data;
-      if (data?.symbol !== symbol || data?.date !== date || !Array.isArray(data?.snapshots)) {
-        return {symbol, status: "schema_invalid", httpStatus: response.httpStatus, rows: []};
-      }
-      return {symbol, status: "read", httpStatus: response.httpStatus, rows: data.snapshots};
-    } catch {
-      return {symbol, status: "network_or_json_error", httpStatus: null, rows: []};
-    }
+  const query = new URLSearchParams({date, symbols: symbols.join(",")});
+  let batchResult;
+  try {
+    batchResult = await requestJson(fetchImpl, root + "/snapshots-batch?" + query.toString());
+  } catch {
+    batchResult = {ok: false, httpStatus: null, data: null};
+  }
+
+  const batchData = batchResult.data;
+  const batchSchemaValid = batchResult.ok &&
+    batchData?.date === date &&
+    batchData?.symbolCount === symbols.length &&
+    isRecord(batchData?.snapshotsBySymbol);
+  const histories = {};
+  const sources = symbols.map(symbol => {
+    const rows = batchSchemaValid ? batchData.snapshotsBySymbol[symbol] : null;
+    const validRows = Array.isArray(rows);
+    histories[symbol] = validRows ? rows : [];
+    return {
+      symbol,
+      status: !batchResult.ok ? "batch_http_error" : batchSchemaValid && validRows
+        ? "read" : "batch_schema_invalid",
+      httpStatus: batchResult.httpStatus,
+      rowCount: histories[symbol].length
+    };
   });
 
   return {
     date,
     symbols,
     symbolsByAssetUniverse: markets.length,
-    histories: Object.fromEntries(results.map(row => [row.symbol, row.rows])),
-    sources: results.map(({symbol, status, httpStatus, rows}) => ({
-      symbol, status, httpStatus, rowCount: rows.length
-    }))
+    histories,
+    batchEndpoint: {
+      path: "/snapshots-batch",
+      status: !batchResult.ok ? "http_error" : batchSchemaValid ? "read" : "schema_invalid",
+      httpStatus: batchResult.httpStatus,
+      snapshotRuns: batchData?.snapshotRuns ?? null,
+      listAndReadPasses: batchSchemaValid ? 1 : 0
+    },
+    sources
   };
 }
 
@@ -147,6 +148,7 @@ export async function runCli({
     baseUrl: options.baseUrl,
     marketUniverseCount: gathered.symbolsByAssetUniverse,
     eligibleRotatingUsdtMarketCount: gathered.symbols.length,
+    batchEndpoint: gathered.batchEndpoint,
     endpoints: gathered.sources,
     allSymbolsReadable: gathered.sources.every(row => row.status === "read"),
     rawSnapshotsPersisted: false
@@ -169,6 +171,7 @@ export async function runCli({
     requestedDate: gathered.date,
     marketUniverseCount: gathered.symbolsByAssetUniverse,
     eligibleRotatingUsdtMarkets: gathered.symbols.length,
+    batchEndpoint: gathered.batchEndpoint,
     readableMarkets: gathered.sources.filter(row => row.status === "read").length,
     totalSnapshots: report.dataset.totalSnapshots,
     stale: report.dataset.latestDataStale,
