@@ -83,7 +83,7 @@ test("scores 20m and 40m forward markouts using visible executable bid/ask VWAP"
   const report = runTabdealFapiRotatingPaperResearch(normalized, {
     generatedAtMs: start + 240 * 60_000
   });
-  const combined = report.strategies.find(row => row.family === "IMBALANCE_PLUS_MOMENTUM");
+  const combined = report.strategies.find(row => row.family === "IMBALANCE_PLUS_MOMENTUM_1H");
   assert.ok(combined.candidateCount > 0);
   assert.ok(combined.completed20m > 0);
   assert.ok(combined.completed40m > 0);
