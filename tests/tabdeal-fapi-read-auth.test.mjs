@@ -302,10 +302,13 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.leverageRead.allCoreSymbolsVerified,true);
   assert.equal(report.leverageRead.allActiveMarketsVerified,true);
   assert.equal(report.leverageRead.symbols.length,9);
-  assert.equal(report.recentTradeHistory.symbols[0].feeSamples,2);
-  assert.equal(report.recentTradeHistory.symbols[0].effectiveFeeBps,4.6667);
-  assert.equal(report.recentTradeHistory.symbols[0].effectiveMakerFeeBps,2);
-  assert.equal(report.recentTradeHistory.symbols[0].effectiveTakerFeeBps,10);
+  const btcTradeHistory=report.recentTradeHistory.symbols.find(row=>
+    row.marketDirectorySymbol==="BTCUSDT");
+  assert.ok(btcTradeHistory);
+  assert.equal(btcTradeHistory.feeSamples,2);
+  assert.equal(btcTradeHistory.effectiveFeeBps,4.6667);
+  assert.equal(btcTradeHistory.effectiveMakerFeeBps,2);
+  assert.equal(btcTradeHistory.effectiveTakerFeeBps,10);
   assert.equal(report.incomeHistory.queryWindow,"last_30_days");
   assert.equal(report.incomeHistory.incomeTypes.length,2);
   assert.deepEqual(report.incomeHistory.amountDirectionCounts,{
@@ -327,7 +330,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.accountRead.schema.rootFieldNames.includes("assets"),true);
   assert.equal(report.transferHistory.status,"read");
   assert.equal(report.balanceRead.schema.rowCount,1);
-  assert.equal(report.recentTradeHistory.symbols[0].status,"read");
+  assert.equal(btcTradeHistory.status,"read");
   assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/userTrades"))
     .url.searchParams.has("startTime"),false);
   assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/income"))
@@ -355,6 +358,12 @@ test("selects the underscore symbol format only when the compact format is rejec
       const parsed=new URL(url);
       const path=parsed.pathname;
       const symbol=parsed.searchParams.get("symbol");
+      if(path.endsWith("/v1/exchangeInfo")) return {
+        ok:true,status:200,text:async()=>JSON.stringify({symbols:TABDEAL_FAPI_AUDIT_SYMBOLS.map(symbol=>({
+          symbol:symbol.slice(0,-4)+"_USDT",baseAsset:symbol.slice(0,-4),
+          quoteAsset:"USDT",status:"TRADING"
+        }))})
+      };
       if(path.endsWith("/v3/account")) return {ok:true,status:200,text:async()=>JSON.stringify({canTrade:true,assets:[]})};
       if(path.endsWith("/v3/balance")) return {ok:true,status:200,text:async()=>"[]"};
       if(path.endsWith("/v3/positionRisk")) return {ok:true,status:200,text:async()=>"[]"};
