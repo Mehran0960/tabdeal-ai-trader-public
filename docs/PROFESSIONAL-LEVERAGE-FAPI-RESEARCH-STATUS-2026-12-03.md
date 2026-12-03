@@ -102,3 +102,17 @@ The mismatch between positive wallet-level status and zero available collateral 
 - Retire or clearly label stale Spot-only status pages so they cannot be mistaken for the current FAPI readiness state.
 
 **Current decision: RESEARCH / WAIT.** No live order is permitted or submitted.
+
+
+## Point-in-time multi-day research correction — PR #279
+
+A separate draft [PR #279](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/279) addresses a survivorship-bias risk in the rotating-market research path:
+
+- Historical symbol universes are derived from each day's actually captured books, not today's active-market list.
+- The researcher can combine 1–14 UTC dates (default seven), using the current 14-day KV retention window.
+- Per-day coverage is reported explicitly; observed 20-minute gaps remain gaps and are never interpolated.
+- The change adds no private account requests, trading, leverage changes, or fund movement.
+
+Validation: [Public Research CI run 47079068764](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/47079068764) passed syntax checks and **757/757 unit tests**.
+
+**Rollout status: not merged and not deployed.** The deployed Worker currently has the previous batch-history contract; the Worker update and the matching research client must be rolled out together. Do not merge or trigger the new scheduled research client against the old production Worker.
