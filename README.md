@@ -56,7 +56,7 @@ The active Shadow runtime treats Kraken Spot XBTUSD closed 4h candles as optiona
 
 ## Tabdeal FAPI API reconciliation (2026-12-03)
 
-A live public REST check found that current FAPI market metadata and depth endpoints accept underscore symbols such as BTC_USDT, while published REST examples and the official Postman collection use compact identifiers such as BTCUSDT. The current account audit continues to show zero FAPI available balance despite positive wallet/margin status, confirmed inbound transfers, and no observed open positions or orders. FAPI live execution remains disabled. See [FAPI API reconciliation and operating review](docs/TABDEAL-FAPI-API-RECONCILIATION-2026-12-03.md).
+A live public REST check found that current FAPI market metadata and depth endpoints accept underscore symbols such as BTC_USDT, while published REST examples and the official Postman collection use compact identifiers such as BTCUSDT. The special-margin product page and live exchangeInfo each list 120 identical active USDT markets. The read-only audit now covers this complete universe, including one-character tickers Q and S, with user-trade fee samples restricted to the eight core strategy markets. The current account audit continues to show zero FAPI available balance despite positive wallet/margin status, confirmed inbound transfers, and no observed open positions or orders. FAPI live execution remains disabled. See [FAPI API reconciliation and operating review](docs/TABDEAL-FAPI-API-RECONCILIATION-2026-12-03.md).
 
 ## Important data limitations
 
