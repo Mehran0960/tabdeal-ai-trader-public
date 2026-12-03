@@ -9,6 +9,8 @@ on:
       - "tests/tabdeal-fapi-rotating-paper.test.mjs"
       - "package.json"
       - ".github/workflows/tabdeal-fapi-rotating-paper.yml"
+      - "workers/tabdeal-fapi-market-shadow/index.js"
+      - "workers/tabdeal-fapi-market-shadow/fapi-public.js"
   schedule:
     - cron: "43 23 * * *"
   workflow_dispatch:
