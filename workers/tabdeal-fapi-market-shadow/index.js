@@ -247,6 +247,56 @@ async function marketHistory(env, url) {
   return json({symbol, date, snapshotCount: snapshots.length, snapshots});
 }
 
+async function marketHistoryBatch(env, url) {
+  const date = validDate(url.searchParams.get("date") ?? new Date().toISOString().slice(0, 10));
+  const symbolsValue = String(url.searchParams.get("symbols") ?? "").trim().toUpperCase();
+  if (!date) return json({error: "valid_utc_date_required"}, 400);
+  if (!symbolsValue || symbolsValue.length > 6000) {
+    return json({error: "valid_symbols_required"}, 400);
+  }
+  const symbols = symbolsValue.split(",");
+  if (symbols.length < 1 || symbols.length > 120 ||
+      symbols.some(symbol => !/^[A-Z0-9]{1,18}_USDT$/.test(symbol)) ||
+      new Set(symbols).size !== symbols.length) {
+    return json({error: "valid_unique_usdt_symbols_required"}, 400);
+  }
+
+  const keys = await listDailySnapshotKeys(env.FAPI_DATA, date);
+  const reports = (await Promise.all(
+    keys.map(item => env.FAPI_DATA.get(item.name, "json"))
+  )).filter(Boolean);
+  const requested = new Set(symbols);
+  const snapshotsBySymbol = Object.fromEntries(symbols.map(symbol => [symbol, []]));
+
+  for (const report of reports) {
+    for (const book of report.books ?? []) {
+      if (!requested.has(book.symbol)) continue;
+      snapshotsBySymbol[book.symbol].push({
+        capturedAt: report.capturedAt,
+        book: {
+          symbol: book.symbol,
+          status: book.status,
+          bestBid: book.bestBid,
+          bestAsk: book.bestAsk,
+          midPrice: book.midPrice,
+          spreadBps: book.spreadBps,
+          depthImbalance: book.depthImbalance,
+          quoteNotionalWalks: {
+            "2": book.quoteNotionalWalks?.["2"] ?? null
+          }
+        }
+      });
+    }
+  }
+
+  return json({
+    date,
+    symbolCount: symbols.length,
+    snapshotRuns: reports.length,
+    snapshotsBySymbol
+  });
+}
+
 export default {
   async scheduled(controller, env) {
     const scheduledAt = Number(controller?.scheduledTime) || Date.now();
@@ -300,10 +350,12 @@ export default {
       if (url.pathname === "/summary") return await summary(env, url);
       if (url.pathname === "/markets") return await markets(env);
       if (url.pathname === "/snapshots") return await marketHistory(env, url);
+      if (url.pathname === "/snapshots-batch") return await marketHistoryBatch(env, url);
       return json({
         service: "tabdeal-fapi-market-shadow",
         routes: ["/health", "/summary?date=YYYY-MM-DD", "/markets",
-          "/snapshots?date=YYYY-MM-DD&symbol=BTC_USDT"]
+          "/snapshots?date=YYYY-MM-DD&symbol=BTC_USDT",
+          "/snapshots-batch?date=YYYY-MM-DD&symbols=BTC_USDT,ETH_USDT"]
       });
     } catch (error) {
       return json({error: "internal_error", code: safeCode(error)}, 500);
