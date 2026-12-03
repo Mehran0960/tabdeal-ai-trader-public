@@ -5,7 +5,11 @@ import {
   normalizeTabdealFapiRotatingHistory,
   runTabdealFapiRotatingPaperResearch
 } from "../src/tabdeal-fapi-rotating-paper.js";
-import {collectTabdealFapiRotatingHistory, runCli} from "../scripts/tabdeal-fapi-rotating-paper.mjs";
+import {
+  collectTabdealFapiRotatingHistory,
+  collectTabdealFapiRotatingHistoryRange,
+  runCli
+} from "../scripts/tabdeal-fapi-rotating-paper.mjs";
 
 const start = Date.parse("2026-12-03T00:00:00.000Z");
 const rotatingSymbols = ["XAUT_USDT", "ZEC_USDT"];
@@ -153,14 +157,16 @@ test("does not bridge a missed 20m rotation cycle or interpolate a forward marko
   )));
 });
 
-test("market collector uses GET only, excludes the eight core markets, and reads each rotating market", async () => {
+function dayRows(symbol, date, count = 2) {
+  const dayStart = Date.parse(date+"T00:00:00.000Z");
+  return Array.from({length:count},(_,index)=>snapshot(symbol,index,{
+    capturedAtMs:dayStart+index*20*60_000
+  }));
+}
+
+test("market collector uses the day's observed universe and never consults today's markets", async () => {
   const calls = [];
-  const markets = [
-    ...rotatingSymbols.map(symbol => ({symbol, status: "TRADING", quoteAsset: "USDT"})),
-    {symbol: "BTC_USDT", status: "TRADING", quoteAsset: "USDT"},
-    {symbol: "ABC_IRT", status: "TRADING", quoteAsset: "IRT"},
-    {symbol: "OFF_USDT", status: "BREAK", quoteAsset: "USDT"}
-  ];
+  const observedSymbols = [...rotatingSymbols, "BTC_USDT"];
   const response = (body, status = 200) => ({
     ok: status >= 200 && status < 300,
     status,
@@ -172,24 +178,71 @@ test("market collector uses GET only, excludes the eight core markets, and reads
     fetchImpl: async (url, options) => {
       const parsed = new URL(url);
       calls.push({url: parsed, method: options.method});
-      if (parsed.pathname === "/markets") return response({markets});
-      assert.equal(parsed.pathname, "/snapshots-batch");
-      const symbols = parsed.searchParams.get("symbols").split(",");
+      assert.equal(parsed.pathname,"/snapshots-batch");
+      assert.equal(parsed.searchParams.get("date"),"2026-12-03");
+      assert.equal(parsed.searchParams.has("symbols"),false);
       return response({
         date: "2026-12-03",
-        symbolCount: symbols.length,
+        symbols: observedSymbols,
+        symbolCount: observedSymbols.length,
         snapshotRuns: 2,
-        snapshotsBySymbol: Object.fromEntries(symbols.map(symbol => [symbol, history(symbol, 2)]))
+        snapshotsBySymbol: Object.fromEntries(observedSymbols.map(symbol =>
+          [symbol,dayRows(symbol,"2026-12-03")]
+        ))
       });
     }
   });
-  assert.deepEqual(fetched.symbols, rotatingSymbols);
-  assert.equal(fetched.symbolsByAssetUniverse, markets.length);
-  assert.equal(fetched.sources.length, 2);
-  assert.ok(calls.every(call => call.method === "GET"));
-  assert.equal(calls.filter(call => call.url.pathname === "/markets").length, 1);
-  assert.equal(calls.filter(call => call.url.pathname === "/snapshots-batch").length, 1);
-  assert.equal(fetched.batchEndpoint.listAndReadPasses,1);
+  assert.deepEqual(fetched.symbols,rotatingSymbols);
+  assert.equal(fetched.symbolsByAssetUniverse,3);
+  assert.equal(fetched.pointInTimeUniverse,true);
+  assert.equal(fetched.sources.length,2);
+  assert.ok(calls.every(call=>call.method==="GET"));
+  assert.equal(calls.length,1);
+});
+
+test("multi-day collector preserves each day's observed symbols without survivorship filtering or gap filling", async () => {
+  const calls = [];
+  const dailySymbols = {
+    "2026-12-02": ["XAUT_USDT","ZEC_USDT","BTC_USDT"],
+    "2026-12-03": ["ZEC_USDT","BTC_USDT"]
+  };
+  const response = body => ({ok:true,status:200,json:async()=>body});
+  const result = await collectTabdealFapiRotatingHistoryRange({
+    date:"2026-12-03",
+    days:2,
+    baseUrl:"https://example.test",
+    fetchImpl:async(url,options)=>{
+      const parsed = new URL(url);
+      calls.push({url:parsed,method:options.method});
+      assert.equal(parsed.pathname,"/snapshots-batch");
+      assert.equal(parsed.searchParams.has("symbols"),false);
+      const date = parsed.searchParams.get("date");
+      const symbols = dailySymbols[date];
+      return response({
+        date,
+        symbols,
+        symbolCount:symbols.length,
+        snapshotRuns:date==="2026-12-02"?10:8,
+        snapshotsBySymbol:Object.fromEntries(symbols.map(symbol=>[
+          symbol,dayRows(symbol,date)
+        ]))
+      });
+    }
+  });
+  assert.deepEqual(result.symbols,["XAUT_USDT","ZEC_USDT"]);
+  assert.equal(result.startDate,"2026-12-02");
+  assert.equal(result.endDate,"2026-12-03");
+  assert.equal(result.observedDateCount,2);
+  assert.equal(result.allDatesReadable,true);
+  assert.equal(result.pointInTimeUniverse,true);
+  assert.equal(result.histories.XAUT_USDT.length,2);
+  assert.equal(result.histories.ZEC_USDT.length,4);
+  assert.ok(result.histories.XAUT_USDT.every(row=>row.capturedAt.startsWith("2026-12-02")));
+  assert.ok(result.histories.ZEC_USDT[0].capturedAt < result.histories.ZEC_USDT.at(-1).capturedAt);
+  assert.deepEqual(result.dailyCoverage.map(row=>row.snapshotRuns),[10,8]);
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(call=>call.method==="GET"));
+  assert.ok(calls.every(call=>!call.url.pathname.endsWith("/markets")));
 });
 
 test("runner writes a sanitized research report and never unlocks live execution", async () => {
@@ -201,20 +254,19 @@ test("runner writes a sanitized research report and never unlocks live execution
     json: async () => body
   });
   const result = await runCli({
-    args: ["--date", "2026-12-03", "--base-url", "https://example.test", "--output", "artifacts/paper/latest.json"],
+    args: ["--date", "2026-12-03", "--days", "1", "--base-url", "https://example.test", "--output", "artifacts/paper/latest.json"],
     clock: () => now,
     fetchImpl: async url => {
       const parsed = new URL(url);
-      if (parsed.pathname === "/markets") return response({
-        markets: rotatingSymbols.map(symbol => ({symbol, status: "TRADING", quoteAsset: "USDT"}))
-      });
       assert.equal(parsed.pathname, "/snapshots-batch");
-      const symbols = parsed.searchParams.get("symbols").split(",");
+      assert.equal(parsed.searchParams.get("date"),"2026-12-03");
+      assert.equal(parsed.searchParams.has("symbols"),false);
       return response({
         date: "2026-12-03",
-        symbolCount: symbols.length,
+        symbols: rotatingSymbols,
+        symbolCount: rotatingSymbols.length,
         snapshotRuns: 0,
-        snapshotsBySymbol: Object.fromEntries(symbols.map(symbol => [symbol, []]))
+        snapshotsBySymbol: Object.fromEntries(rotatingSymbols.map(symbol => [symbol, []]))
       });
     },
     outputWriter: async (path, contents) => { written = contents; },
@@ -224,6 +276,8 @@ test("runner writes a sanitized research report and never unlocks live execution
   const report = JSON.parse(written);
   assert.equal(report.collection.eligibleRotatingUsdtMarketCount, 2);
   assert.equal(report.collection.allSymbolsReadable, true);
+  assert.equal(report.collection.allDatesReadable,true);
+  assert.equal(report.collection.daysRequested,1);
   assert.equal(report.status, "WARMING_UP");
   assert.equal(report.promotionGate.liveExecutionAllowed, false);
   assert.equal(report.safety.fundsMoved, false);

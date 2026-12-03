@@ -25,6 +25,8 @@ Free-tier plan checks: 1,000 writes/day, 100,000 reads/day, 1,000 list operation
 - /markets: latest observed market universe.
 - /summary?date=YYYY-MM-DD: daily per-symbol spread observations.
 - /snapshots?date=YYYY-MM-DD&symbol=BTC_USDT: individual book history for one symbol and UTC day.
+- /snapshots-batch?date=YYYY-MM-DD: returns the USDT symbols actually present in that UTC day's stored book snapshots, then projects history for that point-in-time universe. This no-symbol form is used for historical research so today's active-market list cannot exclude symbols that were delisted later.
+- /snapshots-batch?date=YYYY-MM-DD&symbols=BTC_USDT,ETH_USDT: optional explicit-symbol projection for bounded diagnostics.
 
 ## Research and execution boundary
 
