@@ -14,9 +14,22 @@ const ALLOWED_FAPI_SYMBOLS = new Set([
   ...TABDEAL_FAPI_AUDIT_SYMBOLS,
   ...TABDEAL_FAPI_AUDIT_SYMBOLS.map(symbol => symbol.slice(0,-4) + "_USDT")
 ]);
+function compactFapiUsdtSymbol(symbol) {
+  if (typeof symbol !== "string") return null;
+  if (/^[A-Z0-9]{1,20}_USDT$/.test(symbol)) return symbol.replace("_USDT", "USDT");
+  if (/^[A-Z0-9]{1,20}USDT$/.test(symbol)) return symbol;
+  return null;
+}
+
+function fapiUsdtSymbolAlias(symbol, format) {
+  const compact = compactFapiUsdtSymbol(symbol);
+  if (!compact) return null;
+  const base = compact.slice(0, -4);
+  return format === "UNDERSCORE" ? base + "_USDT" : compact;
+}
+
 const isAllowlistedFapiUsdtSymbol = symbol =>
-  ALLOWED_FAPI_SYMBOLS.has(symbol) ||
-  (typeof symbol === "string" && /^[A-Z0-9]{2,20}_USDT$/.test(symbol));
+  ALLOWED_FAPI_SYMBOLS.has(symbol) || compactFapiUsdtSymbol(symbol) !== null;
 
 const ALLOWED_PATHS = new Set([
   "/v3/account",
@@ -26,6 +39,8 @@ const ALLOWED_PATHS = new Set([
   "/v1/userTrades",
   "/v1/income",
   "/v1/transfer",
+  "/v1/position",
+  "/v1/forceOrders",
   "/v1/openOrders"
 ]);
 
@@ -63,14 +78,14 @@ function pickParams(path, params) {
   }
   if (path === "/v1/leverage") {
     allow(["symbol"], ["symbol"]);
-    if (!ALLOWED_FAPI_SYMBOLS.has(params.symbol)) {
+    if (!isAllowlistedFapiUsdtSymbol(params.symbol)) {
       throw new Error("fapi_audit_symbol_not_allowlisted");
     }
     return {symbol: params.symbol};
   }
   if (path === "/v1/userTrades") {
     allow(["symbol"], ["symbol", "startTime", "endTime", "limit"]);
-    if (!ALLOWED_FAPI_SYMBOLS.has(params.symbol)) {
+    if (!isAllowlistedFapiUsdtSymbol(params.symbol)) {
       throw new Error("fapi_audit_symbol_not_allowlisted");
     }
     const result = {symbol: params.symbol};
@@ -131,6 +146,50 @@ function pickParams(path, params) {
         throw new Error("fapi_audit_open_orders_limit_invalid");
       }
       result.limit = params.limit;
+    }
+    return result;
+  }
+  if (path === "/v1/position") {
+    allow([], ["symbol", "startTime", "endTime", "limit"]);
+    const result = {};
+    if (params.symbol !== undefined) {
+      if (!isAllowlistedFapiUsdtSymbol(params.symbol)) {
+        throw new Error("fapi_audit_symbol_not_allowlisted");
+      }
+      result.symbol = params.symbol;
+    }
+    for (const key of ["startTime", "endTime"]) {
+      if (params[key] !== undefined) {
+        if (!Number.isSafeInteger(params[key]) || params[key] <= 0) {
+          throw new Error("fapi_audit_" + key + "_invalid");
+        }
+        result[key] = params[key];
+      }
+    }
+    if (result.startTime !== undefined && result.endTime !== undefined) {
+      if (result.startTime > result.endTime) {
+        throw new Error("fapi_audit_position_time_range_invalid");
+      }
+      if (result.endTime - result.startTime > 90 * 24 * 60 * 60 * 1000) {
+        throw new Error("fapi_audit_position_time_range_too_large");
+      }
+    }
+    if (params.limit !== undefined) {
+      if (!Number.isInteger(params.limit) || params.limit < 1 || params.limit > 100) {
+        throw new Error("fapi_audit_position_limit_invalid");
+      }
+      result.limit = params.limit;
+    }
+    return result;
+  }
+  if (path === "/v1/forceOrders") {
+    allow([], ["symbol"]);
+    const result = {};
+    if (params.symbol !== undefined) {
+      if (!isAllowlistedFapiUsdtSymbol(params.symbol)) {
+        throw new Error("fapi_audit_symbol_not_allowlisted");
+      }
+      result.symbol = params.symbol;
     }
     return result;
   }
@@ -207,7 +266,10 @@ export function buildTabdealSignedFapiReadRequest({
 
 function safeApiErrorClass(data) {
   const code = Number(data?.code);
+  if (code === 1207) return "fapi_feature_disabled_or_time_range_error";
   if (code === 1208) return "fapi_invalid_symbol_or_asset";
+  if (code === 1209) return "fapi_collateral_or_order_constraints";
+  if (code === 1203) return "fapi_parameter_invalid";
   if (code === 1300) return "fapi_unknown_server_error";
   const message = String(data?.msg ?? data?.message ?? data?.detail ?? "").toLowerCase();
   if (/symbol|market|instrument/.test(message)) return "symbol_or_market_rejected";
@@ -338,12 +400,22 @@ async function readPublicFapiExchangeInfo({fetchImpl}) {
     if (!rows) {
       return {ok:false,httpStatus:response.status,symbols:[],result:"schema_invalid"};
     }
-    const symbols=[...new Set(rows.filter(row=>
-      isRecord(row) &&
-      String(row.status??"").toUpperCase()==="TRADING" &&
-      String(row.quoteAsset??"").toUpperCase()==="USDT" &&
-      /^[A-Z0-9]{2,20}$/.test(String(row.baseAsset??"").toUpperCase())
-    ).map(row=>String(row.baseAsset).toUpperCase()+"_USDT"))].sort();
+    const symbols=[...new Set(rows.flatMap(row=>{
+      if(!isRecord(row) ||
+         String(row.status??"").toUpperCase()!=="TRADING" ||
+         String(row.quoteAsset??"").toUpperCase()!=="USDT") return [];
+      const base=String(row.baseAsset??"").toUpperCase();
+      const reported=String(row.symbol??"").toUpperCase();
+      if(!/^[A-Z0-9]{1,20}$/.test(base)) return [];
+      if(reported!==base+"_USDT" && reported!==base+"USDT") return [];
+      return [reported];
+    }))].sort();
+    if(symbols.length>250) {
+      return {
+        ok:false,httpStatus:response.status,symbols:[],
+        activeUsdtMarketCount:symbols.length,result:"market_universe_too_large"
+      };
+    }
     return {
       ok:symbols.length>0,
       httpStatus:response.status,
@@ -448,20 +520,76 @@ function summarizeTrades(data) {
   };
 }
 
+function countField(rows, field, fallback = "UNKNOWN") {
+  const counts = new Map();
+  for (const row of rows) {
+    const value = String(row?.[field] ?? fallback).trim().toUpperCase().slice(0, 40) || fallback;
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([value, count]) => ({value, count}))
+    .sort((a, b) => a.value.localeCompare(b.value));
+}
+
 function summarizeIncome(data) {
   const rows = Array.isArray(data) ? data :
     Array.isArray(data?.rows) ? data.rows : null;
-  if (!rows) return {status: "not_returned", recordCount: null, incomeTypes: []};
-  const counts = new Map();
+  if (!rows) return {
+    status: "not_returned", recordCount: null, incomeTypes: [],
+    assetCounts: [], amountDirectionCounts: null
+  };
+  const amountDirectionCounts = {positive: 0, negative: 0, zero: 0, unreadable: 0};
   for (const row of rows) {
-    const type = String(row?.incomeType ?? "UNKNOWN").slice(0, 40);
-    counts.set(type, (counts.get(type) ?? 0) + 1);
+    const amount = Number(row?.income ?? row?.amount);
+    if (!Number.isFinite(amount)) amountDirectionCounts.unreadable++;
+    else if (amount > 0) amountDirectionCounts.positive++;
+    else if (amount < 0) amountDirectionCounts.negative++;
+    else amountDirectionCounts.zero++;
   }
   return {
     status: "read",
     recordCount: rows.length,
-    incomeTypes: [...counts.entries()].map(([incomeType, count]) => ({incomeType, count}))
-      .sort((a, b) => a.incomeType.localeCompare(b.incomeType))
+    incomeTypes: countField(rows, "incomeType"),
+    assetCounts: countField(rows, "asset"),
+    amountDirectionCounts
+  };
+}
+
+function summarizePositionHistory(data) {
+  const rows = Array.isArray(data) ? data :
+    Array.isArray(data?.positions) ? data.positions :
+      Array.isArray(data?.data) ? data.data : null;
+  if (!rows) return {
+    status: "not_returned", recordCount: null, activePositionCount: null,
+    stateCounts: [], sideCounts: []
+  };
+  const activePositionCount = rows.filter(row =>
+    row?.isActive === true ||
+    ["ACTIVE", "OPEN"].includes(String(row?.state ?? row?.status ?? "").toUpperCase())
+  ).length;
+  return {
+    status: "read",
+    recordCount: rows.length,
+    activePositionCount,
+    stateCounts: countField(rows, "state", "UNKNOWN"),
+    sideCounts: countField(rows, "side", "UNKNOWN")
+  };
+}
+
+function summarizeForceOrders(data) {
+  const rows = Array.isArray(data) ? data :
+    Array.isArray(data?.forceOrders) ? data.forceOrders :
+      Array.isArray(data?.orders) ? data.orders : null;
+  if (!rows) return {
+    status: "not_returned", recordCount: null, symbolCounts: [],
+    sideCounts: [], statusCounts: []
+  };
+  return {
+    status: "read",
+    recordCount: rows.length,
+    symbolCounts: countField(rows, "symbol"),
+    sideCounts: countField(rows, "side"),
+    statusCounts: countField(rows, "status")
   };
 }
 
@@ -595,80 +723,93 @@ export async function runTabdealFapiReadOnlyAudit({
     : symbols;
 
   const startTime = nowMs - 30 * 24 * 60 * 60 * 1000;
-  const [account, balance, positionRisk, income, transfers] = await Promise.all([
-    readFapiGet({apiKey, apiSecret, path: "/v3/account", fetchImpl}),
-    readFapiGet({apiKey, apiSecret, path: "/v3/balance", fetchImpl}),
-    readFapiGet({apiKey, apiSecret, path: "/v3/positionRisk", fetchImpl}),
-    readFapiGet({apiKey, apiSecret, path: "/v1/income", fetchImpl}),
-    readFapiGet({
-      apiKey, apiSecret, path: "/v1/transfer",
-      params: {startTime: nowMs - 24 * 60 * 60 * 1000, endTime: nowMs, limit: 100},
-      fetchImpl
-    })
-  ]);
+  const [account, balance, positionRisk, income, transfers, positionHistory, forceOrders] =
+    await Promise.all([
+      readFapiGet({apiKey, apiSecret, path: "/v3/account", fetchImpl}),
+      readFapiGet({apiKey, apiSecret, path: "/v3/balance", fetchImpl}),
+      readFapiGet({apiKey, apiSecret, path: "/v3/positionRisk", fetchImpl}),
+      readFapiGet({
+        apiKey, apiSecret, path: "/v1/income",
+        params: {startTime, endTime: nowMs, limit: 1000},
+        fetchImpl
+      }),
+      readFapiGet({
+        apiKey, apiSecret, path: "/v1/transfer",
+        params: {startTime: nowMs - 24 * 60 * 60 * 1000, endTime: nowMs, limit: 100},
+        fetchImpl
+      }),
+      readFapiGet({
+        apiKey, apiSecret, path: "/v1/position",
+        params: {startTime, endTime: nowMs, limit: 100},
+        fetchImpl
+      }),
+      readFapiGet({apiKey, apiSecret, path: "/v1/forceOrders", fetchImpl})
+    ]);
 
   let leverageResultRows = [];
+  let coreLeverageResultRows = [];
   let tradeResults = [];
   let openOrderResults = [];
+  let leverageAuditUniverse={
+    status:"not_verified",httpStatus:null,result:"not_attempted",
+    activeUsdtMarketCount:0,symbols:[]
+  };
   let openOrderAuditUniverse={
     status:"not_verified",httpStatus:null,result:"not_attempted",
     activeUsdtMarketCount:0,symbols:[]
   };
   if (selectedFormatProbe) {
-    // Symbol aliases may differ by market. Probe the BTC-preferred format first,
-    // then retry the alternate documented/live-observed alias only when a
-    // symbol-specific GET fails. Every request remains read-only.
-    leverageResultRows = await Promise.all(symbols.map(async (compactSymbol,index) => {
-      const preferredSymbol = selectedSymbols[index];
-      if (preferredSymbol === selectedFormatProbe.symbol) {
+    const publicUniverse=await readPublicFapiExchangeInfo({fetchImpl});
+    const symbolsForMarketAudit=publicUniverse.ok
+      ?publicUniverse.symbols:selectedSymbols;
+    const inspectLeverage = async marketSymbol => {
+      const preferredSymbol=fapiUsdtSymbolAlias(marketSymbol,symbolFormat);
+      if(!preferredSymbol) {
         return {
-          result:selectedFormatProbe._raw,
-          symbol:preferredSymbol,
-          symbolFormat,
-          fallbackAttempted:false,
-          fallbackStatus:null,
-          primaryHttpStatus:null,
-          primaryApiErrorCode:null,
-          primaryApiErrorClass:null,
-          fallbackHttpStatus:null,
-          fallbackApiErrorCode:null,
-          fallbackApiErrorClass:null
+          result:{ok:false,httpStatus:null,apiErrorCode:null,
+            apiErrorClass:"fapi_market_symbol_invalid",result:"invalid_symbol"},
+          symbol:marketSymbol,marketDirectorySymbol:marketSymbol,
+          symbolFormat:"NOT_VERIFIED",fallbackAttempted:false,
+          fallbackStatus:null,primaryHttpStatus:null,primaryApiErrorCode:null,
+          primaryApiErrorClass:null,fallbackHttpStatus:null,
+          fallbackApiErrorCode:null,fallbackApiErrorClass:null
         };
       }
-      const primaryResult = await readFapiGet({
+      if(preferredSymbol===selectedFormatProbe.symbol) {
+        return {
+          result:selectedFormatProbe._raw,symbol:preferredSymbol,
+          marketDirectorySymbol:marketSymbol,symbolFormat,
+          fallbackAttempted:false,fallbackStatus:null,
+          primaryHttpStatus:null,primaryApiErrorCode:null,
+          primaryApiErrorClass:null,fallbackHttpStatus:null,
+          fallbackApiErrorCode:null,fallbackApiErrorClass:null
+        };
+      }
+      const primaryResult=await readFapiGet({
         apiKey,apiSecret,path:"/v1/leverage",
         params:{symbol:preferredSymbol},fetchImpl
       });
-      if (primaryResult.ok) {
+      if(primaryResult.ok) {
         return {
-          result:primaryResult,
-          symbol:preferredSymbol,
-          symbolFormat,
-          fallbackAttempted:false,
-          fallbackStatus:null,
-          primaryHttpStatus:null,
-          primaryApiErrorCode:null,
-          primaryApiErrorClass:null,
-          fallbackHttpStatus:null,
-          fallbackApiErrorCode:null,
-          fallbackApiErrorClass:null
+          result:primaryResult,symbol:preferredSymbol,
+          marketDirectorySymbol:marketSymbol,symbolFormat,
+          fallbackAttempted:false,fallbackStatus:null,
+          primaryHttpStatus:null,primaryApiErrorCode:null,
+          primaryApiErrorClass:null,fallbackHttpStatus:null,
+          fallbackApiErrorCode:null,fallbackApiErrorClass:null
         };
       }
-      const fallbackFormat = symbolFormat === "UNDERSCORE" ? "COMPACT" : "UNDERSCORE";
-      const fallbackSymbol = fallbackFormat === "UNDERSCORE"
-        ? compactSymbol.slice(0,-4) + "_USDT"
-        : compactSymbol;
-      const fallbackResult = await readFapiGet({
+      const fallbackFormat=symbolFormat==="UNDERSCORE"?"COMPACT":"UNDERSCORE";
+      const fallbackSymbol=fapiUsdtSymbolAlias(marketSymbol,fallbackFormat);
+      const fallbackResult=await readFapiGet({
         apiKey,apiSecret,path:"/v1/leverage",
         params:{symbol:fallbackSymbol},fetchImpl
       });
-      if (fallbackResult.ok) {
+      if(fallbackResult.ok) {
         return {
-          result:fallbackResult,
-          symbol:fallbackSymbol,
-          symbolFormat:fallbackFormat,
-          fallbackAttempted:true,
-          fallbackStatus:"verified",
+          result:fallbackResult,symbol:fallbackSymbol,
+          marketDirectorySymbol:marketSymbol,symbolFormat:fallbackFormat,
+          fallbackAttempted:true,fallbackStatus:"verified",
           primaryHttpStatus:primaryResult.httpStatus??null,
           primaryApiErrorCode:primaryResult.apiErrorCode??null,
           primaryApiErrorClass:primaryResult.apiErrorClass??null,
@@ -678,11 +819,9 @@ export async function runTabdealFapiReadOnlyAudit({
         };
       }
       return {
-        result:primaryResult,
-        symbol:preferredSymbol,
-        symbolFormat,
-        fallbackAttempted:true,
-        fallbackStatus:"not_verified",
+        result:primaryResult,symbol:preferredSymbol,
+        marketDirectorySymbol:marketSymbol,symbolFormat,
+        fallbackAttempted:true,fallbackStatus:"not_verified",
         primaryHttpStatus:primaryResult.httpStatus??null,
         primaryApiErrorCode:primaryResult.apiErrorCode??null,
         primaryApiErrorClass:primaryResult.apiErrorClass??null,
@@ -690,26 +829,34 @@ export async function runTabdealFapiReadOnlyAudit({
         fallbackApiErrorCode:fallbackResult.apiErrorCode??null,
         fallbackApiErrorClass:fallbackResult.apiErrorClass??null
       };
-    }));
-    const [tradeRows, publicUniverse] = await Promise.all([
-      Promise.all(leverageResultRows.map(row =>
-        readFapiGet({
-          apiKey,apiSecret,path:"/v1/userTrades",
-          params:{symbol:row.symbol},fetchImpl
-        })
-      )),
-      readPublicFapiExchangeInfo({fetchImpl})
-    ]);
-    tradeResults=tradeRows;
+    };
+    leverageResultRows=await mapInBatches(symbolsForMarketAudit,6,inspectLeverage);
+    coreLeverageResultRows=leverageResultRows.filter(row=>
+      symbols.includes(compactFapiUsdtSymbol(row.marketDirectorySymbol)));
+    tradeResults=await Promise.all(coreLeverageResultRows.map(row=>
+      readFapiGet({
+        apiKey,apiSecret,path:"/v1/userTrades",
+        params:{symbol:row.symbol},fetchImpl
+      })
+    ));
     const symbolsForOpenOrderAudit=publicUniverse.ok
-      ?publicUniverse.symbols
-      :selectedSymbols;
+      ?publicUniverse.symbols:selectedSymbols;
     openOrderResults=await mapInBatches(
       symbolsForOpenOrderAudit,6,symbol=>readFapiGet({
         apiKey,apiSecret,path:"/v1/openOrders",
         params:{symbol,limit:100},fetchImpl
       })
     );
+    leverageAuditUniverse={
+      status:publicUniverse.ok?"read":"not_verified",
+      httpStatus:publicUniverse.httpStatus??null,
+      result:publicUniverse.result,
+      activeUsdtMarketCount:publicUniverse.activeUsdtMarketCount??0,
+      queriedSymbolCount:leverageResultRows.length,
+      verifiedSymbolCount:leverageResultRows.filter(row=>row.result?.ok&&
+        Number.isInteger(Number(row.result.data?.leverage))&&Number(row.result.data.leverage)>0).length,
+      symbols:symbolsForMarketAudit
+    };
     openOrderAuditUniverse={
       status:publicUniverse.ok?"read":"not_verified",
       httpStatus:publicUniverse.httpStatus??null,
@@ -730,6 +877,7 @@ export async function runTabdealFapiReadOnlyAudit({
         const leverage = result?.ok ? Number(result.data?.leverage) : NaN;
         return {
           symbol:row.symbol,
+          marketDirectorySymbol:row.marketDirectorySymbol??row.symbol,
           symbolFormat:row.symbolFormat,
           status:Number.isInteger(leverage)&&leverage>0?"verified":"not_verified",
           currentLeverage:Number.isInteger(leverage)&&leverage>0?leverage:null,
@@ -749,8 +897,9 @@ export async function runTabdealFapiReadOnlyAudit({
     : [];
   const userTrades = selectedFormatProbe
     ? tradeResults.map((result,index) => ({
-        symbol:leverageResultRows[index].symbol,
-        symbolFormat:leverageResultRows[index].symbolFormat,
+        symbol:coreLeverageResultRows[index].symbol,
+        marketDirectorySymbol:coreLeverageResultRows[index].marketDirectorySymbol,
+        symbolFormat:coreLeverageResultRows[index].symbolFormat,
         ...(result.ok?summarizeTrades(result.data):
           {status:"not_verified",tradeCount:null,feeSamples:0,effectiveFeeBps:null}),
         httpStatus:result?.httpStatus??null,
@@ -765,7 +914,13 @@ export async function runTabdealFapiReadOnlyAudit({
     ? "MIXED"
     : verifiedSymbolFormats[0] ?? symbolFormat;
   const incomeSummary = income.ok ? summarizeIncome(income.data) :
-    {status:"not_verified",recordCount:null,incomeTypes:[]};
+    {status:"not_verified",recordCount:null,incomeTypes:[],assetCounts:[],amountDirectionCounts:null};
+  const positionHistorySummary = positionHistory.ok
+    ? summarizePositionHistory(positionHistory.data)
+    : {status:"not_verified",recordCount:null,activePositionCount:null,stateCounts:[],sideCounts:[]};
+  const forceOrdersSummary = forceOrders.ok
+    ? summarizeForceOrders(forceOrders.data)
+    : {status:"not_verified",recordCount:null,symbolCounts:[],sideCounts:[],statusCounts:[]};
 
   const accountAssets = Array.isArray(accountData?.assets)?accountData.assets:[];
   const accountUsdt=accountAssets.filter(row=>
@@ -852,6 +1007,17 @@ export async function runTabdealFapiReadOnlyAudit({
         :"available_balance_state_requires_review",
     rootCause:"not_determined_by_read_only_account_balance_position_and_open_order_responses"
   };
+  const coreLeverageRows=leverages.filter(item=>
+    symbols.includes(compactFapiUsdtSymbol(item.marketDirectorySymbol)));
+  const allCoreLeverageVerified = selectedFormatProbe!==null &&
+    coreLeverageRows.length===symbols.length &&
+    coreLeverageRows.every(item=>item.status==="verified");
+  const allActiveMarketLeveragesVerified = selectedFormatProbe!==null &&
+    leverageAuditUniverse.status==="read" &&
+    leverageAuditUniverse.queriedSymbolCount===leverageAuditUniverse.activeUsdtMarketCount &&
+    leverageAuditUniverse.verifiedSymbolCount===leverageAuditUniverse.activeUsdtMarketCount &&
+    leverages.length===leverageAuditUniverse.activeUsdtMarketCount &&
+    leverages.every(item=>item.status==="verified");
   const blockers=[];
   if(!account.ok) blockers.push("fapi_account_read_failed");
   if(!balance.ok) blockers.push("fapi_balance_read_failed");
@@ -869,15 +1035,18 @@ export async function runTabdealFapiReadOnlyAudit({
   }
   if(positionSummary.status!=="read") blockers.push("position_risk_not_verified");
   if(!allOpenOrdersVerified) blockers.push("all_market_open_orders_not_verified");
+  if(selectedFormatProbe&&leverageAuditUniverse.status!=="read") {
+    blockers.push("fapi_public_market_universe_not_verified");
+  }
   if(!selectedFormatProbe) blockers.push("private_fapi_symbol_format_not_verified");
-  if(selectedFormatProbe&&leverages.some(item=>item.status!=="verified")) {
-    blockers.push("one_or_more_symbol_leverages_not_verified");
+  if(selectedFormatProbe&&!allCoreLeverageVerified) {
+    blockers.push("one_or_more_core_symbol_leverages_not_verified");
+  }
+  if(selectedFormatProbe&&!allActiveMarketLeveragesVerified) {
+    blockers.push("one_or_more_active_market_leverages_not_verified");
   }
   if(!userTrades.some(item=>item.feeSamples>0)) blockers.push("no_account_specific_usdt_trade_fee_sample");
 
-  const allCoreLeverageVerified = selectedFormatProbe!==null &&
-    leverages.length===selectedSymbols.length &&
-    leverages.every(item=>item.status==="verified");
   const status=blockers.length===0
     ?"FAPI_PRIVATE_READS_AND_CORE_LEVERAGE_VERIFIED"
     :"FAPI_PRIVATE_READS_PARTIAL_OR_NOT_READY";
@@ -930,19 +1099,51 @@ export async function runTabdealFapiReadOnlyAudit({
       symbolFormat:reportedSymbolFormat,
       preferredSymbolFormat:symbolFormat,
       symbolFormatProbes:symbolFormatProbes.map(({_raw,...row})=>row),
+      marketUniverseStatus:leverageAuditUniverse.status,
+      activeUsdtMarketCount:leverageAuditUniverse.activeUsdtMarketCount,
+      queriedMarketCount:leverageAuditUniverse.queriedSymbolCount??0,
+      verifiedMarketCount:leverageAuditUniverse.verifiedSymbolCount??0,
       allCoreSymbolsVerified:allCoreLeverageVerified,
+      allActiveMarketsVerified:allActiveMarketLeveragesVerified,
+      unverifiedSymbols:leverages.filter(item=>item.status!=="verified")
+        .map(item=>({
+          marketDirectorySymbol:item.marketDirectorySymbol,
+          symbolFormat:item.symbolFormat,
+          httpStatus:item.httpStatus,
+          apiErrorCode:item.apiErrorCode,
+          apiErrorClass:item.apiErrorClass,
+          fallbackAttempted:item.fallbackAttempted,
+          fallbackHttpStatus:item.fallbackHttpStatus,
+          fallbackApiErrorCode:item.fallbackApiErrorCode,
+          fallbackApiErrorClass:item.fallbackApiErrorClass
+        })),
       symbols:leverages
     },
     recentTradeHistory:{
       queryWindow:"exchange_default",
+      scope:"eight_core_strategy_markets_only",
       symbols:userTrades
     },
     incomeHistory:{
-      queryWindow:"exchange_default",
+      queryWindow:"last_30_days",
       httpStatus:income.httpStatus??null,
       apiErrorCode:income.apiErrorCode??null,
       apiErrorClass:income.apiErrorClass??null,
       ...incomeSummary
+    },
+    positionHistory:{
+      queryWindow:"last_30_days",
+      httpStatus:positionHistory.httpStatus??null,
+      apiErrorCode:positionHistory.apiErrorCode??null,
+      apiErrorClass:positionHistory.apiErrorClass??null,
+      ...positionHistorySummary
+    },
+    forceOrdersHistory:{
+      queryWindow:"exchange_default",
+      httpStatus:forceOrders.httpStatus??null,
+      apiErrorCode:forceOrders.apiErrorCode??null,
+      apiErrorClass:forceOrders.apiErrorClass??null,
+      ...forceOrdersSummary
     },
     transferHistory:{
       queryWindow:"last_24_hours",
