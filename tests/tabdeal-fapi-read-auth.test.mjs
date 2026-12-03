@@ -128,6 +128,17 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
     apiKey:"key",apiSecret:"secret",path:"/v1/userTrades",
     params:{symbol:"BTCUSDT",limit:1001},timestamp:fixedTime
   }),/limit_invalid/);
+  const incomeHistoryRequest = buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/income",
+    params:{startTime:fixedTime-30*24*60*60*1000,endTime:fixedTime,limit:100},
+    timestamp:fixedTime
+  });
+  assert.equal(new URL(incomeHistoryRequest.url).searchParams.get("limit"),"100");
+  assert.throws(() => buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/income",
+    params:{startTime:fixedTime-30*24*60*60*1000,endTime:fixedTime,limit:101},
+    timestamp:fixedTime
+  }),/income_limit_invalid/);
   assert.throws(() => buildTabdealSignedFapiReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/v1/income",
     params:{incomeType:"TRANSFER"},timestamp:fixedTime
@@ -338,7 +349,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/income"))
     .url.searchParams.get("endTime"),String(fixedTime));
   assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/income"))
-    .url.searchParams.get("limit"),"1000");
+    .url.searchParams.get("limit"),"100");
   assert.equal(report.executionReadiness.liveExecutionAllowed,false);
   assert.equal(report.safety.ordersSubmitted,false);
   assert.equal(report.safety.leverageChanged,false);
