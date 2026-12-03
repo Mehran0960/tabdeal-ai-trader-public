@@ -98,6 +98,33 @@ test("scores 20m and 40m forward markouts using visible executable bid/ask VWAP"
   assert.equal(report.safety.ordersSubmitted, false);
 });
 
+
+test("reports raw, valid, invalid and future snapshot counts in the research artifact", () => {
+  const rawRows = [
+    ...history("ZEC_USDT", 4),
+    {capturedAt:"not-a-timestamp",book:{}}
+  ];
+  const normalized = normalizeTabdealFapiRotatingHistory({
+    ZEC_USDT: rawRows,
+    XAUT_USDT: []
+  }, {symbols:rotatingSymbols,nowMs:start+240*60_000});
+  const report = runTabdealFapiRotatingPaperResearch(normalized, {
+    generatedAtMs:start+240*60_000
+  });
+
+  assert.equal(report.dataset.totalSnapshots,4);
+  assert.deepEqual(report.dataset.dataQuality,{
+    inputRows:5,
+    validRows:4,
+    invalidRows:1,
+    futureRows:0,
+    symbolCount:2,
+    symbolsWithData:1,
+    expectedIntervalMs:20*60_000,
+    continuity:"observed_20m_rotating_snapshots_only_no_interpolation"
+  });
+});
+
 test("4h momentum uses twelve observed 20m intervals and 4h outcomes do not overlap per symbol", () => {
   const normalized = normalizeTabdealFapiRotatingHistory({
     ZEC_USDT: history("ZEC_USDT", 30),
