@@ -34,7 +34,7 @@ test("builds a correctly signed read-only FAPI account request", () => {
 
 test("supports only the explicit FAPI read endpoint and parameter allowlists", () => {
   for (const path of [
-    "/v1/order","/v1/positionSlTp","/v1/position",
+    "/v1/order","/v1/positionSlTp",
     "/v1/leverage/change","/withdraw","/account","/api/v1/order"
   ]) {
     assert.throws(() => buildTabdealSignedFapiReadRequest({
@@ -65,6 +65,25 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
     apiKey:"key",apiSecret:"secret",path:"/v1/openOrders",
     params:{symbol:"BTC_IRT"},timestamp:fixedTime
   }),/symbol_not_allowlisted/);
+  const positionHistoryRequest = buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/position",
+    params:{startTime:fixedTime-30*24*60*60*1000,endTime:fixedTime,limit:100},
+    timestamp:fixedTime
+  });
+  assert.equal(positionHistoryRequest.method,"GET");
+  assert.equal(new URL(positionHistoryRequest.url).pathname,"/r/fapi/v1/position");
+  assert.equal(new URL(positionHistoryRequest.url).searchParams.get("limit"),"100");
+  assert.throws(() => buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/position",
+    params:{startTime:fixedTime-91*24*60*60*1000,endTime:fixedTime,limit:100},
+    timestamp:fixedTime
+  }),/position_time_range_too_large/);
+  const forceOrdersRequest = buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/forceOrders",
+    params:{symbol:"BTC_USDT"},timestamp:fixedTime
+  });
+  assert.equal(forceOrdersRequest.method,"GET");
+  assert.equal(new URL(forceOrdersRequest.url).pathname,"/r/fapi/v1/forceOrders");
   const transferHistoryRequest = buildTabdealSignedFapiReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/v1/transfer",
     params:{startTime:fixedTime-1000,endTime:fixedTime,limit:100},
@@ -102,6 +121,13 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
     apiKey:"key",apiSecret:"secret",path:"/v1/income",
     params:{incomeType:"TRANSFER"},timestamp:fixedTime
   }),/param_not_allowlisted/);
+});
+
+test("classifies documented FAPI error codes",()=>{
+  const source = ${JSON.stringify(s)};
+  assert.match(source,/code === 1207\\) return "fapi_feature_disabled_or_time_range_error"/);
+  assert.match(source,/code === 1209\\) return "fapi_collateral_or_order_constraints"/);
+  assert.match(source,/code === 1203\\) return "fapi_parameter_invalid"/);
 });
 
 test("does not call the network when credentials are missing",async()=>{
@@ -159,6 +185,16 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
         {incomeType:"FUNDING_FEE",income:"-0.01",asset:"USDT"},
         {incomeType:"COMMISSION",income:"-0.08",asset:"USDT"}
       ];
+    } else if(parsed.pathname.endsWith("/v1/position")){
+      body=[{
+        symbol:"BTC_USDT",side:"LONG",state:"CLOSED",isActive:false,
+        realizedPnl:"123.456",entryPrice:"60001.25",updateTime:fixedTime
+      }];
+    } else if(parsed.pathname.endsWith("/v1/forceOrders")){
+      body=[{
+        symbol:"ETH_USDT",side:"SELL",status:"FILLED",
+        executedQty:"9.876",avgPrice:"1234.56",time:fixedTime
+      }];
     } else if(parsed.pathname.endsWith("/v1/transfer")){
       body=[
         {tranId:1,asset:"USDT",amount:"250.0",type:2,status:"CONFIRMED",timestamp:fixedTime},
@@ -182,7 +218,7 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
     apiKey:"test-key",apiSecret:"test-secret",fetchImpl,nowMs:fixedTime
   });
 
-  assert.equal(calls.length,32,JSON.stringify(calls.map(call=>call.url.pathname)));
+  assert.equal(calls.length,34,JSON.stringify(calls.map(call=>call.url.pathname)));
   assert.ok(calls.every(call=>call.options.method==="GET"));
   const privateCalls=calls.filter(call=>!call.url.pathname.endsWith("/v1/exchangeInfo"));
   assert.ok(privateCalls.every(call=>call.url.pathname.startsWith("/r/fapi/")));
@@ -192,6 +228,8 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/balance")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v3/positionRisk")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/income")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/position")));
+  assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/forceOrders")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/transfer")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/openOrders")));
   assert.ok(calls.some(call=>call.url.pathname.endsWith("/v1/userTrades")));
@@ -227,7 +265,18 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(report.recentTradeHistory.symbols[0].effectiveFeeBps,4.6667);
   assert.equal(report.recentTradeHistory.symbols[0].effectiveMakerFeeBps,2);
   assert.equal(report.recentTradeHistory.symbols[0].effectiveTakerFeeBps,10);
+  assert.equal(report.incomeHistory.queryWindow,"last_30_days");
   assert.equal(report.incomeHistory.incomeTypes.length,2);
+  assert.deepEqual(report.incomeHistory.amountDirectionCounts,{
+    positive:0,negative:2,zero:0,unreadable:0
+  });
+  assert.equal(report.positionHistory.status,"read");
+  assert.equal(report.positionHistory.recordCount,1);
+  assert.equal(report.positionHistory.activePositionCount,0);
+  assert.deepEqual(report.positionHistory.stateCounts,[{value:"CLOSED",count:1}]);
+  assert.equal(report.forceOrdersHistory.status,"read");
+  assert.equal(report.forceOrdersHistory.recordCount,1);
+  assert.deepEqual(report.forceOrdersHistory.symbolCounts,[{value:"ETH_USDT",count:1}]);
   assert.equal(report.transferHistory.status,"read");
   assert.equal(report.transferHistory.queryWindow,"last_24_hours");
   assert.equal(report.transferHistory.usdtInboundTransferCount,2);
@@ -241,13 +290,17 @@ test("performs only signed GET reads and returns no exact balance amounts or raw
   assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/userTrades"))
     .url.searchParams.has("startTime"),false);
   assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/income"))
-    .url.searchParams.has("startTime"),false);
+    .url.searchParams.get("startTime"),String(fixedTime-30*24*60*60*1000));
+  assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/income"))
+    .url.searchParams.get("endTime"),String(fixedTime));
+  assert.equal(calls.find(call=>call.url.pathname.endsWith("/v1/income"))
+    .url.searchParams.get("limit"),"1000");
   assert.equal(report.executionReadiness.liveExecutionAllowed,false);
   assert.equal(report.safety.ordersSubmitted,false);
   assert.equal(report.safety.leverageChanged,false);
 
   const serialized=JSON.stringify(report);
-  for(const secret of ["12.3456","10.5","11.9","250.0","10.0","50.0","60000","0.001","-0.01","-0.08","test-secret"]) {
+  for(const secret of ["12.3456","10.5","11.9","250.0","10.0","50.0","60000","0.001","-0.01","-0.08","123.456","60001.25","9.876","1234.56","test-secret"]) {
     assert.equal(serialized.includes(secret),false,"sensitive value leaked: "+secret);
   }
   assert.equal(serialized.includes("signature"),false);
