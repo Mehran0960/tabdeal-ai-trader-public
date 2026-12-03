@@ -84,6 +84,10 @@ test("supports only the explicit FAPI read endpoint and parameter allowlists", (
   });
   assert.equal(forceOrdersRequest.method,"GET");
   assert.equal(new URL(forceOrdersRequest.url).pathname,"/r/fapi/v1/forceOrders");
+  assert.throws(() => buildTabdealSignedFapiReadRequest({
+    apiKey:"key",apiSecret:"secret",path:"/v1/forceOrders",
+    params:{symbol:"BTC_IRT"},timestamp:fixedTime
+  }),/symbol_not_allowlisted/);
   const transferHistoryRequest = buildTabdealSignedFapiReadRequest({
     apiKey:"key",apiSecret:"secret",path:"/v1/transfer",
     params:{startTime:fixedTime-1000,endTime:fixedTime,limit:100},
