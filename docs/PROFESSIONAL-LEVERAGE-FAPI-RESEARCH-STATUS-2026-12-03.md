@@ -104,15 +104,53 @@ The mismatch between positive wallet-level status and zero available collateral 
 **Current decision: RESEARCH / WAIT.** No live order is permitted or submitted.
 
 
-## Point-in-time multi-day research correction — PR #279
+## Point-in-time multi-day research rollout — 2026-12-03
 
-A separate draft [PR #279](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/279) addresses a survivorship-bias risk in the rotating-market research path:
+The point-in-time correction was merged in [PR #279](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/279) at 17:04:11 UTC (merge commit `0c24bda`) and deployed to the production Worker `tabdeal-fapi-market-shadow` at 17:03:42 UTC.
 
-- Historical symbol universes are derived from each day's actually captured books, not today's active-market list.
-- The researcher can combine 1–14 UTC dates (default seven), using the current 14-day KV retention window.
-- Per-day coverage is reported explicitly; observed 20-minute gaps remain gaps and are never interpolated.
-- The change adds no private account requests, trading, leverage changes, or fund movement.
+- The deployed Worker now derives each historical date's USDT market universe from symbols actually present in that date's stored books. It no longer filters older dates through today's active-market list.
+- The `/snapshots-batch?date=YYYY-MM-DD` route is GET-only and supports the no-symbol point-in-time mode. Explicit-symbol diagnostics remain supported.
+- The existing five-minute Cron (`*/5 * * * *`) and the `FAPI_COLLECTOR_TOKEN` secret plus `FAPI_DATA` KV bindings were preserved.
+- Production collector verification after deployment: 2026-12-03 17:05:44 UTC; 120 active USDT markets, 44 selected depth books, 44 valid, zero failures, four rotation groups, approximately 20 minutes for a full-universe cycle.
+- [Public Research CI run 47158102376](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/47158102376) passed after merge.
+- [Seven-day point-in-time research run 47158102703](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/47158102703) completed successfully. The requested date range was 2026-11-27 through 2026-12-03. The first five dates had no stored captures; only Dec 2 (53 snapshot runs) and Dec 3 (205 snapshot runs) contained data. The combined report covered 112 rotating USDT markets and 7,203 accepted snapshots. This is roughly two days of actual observations, **not seven days of market history**.
+- The raw daily coverage counts sum to 7,204 rows while the normalized research dataset contains 7,203. One raw row was rejected during normalization (the current report did not yet expose the rejection counters). [PR #280](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/280) adds explicit raw/valid/invalid/future row counters and a regression test; it remains pending CI at the time of this update.
 
-Validation: [Public Research CI run 47079068764](https://github.com/Mehran0960/tabdeal-ai-trader-public/actions/runs/47079068764) passed syntax checks and **757/757 unit tests**.
+### First two-day forward-markout screen
 
-**Rollout status: not merged and not deployed.** The deployed Worker currently has the previous batch-history contract; the Worker update and the matching research client must be rolled out together. Do not merge or trigger the new scheduled research client against the old production Worker.
+All figures below are after the observed visible-book walk but **before account-specific fees and funding**. They are not realized PnL, filled Paper trades, or independent out-of-sample expectancy.
+
+| Research family | 240m observations | Mean markout | Median markout |
+|---|---:|---:|---:|
+| Book imbalance | 145 | -13.1 bps | -9.0 bps |
+| 1h price momentum | 245 | +13.0 bps | +5.3 bps |
+| 1h imbalance + momentum | 113 | -8.8 bps | +9.1 bps |
+| 4h price momentum | 217 | -17.4 bps | -46.4 bps |
+| 4h imbalance + momentum | 97 | +59.7 bps | +35.9 bps |
+
+The 4h imbalance + momentum family still has fewer than the 100 required independent observations; its 10th-percentile 240m markout is approximately -516 bps. The current two-day sample is not a temporal holdout, and the data cadence is one observed book per rotating symbol approximately every 20 minutes. No family is promoted.
+
+### Current account and execution gates
+
+The latest signed read-only audit was checked at 2026-12-03 09:14:17 UTC:
+
+- Account and balance reads succeeded; `canTrade=true`.
+- FAPI USDT `availableBalance` was zero in both endpoints even though wallet, margin and cross-wallet balances were positive.
+- No open positions or open orders were observed.
+- Leverage was verified for only 3 of 120 active USDT markets; 117 remained unresolved, and all core-symbol leverage settings were not verified.
+- No account-specific FAPI fee samples were available. FAPI order permission, minimum quantity/notional, funding costs, server-side stops and liquidation/maintenance-margin rules remain unverified.
+
+The zero-available-collateral discrepancy remains unexplained. Do not infer tradable collateral from wallet balance. No invalid POST probe, order, cancellation, leverage change, transfer or other account mutation is authorized by the existing Spot mandate.
+
+### Current decision and next gates
+
+**RESEARCH / WAIT — FAPI live execution remains disabled.**
+
+1. Accumulate at least 7–14 full days of point-in-time data; distinguish readable dates from dates with actual observations.
+2. Add explicit normalization-quality counters (PR #280), fee/funding-aware net markouts, uncertainty intervals and temporal holdouts.
+3. Resolve zero available FAPI collateral with authoritative Tabdeal support/API evidence.
+4. Verify FAPI fee tier, funding schedule, order minimums, per-symbol leverage, trade permission, maintenance margin and server-side stop semantics.
+5. Build a durable fill-aware Paper lifecycle and reconcile entry/exit, partial fills, fees, funding, cancel/replace, restart and emergency-stop behaviour.
+6. Only after all gates pass, conduct an independently reviewed, separately authorized tiny-notional live pilot. No live orders are allowed before that release.
+
+The older Spot authorization does not authorize professional-leverage FAPI orders or leverage changes.
