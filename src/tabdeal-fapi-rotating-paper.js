@@ -381,6 +381,16 @@ export function runTabdealFapiRotatingPaperResearch(normalizedHistory, {
       cohort: TABDEAL_FAPI_ROTATING_PAPER_POLICY.cohort,
       symbolCount: symbols.length,
       totalSnapshots: allRows.length,
+      dataQuality: isRecord(normalizedHistory.quality) ? {
+        inputRows: Number(normalizedHistory.quality.inputRows) || 0,
+        validRows: Number(normalizedHistory.quality.validRows) || 0,
+        invalidRows: Number(normalizedHistory.quality.invalidRows) || 0,
+        futureRows: Number(normalizedHistory.quality.futureRows) || 0,
+        symbolCount: Number(normalizedHistory.quality.symbolCount) || symbols.length,
+        symbolsWithData: Number(normalizedHistory.quality.symbolsWithData) || 0,
+        expectedIntervalMs: Number(normalizedHistory.quality.expectedIntervalMs) || null,
+        continuity: normalizedHistory.quality.continuity ?? "unknown"
+      } : null,
       snapshotsBySymbol: Object.fromEntries(symbols.map(symbol => [symbol, rowsBySymbol[symbol].length])),
       earliestCaptureAt: allRows.length
         ? new Date(Math.min(...allRows.map(row => row.capturedAtMs))).toISOString() : null,
