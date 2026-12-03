@@ -209,6 +209,50 @@ test("batch market history reads daily KV keys only once for all requested symbo
   assert.equal(FAPI_DATA.calls.puts.length,0);
 });
 
+test("batch market history derives the symbol universe from that date's observed books", async () => {
+  const FAPI_DATA = makeKV();
+  const date = "2026-12-02";
+  const quoteWalk = {
+    buy: {status:"visible_depth_covers_reference_notional",vwap:100.1,slippageBps:0.1},
+    sell: {status:"visible_depth_covers_reference_notional",vwap:99.9,slippageBps:0.1}
+  };
+  const reports = [
+    {
+      capturedAt:"2026-12-02T00:00:00.000Z",
+      books:[
+        {symbol:"XAUT_USDT",status:"valid",bestBid:99,bestAsk:101,midPrice:100,
+          spreadBps:200,depthImbalance:0.7,quoteNotionalWalks:{"2":quoteWalk}}
+      ]
+    },
+    {
+      capturedAt:"2026-12-02T00:05:00.000Z",
+      books:[
+        {symbol:"BTC_USDT",status:"valid",bestBid:99,bestAsk:101,midPrice:100,
+          spreadBps:200,depthImbalance:0.6,quoteNotionalWalks:{"2":quoteWalk}},
+        {symbol:"XAUT_USDT",status:"valid",bestBid:99,bestAsk:101,midPrice:100,
+          spreadBps:200,depthImbalance:0.7,quoteNotionalWalks:{"2":quoteWalk}}
+      ]
+    }
+  ];
+  reports.forEach((report,index) => {
+    const key = "fapi-snapshots/"+date+"/"+String(Date.parse(report.capturedAt)).padStart(16,"0");
+    FAPI_DATA.values.set(key,JSON.stringify(report));
+  });
+
+  const response = await worker.fetch(new Request(
+    "https://fapi-shadow.test/snapshots-batch?date="+date
+  ), {FAPI_DATA});
+  const body = await response.json();
+  assert.equal(response.status,200);
+  assert.deepEqual(body.symbols,["BTC_USDT","XAUT_USDT"]);
+  assert.equal(body.symbolCount,2);
+  assert.equal(body.snapshotRuns,2);
+  assert.equal(body.snapshotsBySymbol.XAUT_USDT.length,2);
+  assert.equal(body.snapshotsBySymbol.BTC_USDT.length,1);
+  assert.equal(FAPI_DATA.calls.lists.length,1);
+  assert.equal(FAPI_DATA.calls.puts.length,0);
+});
+
 test("batch market history rejects malformed, duplicate, oversized and non-GET requests", async () => {
   const FAPI_DATA = makeKV();
   const invalid = await worker.fetch(new Request(
