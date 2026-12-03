@@ -6,6 +6,8 @@ The published help pages and API examples do not fully match the live public FAP
 
 This does not explain the account-specific availableBalance=0 anomaly. The authenticated read-only account audit shows positive wallet/margin/cross-wallet balance status, zero available balance in both account and balance endpoints, no open positions or orders, and confirmed inbound USDT transfers. The cause remains unknown.
 
+The public special-margin product page and live public FAPI exchangeInfo were independently enumerated on 2026-12-03: both expose exactly 120 active USDT markets, with no symbol missing from either list. All six markets with unresolved private leverage reads (ETH, XRP, BNB, SOL, TRX and DOGE) are present in both lists. A previous 118-market audit omitted the one-character base symbols Q and S due to an overly strict local regex; the revised scanner accepts 1–20 character base tickers and preserves the exact symbol published by exchangeInfo.
+
 ## Live public REST checks (2026-12-03)
 
 Read-only unauthenticated GET checks against https://api1.tabdeal.org:
@@ -27,7 +29,9 @@ These calls are public and do not use API credentials, private account informati
 - The official Python SDK Future client builds GET requests under /r/fapi/ and write requests under /fapi/; its get_leverage(symbol), new_order(symbol,...), position_risk(symbol), and get_positions(symbol,...) methods pass the caller's symbol through without normalising it.
 - The official WebSocket documentation uses underscore identifiers such as BTC_USDT in subscription topics. Its depth-event payload may show a compact s field. WebSocket topic symbols, event fields, and REST query symbols must not be conflated.
 - The current private audit selects a format based on signed GET /r/fapi/v1/leverage probes. BTC and ADA were verified with underscore symbols. ETH, XRP, BNB, SOL, TRX and DOGE remain unresolved: underscore calls returned HTTP 500 / code 1300, and compact retries returned HTTP 400 / code 1208. Do not mark those markets unsupported without an explicit exchange response confirming that.
-- The latest account audit successfully queried private open orders for all 118 markets returned by the public market directory. Therefore the leverage-read failures look endpoint- or symbol-specific, rather than proof that those six market identifiers are absent.
+- The 2026-12-02 audit queried 118 markets because its local regex accidentally excluded one-character tickers Q and S.
+- The revised read-only audit now queries leverage for the full public active-USDT universe (capped at 250 markets and batched at concurrency six), while account-specific trade-fee samples remain scoped to the eight core strategy markets. Open orders continue to be checked across the full market universe.
+- All six unresolved private leverage reads remain present in both the current public product page and API directory, so "not a supported market" is not a valid explanation based on public market listing.
 
 ## Account collateral anomaly
 
