@@ -251,20 +251,32 @@ async function marketHistoryBatch(env, url) {
   const date = validDate(url.searchParams.get("date") ?? new Date().toISOString().slice(0, 10));
   const symbolsValue = String(url.searchParams.get("symbols") ?? "").trim().toUpperCase();
   if (!date) return json({error: "valid_utc_date_required"}, 400);
-  if (!symbolsValue || symbolsValue.length > 6000) {
-    return json({error: "valid_symbols_required"}, 400);
-  }
-  const symbols = symbolsValue.split(",");
-  if (symbols.length < 1 || symbols.length > 120 ||
-      symbols.some(symbol => !/^[A-Z0-9]{1,18}_USDT$/.test(symbol)) ||
-      new Set(symbols).size !== symbols.length) {
-    return json({error: "valid_unique_usdt_symbols_required"}, 400);
-  }
+  if (symbolsValue.length > 6000) return json({error: "valid_symbols_required"}, 400);
 
   const keys = await listDailySnapshotKeys(env.FAPI_DATA, date);
   const reports = (await Promise.all(
     keys.map(item => env.FAPI_DATA.get(item.name, "json"))
   )).filter(Boolean);
+
+  // When symbols are omitted, derive the universe only from markets actually
+  // observed in that UTC day's captured books. This avoids using today's
+  // exchangeInfo universe to filter historical days (survivorship bias).
+  const observedSymbols = [...new Set(reports.flatMap(report =>
+    (report.books ?? []).map(book => String(book?.symbol ?? "").trim().toUpperCase())
+      .filter(symbol => /^[A-Z0-9]{1,18}_USDT$/.test(symbol))
+  ))].sort();
+
+  let symbols = observedSymbols;
+  if (symbolsValue) {
+    symbols = symbolsValue.split(",");
+    if (symbols.length < 1 || symbols.length > 120 ||
+        symbols.some(symbol => !/^[A-Z0-9]{1,18}_USDT$/.test(symbol)) ||
+        new Set(symbols).size !== symbols.length) {
+      return json({error: "valid_unique_usdt_symbols_required"}, 400);
+    }
+  }
+  if (symbols.length > 120) return json({error: "too_many_observed_usdt_symbols"}, 400);
+
   const requested = new Set(symbols);
   const snapshotsBySymbol = Object.fromEntries(symbols.map(symbol => [symbol, []]));
 
@@ -292,6 +304,7 @@ async function marketHistoryBatch(env, url) {
   return json({
     date,
     symbolCount: symbols.length,
+    symbols,
     snapshotRuns: reports.length,
     snapshotsBySymbol
   });
