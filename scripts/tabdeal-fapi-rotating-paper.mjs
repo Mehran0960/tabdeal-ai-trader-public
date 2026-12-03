@@ -29,7 +29,7 @@ function parseArgs(args) {
 }
 
 function validDate(value) {
-  if (typeof value !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = Date.parse(value + "T00:00:00.000Z");
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
 }
@@ -68,7 +68,7 @@ export async function collectTabdealFapiRotatingHistory({
   concurrency = 6
 } = {}) {
   if (!validDate(date)) throw new Error("rotating_paper_date_invalid");
-  if (typeof baseUrl !== "string" || !/^https:\\/\\//.test(baseUrl)) {
+  if (typeof baseUrl !== "string" || !/^https:\/\//.test(baseUrl)) {
     throw new Error("rotating_paper_base_url_invalid");
   }
   if (typeof fetchImpl !== "function") throw new Error("rotating_paper_fetch_missing");
@@ -76,7 +76,7 @@ export async function collectTabdealFapiRotatingHistory({
     throw new Error("rotating_paper_concurrency_invalid");
   }
 
-  const root = baseUrl.replace(/\\/$/, "");
+  const root = baseUrl.replace(/\/$/, "");
   let batchResult;
   try {
     // The Worker derives this day's point-in-time universe from its stored
@@ -250,7 +250,7 @@ export async function runCli({
 
   const outputPath = path.resolve(options.output);
   await directoryCreator(path.dirname(outputPath), {recursive: true});
-  await outputWriter(outputPath, JSON.stringify(report, null, 2) + "\\n", "utf8");
+  await outputWriter(outputPath, JSON.stringify(report, null, 2) + "\n", "utf8");
 
   const summary = {
     status: report.status,
