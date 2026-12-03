@@ -8,7 +8,7 @@ import {
 import {collectTabdealFapiRotatingHistory, runCli} from "../scripts/tabdeal-fapi-rotating-paper.mjs";
 
 const start = Date.parse("2026-12-03T00:00:00.000Z");
-const rotatingSymbols = ["ZEC_USDT", "XAUT_USDT"];
+const rotatingSymbols = ["XAUT_USDT", "ZEC_USDT"];
 
 function snapshot(symbol, index, {
   mid = 100 + index * 0.2,
