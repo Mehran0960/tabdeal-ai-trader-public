@@ -137,7 +137,7 @@ The latest signed read-only audit was checked at 2026-12-03 09:14:17 UTC:
 - Account and balance reads succeeded; `canTrade=true`.
 - FAPI USDT `availableBalance` was zero in both endpoints even though wallet, margin and cross-wallet balances were positive.
 - No open positions or open orders were observed.
-- Leverage was verified for only 3 of 120 active USDT markets; 117 remained unresolved, and all core-symbol leverage settings were not verified.
+- Leverage was verified for only 3 of 120 active USDT markets: `BTC_USDT=100x`, `SHIB_USDT=100x`, and `ADA_USDT=10x`; 117 remained unresolved, and all core-symbol leverage settings were not verified. No open positions or orders were observed, and no leverage setting was changed.
 - No account-specific FAPI fee samples were available. FAPI order permission, minimum quantity/notional, funding costs, server-side stops and liquidation/maintenance-margin rules remain unverified.
 
 The zero-available-collateral discrepancy remains unexplained. Do not infer tradable collateral from wallet balance. No invalid POST probe, order, cancellation, leverage change, transfer or other account mutation is authorized by the existing Spot mandate.
