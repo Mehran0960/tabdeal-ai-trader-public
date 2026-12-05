@@ -70,3 +70,16 @@ The D1 API reported \`changed_db: false\` and \`rows_written: 0\` for the data-s
 
 Review the complete pre-suspension workflow set on \`automation-backup/pre-suspension-2026-12-04\`, classify every workflow by risk/permission/schedule, then prepare a CI-only restoration proposal. Do not re-enable Cron or trading workflows as part of that change.
 
+
+
+## 2026-12-05 — Documentation publication commit chain
+
+The documentation change was published directly to \`main\` as four sequential commits:
+
+1. \`84831671cfa47b7f622209d0562f988cddc9ac31\` — add \`AI-START-HERE.md\`.
+2. \`b257afcf42fcb9f4980bfa06997c8f3c9178963d\` — add \`docs/PROJECT-ROADMAP-AND-DECISION-REGISTER-2026-12-05.md\`.
+3. \`d99304e31491f438b612ce74ded6c33f29b683c3\` — add this \`docs/PROJECT-ACTION-LOG.md\` audit record.
+4. \`9a8229d618f3204040710cbcb5bf444c7e8d81f1\` — add the canonical handoff pointer to \`README.md\`.
+
+A post-write read confirmed all three documents exist on \`main\`, the README links to them, and \`.github/workflows/\` still contains only \`PAUSED.md\`. No workflow, Cron trigger, Worker deployment, D1 record, code, secret or account setting was changed by these documentation commits.
+
