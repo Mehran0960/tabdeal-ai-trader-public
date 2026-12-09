@@ -9,6 +9,7 @@ on:
       - "scripts/**"
       - "workers/**"
       - "migrations/**"
+      - "config/**"
       - "package.json"
       - ".github/workflows/ci-only.yml"
   workflow_dispatch:
