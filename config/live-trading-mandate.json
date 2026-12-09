@@ -2,21 +2,29 @@
   "schemaVersion": 1,
   "authorization": {
     "status": "granted",
-    "recordedAt": "2026-11-29",
-    "recordedFrom": "explicit owner instruction authorizing autonomous BUY and SELL execution across Tabdeal Spot USDT and IRT markets",
+    "recordedAt": "2026-12-09",
+    "recordedFrom": "Owner-confirmed amendment on 2026-12-09: autonomous BUY/SELL scope covers all Tabdeal product families and active markets genuinely supported by both the official API and this account, including Spot and Special Margin/Professional Leverage, subject to product-specific activation gates.",
     "scope": [
       "BUY",
       "SELL"
     ],
     "perOrderConfirmationRequired": false,
-    "validUntil": "revoked_or_replaced_by_owner"
+    "validUntil": "revoked_or_replaced_by_owner",
+    "amendments": [
+      {
+        "date": "2026-12-09",
+        "scope": "All Tabdeal product families and symbols genuinely supported by the official API and the owner's account; Spot, Special Margin/Professional Leverage, and other supported Tabdeal products.",
+        "perOrderConfirmationRequired": false,
+        "limits": "Existing risk limits and all product-specific safety gates remain mandatory."
+      }
+    ]
   },
   "execution": {
     "venueAllowlist": [
       "tabdeal"
     ],
-    "accountType": "SPOT",
-    "capitalSource": "existing_free_spot_balances_only",
+    "accountType": "PRODUCT_SPECIFIC",
+    "capitalSource": "existing_free_balances_in_authorized_tabdeal_product_wallets_only",
     "quoteAssets": [
       "USDT",
       "IRT"
@@ -51,6 +59,35 @@
       "per_symbol_exchange_info_confirms_spot_status_market_order_support_and_lot_tick_min_notional_filters",
       "native_toman_prices_and_notionals_are_used_without_rial_x10_conversion",
       "fresh_local_order_book_walk_confirms_spread_depth_slippage_and_fee_budget"
+    ],
+    "productScopeAuthorization": {
+      "venue": "tabdeal",
+      "authorizedProductFamilies": [
+        "SPOT",
+        "SPECIAL_MARGIN_PROFESSIONAL_LEVERAGE",
+        "OTHER_TABDEAL_PRODUCTS_SUPPORTED_BY_BOTH_API_AND_ACCOUNT"
+      ],
+      "discoveryScope": "all_active_products_and_symbols_returned_by_official_exchange_metadata_and_verified_against_account_entitlements",
+      "quoteAssetPolicy": "discover_and_account_separately_per_product; existing USDT and IRT/Toman rules remain specific to Spot until other product quote units are verified",
+      "productSpecificExecutionAdaptersRequired": true,
+      "productSpecificRiskAndCostModelsRequired": true,
+      "unknownOrUnverifiedProductBehavior": "BLOCK",
+      "externalVenueExecution": "NOT_AUTHORIZED"
+    },
+    "specialMarginLiveExecutionPreconditions": [
+      "read_only_account_and_balance_confirm_available_collateral_is_positive",
+      "account_trade_permission_and_product_activation_verified_without_submitting_orders",
+      "per_symbol_market_status_and_account_specific_leverage_limit_verified",
+      "account_specific_fees_and_funding_costs_verified",
+      "minimum_quantity_notional_precision_and_margin_tiers_verified",
+      "margin_mode_and_liquidation_price_semantics_verified",
+      "server_side_stop_and_take_profit_semantics_verified",
+      "risk_sized_notional_is_independent_of_requested_leverage",
+      "initial_margin_is_covered_by_available_collateral_with_at_least_ten_percent_reserve",
+      "liquidation_price_is_at_least_one_hundred_basis_points_beyond_stop",
+      "calibrated_untouched_oos_tp_first_lower_95_confidence_bound_is_at_least_seventy_percent_and_ten_percentage_points_above_cost_adjusted_breakeven",
+      "at_least_one_hundred_independent_out_of_sample_trade_outcomes_for_the_strategy_market_regime_cohort",
+      "complete_order_lifecycle_partial_fill_cancel_reconciliation_and_kill_switch_tests_pass"
     ]
   },
   "riskLimits": {
@@ -60,22 +97,18 @@
     "portfolioDrawdownStopPct": 20
   },
   "exclusions": [
-    "MARGIN",
-    "FUTURES",
-    "PERPETUALS",
-    "LEVERAGE",
-    "SHORT_SELLING",
-    "BORROWING",
-    "LOANS",
     "DEPOSITS",
     "WITHDRAWALS",
-    "TRANSFERS",
+    "TRANSFERS_BETWEEN_WALLETS_OR_ACCOUNTS",
     "API_PERMISSION_CHANGES",
-    "EXTERNAL_VENUE_EXECUTION"
+    "EXTERNAL_VENUE_EXECUTION",
+    "BORROWING_OUTSIDE_EXCHANGE_PRODUCT_MECHANICS",
+    "UNSUPPORTED_OR_UNVERIFIED_PRODUCT_TYPES",
+    "UNVERIFIED_SHORT_SELLING_OR_PRODUCT_DIRECTIONS"
   ],
   "activation": {
     "automaticLiveTradingEnabled": false,
-    "reason": "No strategy family had passed the latest out-of-sample gates as of 2026-11-29; prospective validation and audited multi-asset execution remain required.",
+    "reason": "Automatic live execution remains disabled: no strategy has passed prospective after-cost and untouched out-of-sample qualification; product-specific adapters, account entitlements, collateral, costs, liquidation/stop semantics, and full execution lifecycle must pass before any product is activated.",
     "enableOnlyAfter": [
       "prospective_after_cost_paper_validation_and_untouched_oos_pass",
       "point_in_time_market_universe_and_data_quality_pass",
@@ -84,7 +117,14 @@
       "buy_sell_partial_fill_and_uncertain_submission_recovery_tests_pass",
       "kill_switch_and_operational_monitoring_tests_pass",
       "irt_account_asset_code_and_available_balance_verified_read_only",
-      "irt_native_toman_order_quantity_and_pair_specific_market_order_semantics_verified"
+      "irt_native_toman_order_quantity_and_pair_specific_market_order_semantics_verified",
+      "all_active_tabdeal_product_universe_and_account_entitlements_verified_read_only",
+      "product_specific_execution_adapter_and_risk_model_audited",
+      "special_margin_available_collateral_positive_and_reconciled",
+      "special_margin_account_trade_permission_and_per_symbol_leverage_verified",
+      "special_margin_fees_funding_minimums_margin_tiers_and_liquidation_semantics_verified",
+      "special_margin_server_side_stop_take_profit_and_order_lifecycle_tests_pass",
+      "product_specific_after_cost_paper_and_untouched_out_of_sample_gates_pass"
     ]
   },
   "legacyHelpers": {
