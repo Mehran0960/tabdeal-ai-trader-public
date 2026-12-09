@@ -1,12 +1,15 @@
 # AI Start Here — Tabdeal AI Trader
 
-**Last verified:** 2026-12-05  
+**Last verified:** 2026-12-09  
 **Canonical repository:** https://github.com/Mehran0960/tabdeal-ai-trader-public  
 **Default branch at audit:** \`main\`  
 **Default-branch HEAD at audit:** \`17955fc6d03c6cb0d11f95788566c8b1a38f26e3\`  
-**Current operating decision:** PAUSED / READ-ONLY REVIEW. Automatic live execution is disabled.
+**Current operating decision:** CI-only validation restored; market collection and live execution remain paused/disabled.
 
 > This file is the canonical onboarding document for any future AI agent, developer, or operator taking over the project. Read it before changing code, schedules, runtime resources, account settings, or strategy policy. The dated reports linked below contain deeper historical evidence. A newer verified fact supersedes an older report; never treat an old timestamp as a current status.
+
+
+> **Owner mandate amendment — 2026-12-09:** The owner has expanded autonomous trading authorization from Spot-only to all Tabdeal product families and active symbols genuinely supported by both the official API and the owner's account, including Spot and Special Margin/Professional Leverage. Product-specific adapters, account entitlements, risk/cost controls and readiness gates are mandatory. This amendment supersedes older Spot-only scope statements below. It does **not** enable live trading; `automaticLiveTradingEnabled` remains false until every activation gate passes.
 
 ## 1. First instructions to the next agent
 
