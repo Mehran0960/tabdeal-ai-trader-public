@@ -35,6 +35,22 @@ test("rejects duplicate IDs, invalid decimal values and future timestamps", () =
   assert.throws(() => normalized([trade(3, now + 31_000, "10")]), /fields_invalid/);
 });
 
+test("normalizes second-based timestamps to milliseconds before ID/time validation", () => {
+  const rows = normalized([
+    trade(102, Math.floor((now - 1_000) / 1000), "60020"),
+    trade(101, now - 2_000, "60010")
+  ]);
+  assert.deepEqual(rows.map(row => row.id), ["101", "102"]);
+  assert.equal(rows[1].timeMs, now - 1_000);
+});
+
+test("still rejects a genuine timestamp reversal across increasing trade IDs", () => {
+  assert.throws(() => normalized([
+    trade(101, now - 1_000, "60010"),
+    trade(102, now - 2_000, "60020")
+  ]), /trade_id_time_order_invalid/);
+});
+
 test("detects a capped recent-trades page that cannot cover the previous poll interval", () => {
   const state = {
     last_trade_id: "100",
