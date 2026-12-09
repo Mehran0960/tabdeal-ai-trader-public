@@ -118,3 +118,40 @@ A post-write read confirmed all three documents exist on \`main\`, the README li
 - This is a documentation-only change; no application code or runtime configuration changed.
 - No local `npm run check` or `npm test` was run for this documentation-only update.
 - No second FAPI five-minute execution or complete 20-minute rotation had been observed at the audit cutoff.
+
+
+## 2026-12-09 20:34 UTC — BTC trade-capture recovery and production release
+
+**Scope:** Tabdeal Spot market-data/Paper Worker, Cloudflare version/deployment state, FAPI public market-data collector, GitHub validation.  
+**Action type:** Bounded market-data parser fix, regression tests, CI, staged Worker version upload, 100% deployment, read-only post-deployment checks.  
+**Safety:** No exchange order, cancellation, account balance/position query, leverage change, transfer, deposit, withdrawal, API permission change, or live-trading activation. No secret values were read or changed.
+
+### Code change and validation
+
+- Root cause: a live 1,000-trade BTCUSDT public trade page contained one 4ms timestamp reversal between adjacent increasing trade IDs. Both rows remained inside the same one-minute candle.
+- Fix: permit at most 5ms backward timestamp jitter only inside the same one-minute candle; preserve the maximum observed timestamp as the comparison anchor; continue rejecting larger reversals, cross-minute reversals and cumulative jitter.
+- Added three regression tests covering the observed jitter and both rejection boundaries.
+- PR #287 was merged to `main` as `a189fd689b8aba9f263dc83af2e708a0a1f88c78`.
+- CI passed: syntax checks succeeded; all 770 unit tests passed.
+
+### Production deployment and preserved configuration
+
+- Uploaded Worker version 89 and deployed it to 100% of `tabdeal-mvp-shadow` traffic at `2026-12-09T20:32:06Z`.
+- Confirmed the version retained the D1 binding, both internal service bindings, and all three existing secret-text bindings.
+- Confirmed the existing one-minute Cron remains `* * * * *`; no additional Cron slot was added or moved.
+- Auxiliary FAPI collection remains an internal service-binding dispatch on five-minute boundaries; the FAPI Worker itself has no direct Cron.
+- Other project schedules were not changed.
+- Automatic live trading remains disabled; no order was submitted and no funds were moved.
+
+### Post-deployment observations
+
+- BTCUSDT trade capture recovered: the Worker persisted a fresh poll at `2026-12-09T20:33:13Z` with status `captured` and no parser error. The next poll also completed without the former timestamp-order error.
+- The latest observed FAPI public snapshot was `2026-12-09T20:30:12Z`: 123 active USDT markets, 44 selected order books, 44 valid, zero failed; four rotation groups and an estimated 20-minute full-universe cycle.
+- The latest dual-market opportunity report available at the audit cutoff was generated at `2026-12-09T20:30:26Z`, before the Worker fix. It assessed 8 Spot markets (6 USDT, 2 IRT), found zero candidates and zero Paper-eligible entries; 1m/5m/15m coverage was ready for all 8, while 1h/4h/1d coverage was ready for 0/8. A fresh post-fix strategy scan was still pending at this cutoff.
+- The Paper ledger remains a synthetic research portfolio, not the owner's exchange balance. Its current sample is only two completed trades, both losses; this is not enough evidence to estimate a durable strategy edge.
+- Public OHLCV historical backfill remains research-only and is not eligible to substitute for prospective validation or to promote a strategy to live execution.
+- Professional Leverage/FAPI currently has public market-data collection only. Account-specific collateral, entitlements, fee/funding schedule, liquidation semantics and live order lifecycle have not been verified in this release.
+
+### Decision
+
+Keep the system in collection/Paper/WAIT. Do not activate real orders or leverage until a strategy passes after-cost prospective and untouched out-of-sample tests, account/product permissions and balances are verified read-only, product-specific execution/risk adapters and order lifecycle tests pass, and the kill switch/monitoring gates pass. Existing risk limits and product-specific requirements remain in force.
