@@ -362,6 +362,12 @@ export default {
         const report = await runTabdealFapiCollection(env);
         return json(report, report.status === "unavailable" ? 503 : 200);
       }
+      // Private service-binding route. This Worker must remain without public ingress.
+      if (url.pathname === "/internal/run-service") {
+        if (request.method !== "POST") return json({error: "method_not_allowed"}, 405);
+        const report = await runTabdealFapiCollection(env);
+        return json(report, report.status === "unavailable" ? 503 : 200);
+      }
       if (request.method !== "GET") return json({error: "method_not_allowed"}, 405);
       if (url.pathname === "/health") return json(await health(env));
       if (url.pathname === "/summary") return await summary(env, url);
