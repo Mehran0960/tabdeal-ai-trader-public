@@ -13,7 +13,12 @@ test("auxiliary collectors run only on five-minute UTC boundaries", () => {
   assert.equal(shouldRunTabdealAuxiliaryCollectors({scheduledTime: at(5)}), true);
   assert.equal(shouldRunTabdealAuxiliaryCollectors({scheduledTime: at(55)}), true);
   assert.equal(shouldRunTabdealAuxiliaryCollectors({scheduledTime: at(6)}), false);
-  assert.equal(shouldRunTabdealAuxiliaryCollectors({scheduledTime: at(10, 1)}), false);
+  assert.equal(shouldRunTabdealAuxiliaryCollectors({scheduledTime: at(10, 1)}), true);
+  assert.equal(shouldRunTabdealAuxiliaryCollectors({scheduledTime: at(11, 1)}), false);
+});
+
+test("accepts delayed delivery within a due five-minute UTC minute", () => {
+  assert.equal(shouldRunTabdealAuxiliaryCollectors({scheduledTime: at(15, 17)}), true);
 });
 
 test("scheduledTime in epoch seconds is normalized", () => {

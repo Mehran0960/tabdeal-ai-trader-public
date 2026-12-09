@@ -1,5 +1,3 @@
-const FIVE_MINUTE_MS = 5 * 60_000;
-
 function scheduledAtMs(event, nowMs) {
   const raw = Number(event?.scheduledTime);
   if (Number.isSafeInteger(raw) && raw > 0) {
@@ -12,7 +10,8 @@ export function shouldRunTabdealAuxiliaryCollectors(event, nowMs = Date.now()) {
   const timestamp = scheduledAtMs(event, nowMs);
   if (timestamp === null) return false;
   const date = new Date(timestamp);
-  return date.getUTCSeconds() === 0 && date.getUTCMinutes() % 5 === 0;
+  // Cron delivery can be a few seconds late; only the UTC minute defines the cadence.
+  return date.getUTCMinutes() % 5 === 0;
 }
 
 function safeErrorCode(error) {
