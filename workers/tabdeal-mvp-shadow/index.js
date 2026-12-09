@@ -629,6 +629,8 @@ const TRADE_STREAM_MAX_AGE_MS = 180_000;
 const TRADE_STREAM_LEASE_MS = 45_000;
 export const TABDEAL_TRADE_STREAM_RETENTION_DAYS = 30;
 const TRADE_CANDLE_MS = 60_000;
+// Allow only tiny exchange timestamp jitter that cannot move a trade into another minute candle.
+const TRADE_TIMESTAMP_ORDER_JITTER_MS = 5;
 
 function tradeId(value) {
   const text = String(value ?? "");
@@ -715,8 +717,17 @@ export function normalizeTabdealSpotTrades(payload, capturedAtMs = Date.now()) {
   for (const row of rows) {
     if (seen.has(row.id)) throw new Error("tabdeal_trade_duplicate_id");
     seen.add(row.id);
-    if (row.timeMs < previousTimeMs) throw new Error("tabdeal_trade_id_time_order_invalid");
-    previousTimeMs = row.timeMs;
+    if (row.timeMs < previousTimeMs) {
+      const sameMinute = Math.floor(row.timeMs / TRADE_CANDLE_MS) ===
+        Math.floor(previousTimeMs / TRADE_CANDLE_MS);
+      const reversalMs = previousTimeMs - row.timeMs;
+      if (!sameMinute || reversalMs > TRADE_TIMESTAMP_ORDER_JITTER_MS) {
+        throw new Error("tabdeal_trade_id_time_order_invalid");
+      }
+    }
+    // Compare future rows with the maximum timestamp seen, not the immediately
+    // preceding row, so several small reversals cannot accumulate into a large one.
+    previousTimeMs = Math.max(previousTimeMs, row.timeMs);
   }
   return rows;
 }
