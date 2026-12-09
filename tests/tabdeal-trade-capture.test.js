@@ -51,6 +51,31 @@ test("still rejects a genuine timestamp reversal across increasing trade IDs", (
   ]), /trade_id_time_order_invalid/);
 });
 
+test("accepts up to 5ms of timestamp jitter when adjacent trades remain in the same minute", () => {
+  const rows = normalized([
+    trade(101, now - 1_000, "60010"),
+    trade(102, now - 1_004, "60020")
+  ]);
+  assert.deepEqual(rows.map(row => row.id), ["101", "102"]);
+  assert.deepEqual(rows.map(row => row.timeMs), [now - 1_000, now - 1_004]);
+});
+
+test("rejects timestamp jitter across a minute boundary, even when it is only 4ms", () => {
+  const boundary = Math.floor(now / minute) * minute - minute;
+  assert.throws(() => normalized([
+    trade(101, boundary + 2, "60010"),
+    trade(102, boundary - 2, "60020")
+  ]), /trade_id_time_order_invalid/);
+});
+
+test("does not allow several small timestamp reversals to accumulate beyond 5ms", () => {
+  assert.throws(() => normalized([
+    trade(101, now - 1_000, "60010"),
+    trade(102, now - 1_004, "60020"),
+    trade(103, now - 1_008, "60030")
+  ]), /trade_id_time_order_invalid/);
+});
+
 test("detects a capped recent-trades page that cannot cover the previous poll interval", () => {
   const state = {
     last_trade_id: "100",
