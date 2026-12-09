@@ -641,6 +641,28 @@ function tradeDecimal(value) {
   const number = Number(text);
   return Number.isFinite(number) && number > 0 ? text : null;
 }
+function tradeTimestampMs(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  const normalized = numeric < 1_000_000_000_000 ? Math.round(numeric * 1000) : numeric;
+  return Number.isSafeInteger(normalized) ? normalized : null;
+}
+function tradeOrderAnomalySample(payload) {
+  if (!Array.isArray(payload)) return [];
+  const ordered = payload.map(row => ({
+    id: tradeId(row?.id),
+    rawTime: String(row?.time ?? ""),
+    timeMs: tradeTimestampMs(row?.time)
+  })).filter(row => row.id && Number.isSafeInteger(row.timeMs))
+    .sort((a, b) => {
+      const left = BigInt(a.id), right = BigInt(b.id);
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
+  for (let i = 1; i < ordered.length; i++) {
+    if (ordered[i].timeMs < ordered[i - 1].timeMs) return [ordered[i - 1], ordered[i]];
+  }
+  return ordered.slice(0, 3);
+}
 function tradeDecimalUnits(value) {
   const text = String(value);
   const [whole, fraction = ""] = text.split(".");
@@ -673,7 +695,7 @@ export function normalizeTabdealSpotTrades(payload, capturedAtMs = Date.now()) {
     const id = tradeId(row.id);
     const price = tradeDecimal(row.price);
     const quantity = tradeDecimal(row.qty);
-    const timeMs = Number(row.time);
+    const timeMs = tradeTimestampMs(row.time);
     if (!id || !price || !quantity ||
         !Number.isSafeInteger(timeMs) || timeMs <= 0 ||
         typeof row.isBuyerMaker !== "boolean" ||
@@ -1126,7 +1148,20 @@ export async function pollTabdealSpotTrades(env, {
       method: "GET", headers: {accept: "application/json"}, signal: AbortSignal.timeout(8_000)
     });
     if (!response.ok) throw new Error("tabdeal_trade_http_" + response.status);
-    const trades = normalizeTabdealSpotTrades(await response.json(), now());
+    const payload = await response.json();
+    let trades;
+    try {
+      trades = normalizeTabdealSpotTrades(payload, now());
+    } catch (error) {
+      if (error?.message === "tabdeal_trade_id_time_order_invalid") {
+        console.warn("TABDEAL_TRADE_ORDER_ANOMALY", JSON.stringify({
+          symbol,
+          pageCount: Array.isArray(payload) ? payload.length : null,
+          idTimeSample: tradeOrderAnomalySample(payload)
+        }));
+      }
+      throw error;
+    }
     const capturedAtMs = now();
     const state = await env.DB.prepare(
       "SELECT * FROM tabdeal_spot_trade_state WHERE symbol=?"
