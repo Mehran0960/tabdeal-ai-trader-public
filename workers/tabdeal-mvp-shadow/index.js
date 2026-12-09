@@ -48,6 +48,7 @@ import {
 } from "../../src/tabdeal-local-four-hour-candles.js";
 
 import {assessTabdealMicroCapitalFeasibility} from "../../src/tabdeal-capital-feasibility.js";
+import {dispatchTabdealAuxiliaryCollectors} from "../../src/tabdeal-runtime-orchestration.js";
 
 const KRAKEN_OHLC = "https://api.kraken.com/0/public/OHLC";
 const TABDEAL_API = "https://api1.tabdeal.org/r/api/v1";
@@ -3005,7 +3006,8 @@ export default {
     // that lets arbitrary callers fan out requests to upstream exchange APIs.
     return json({error: "not_found"}, 404);
   },
-  async scheduled(event, env) {
+  async scheduled(event, env, ctx) {
+    dispatchTabdealAuxiliaryCollectors(event, env, ctx);
     let operationalWatchlist;
     try {
       operationalWatchlist = await readTabdealOperationalWatchlist(env, {refresh: true});
