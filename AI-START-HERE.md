@@ -3,13 +3,49 @@
 **Last verified:** 2026-12-09  
 **Canonical repository:** https://github.com/Mehran0960/tabdeal-ai-trader-public  
 **Default branch at audit:** \`main\`  
-**Default-branch HEAD at audit:** \`17955fc6d03c6cb0d11f95788566c8b1a38f26e3\`  
-**Current operating decision:** CI-only validation restored; market collection and live execution remain paused/disabled.
+**Default-branch HEAD at audit:** \`c379f70055dabfebd79b557a892501ec460b502e\`  
+**Current operating decision:** FAPI public read-only collection is active on a five-minute Cron and its first fresh snapshot is verified; Spot/Domestic scheduled collection is not active; live execution remains disabled.
 
 > This file is the canonical onboarding document for any future AI agent, developer, or operator taking over the project. Read it before changing code, schedules, runtime resources, account settings, or strategy policy. The dated reports linked below contain deeper historical evidence. A newer verified fact supersedes an older report; never treat an old timestamp as a current status.
 
 
 > **Owner mandate amendment — 2026-12-09:** The owner has expanded autonomous trading authorization from Spot-only to all Tabdeal product families and active symbols genuinely supported by both the official API and the owner's account, including Spot and Special Margin/Professional Leverage. Product-specific adapters, account entitlements, risk/cost controls and readiness gates are mandatory. This amendment supersedes older Spot-only scope statements below. It does **not** enable live trading; `automaticLiveTradingEnabled` remains false until every activation gate passes.
+
+## Current operational addendum — 2026-12-09 (supersedes older status statements below)
+
+**Repository HEAD:** `c379f70055dabfebd79b557a892501ec460b502e` on `main`.
+
+### Runtime state verified at 2026-12-09 17:43 UTC
+
+- GitHub Actions on `main` contains the CI-only workflow. It runs on pull requests and manual dispatch; no scheduled GitHub market/trading workflow is enabled.
+- Cloudflare's five Cron slots are occupied:
+  - `tabdeal-fapi-market-shadow`: `*/5 * * * *` (registered 17:30:16 UTC on 2026-12-09).
+  - `affilio-minute-dispatcher`: `*/2,3,13,23,33,43,53 * * * *`.
+  - `goushibaaz-trend-scout`: `0 * * * *`.
+  - `mofid-cross-asset-watch`: `*/15 * * * *`.
+  - `mofid-market-monitor`: `*/15 5-9 * * SAT,SUN,MON,TUE,WED`.
+- The first fresh FAPI snapshot after the new schedule was verified at `2026-12-09T17:40:58Z`: 123 active USDT markets discovered, 44/44 selected books valid, zero failed books, and an estimated 20-minute rotation cycle. Median observed spread was 4.9174 bps. This is market-data collection only, not a strategy signal, Paper fill, or profitability result.
+- The FAPI snapshot explicitly reports `liveTradingEnabled=false`, `ordersSubmitted=false`, and `fundsMoved=false`.
+- `tabdeal-mvp-shadow` and `domestic-exchange-market-shadow` currently have no Cron schedules. Therefore the Spot trade-tape/Paper runtime and domestic cross-venue collector are not confirmed to be running continuously.
+- FAPI Worker observability/log persistence is disabled. Do not enable it until the free-tier limits, retention and any cost implications are checked.
+- The four non-Tabdeal Cron schedules were read and left unchanged. Do not move or merge them. No sixth Cron slot is available.
+
+### Current authority and readiness
+
+The 2026-12-09 owner amendment in `config/live-trading-mandate.json` and `docs/STANDING-LIVE-TRADING-MANDATE.md` supersedes the older Spot-only scope statements in this historical handoff. Autonomous BUY/SELL authority covers Tabdeal products only when both the official API and the owner's account support them, with a product-specific adapter and every product-specific gate passing. External venues remain research-only. Unsupported directions and unverified products remain blocked.
+
+**Live execution remains disabled.** The current FAPI collector does not submit orders or change leverage. No strategy has passed the required after-cost, untouched out-of-sample and prospective Paper gates. Do not treat the first fresh snapshot as readiness to trade.
+
+### Next operational sequence
+
+1. Verify several consecutive five-minute FAPI runs and the full 20-minute rotation, then verify daily KV usage/retention remains within the documented free-tier budget.
+2. Keep the four other projects' schedules untouched. Design any Tabdeal-only orchestration as a reviewed, tested change using the existing Tabdeal slot; do not deploy an untested dispatcher.
+3. Restore a fresh Spot trade-tape/Paper cycle only after safe orchestration and source-to-deployed parity are demonstrated.
+4. Recheck account permissions, free collateral, fees, funding, minimums and product-specific order semantics through read-only endpoints. Never probe permissions with an order.
+5. Integrate macro/news context as a timestamped research input with source/latency/attribution controls; it must not directly authorize orders.
+6. Keep the system at WAIT / NO TRADE until strategy and execution gates pass.
+
+---
 
 ## 1. First instructions to the next agent
 
