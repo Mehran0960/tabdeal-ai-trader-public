@@ -9,6 +9,14 @@ Last audited: **2026-11-26**.
 
 Do not describe these as independent trading systems. Their reusable research and risk components are related and must remain traceable across repositories.
 
+## Shared macro/news intelligence (2026-12-10)
+
+The current Mofid and Tabdeal repositories are two venue adapters around one shared research problem. The canonical cross-asset intelligence Worker is maintained at [`Mehran0960/mofid-ai-trader/cloudflare/mofid-cross-asset-watch`](https://github.com/Mehran0960/mofid-ai-trader/tree/main/cloudflare/mofid-cross-asset-watch). Tabdeal's deployed FAPI Worker already consumes its read-only `/trading-context` through a Cloudflare service binding; the Tabdeal Shadow runtime passes that context into its dual-market research scan. Mofid's daily scanner now uses a separate fail-soft adapter to include the same context in its Paper report.
+
+The shared layer owns macro/news/global-asset context and descriptive event research. Each repository continues to own its own local prices, market microstructure, account access, fees, risk engine and exchange/broker order lifecycle. See [Shared market intelligence contract](SHARED-MARKET-INTELLIGENCE.md).
+
+AI event interpretation is a supplemental layer: an unavailable AI response is shown as unavailable but does not suppress otherwise fresh primary news, quotes or calendar context. No shared output can authorize a BUY/SELL or enable live trading.
+
 ## Verified byte-identical files
 
 The following paths were compared between the default main branches on 2026-11-26. Each listed file had the exact same Git blob SHA in both repositories at the time of audit; identical blob IDs mean byte-for-byte identical file contents.
