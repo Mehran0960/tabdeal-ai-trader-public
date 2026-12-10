@@ -1,0 +1,145 @@
+const MAX_CONTEXT_AGE_MS = 30 * 60_000;
+const MAX_FUTURE_SKEW_MS = 5 * 60_000;
+const MAX_EVENTS = 4;
+const MAX_CALENDAR_ITEMS = 6;
+
+const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const safeText = (value, max = 300) => typeof value === "string" ? value.trim().slice(0,max) : "";
+const validEpoch = value => Number.isSafeInteger(Number(value)) && Number(value) > 0
+  ? Number(value) : null;
+
+function unavailable(reason, nowMs) {
+  return {
+    schemaVersion:1,
+    service:"mofid-cross-asset-watch",
+    status:"UNAVAILABLE",
+    reason:safeText(reason,120) || "central_context_unavailable",
+    capturedAt:new Date(nowMs).toISOString(),
+    ageMs:null,
+    globalRegime:"UNCONFIRMED",
+    summaryFa:"",
+    events:[],
+    upcomingEvents:[],
+    researchOnly:true,
+    affectsTradeDirection:false,
+    orderAuthorized:false,
+    liveTradingEnabled:false
+  };
+}
+
+/**
+ * Converts the central macro hub payload into a compact, non-authoritative
+ * research annotation. It never returns a BUY/SELL instruction.
+ */
+export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now()} = {}) {
+  if (!Number.isSafeInteger(nowMs) || nowMs <= 0) {
+    throw new Error("tabdeal_central_context_clock_invalid");
+  }
+  if (!isRecord(payload) || payload.schema_version !== 1 ||
+      payload.service !== "mofid-cross-asset-watch" ||
+      !["RESEARCH_CONTEXT_READY","DEGRADED"].includes(payload.status) ||
+      !isRecord(payload.freshness) || !isRecord(payload.market_regime) ||
+      !isRecord(payload.decision_authority)) {
+    return unavailable("central_context_schema_rejected",nowMs);
+  }
+
+  const authority=payload.decision_authority;
+  const authoritySafe=authority.buy_sell_instruction == null &&
+    authority.order_authorized === false &&
+    authority.live_orders_enabled === false &&
+    authority.probability == null;
+  if (!authoritySafe) return unavailable("central_context_authority_rejected",nowMs);
+
+  const capturedAtMs=validEpoch(payload.as_of_ms) ??
+    (typeof payload.as_of==="string" ? Date.parse(payload.as_of) : null);
+  if (!Number.isSafeInteger(capturedAtMs) || capturedAtMs <= 0) {
+    return unavailable("central_context_timestamp_missing",nowMs);
+  }
+  const rawAgeMs=nowMs-capturedAtMs;
+  const clockSafe=rawAgeMs >= -MAX_FUTURE_SKEW_MS;
+  const ageMs=Math.max(0,rawAgeMs);
+  const checks=payload.freshness.quality_checks;
+  const allFresh=isRecord(checks) &&
+    ["monitor","quotes","news","ai","calendar"].every(key=>checks[key]===true);
+  const ready=payload.status==="RESEARCH_CONTEXT_READY" &&
+    clockSafe && ageMs<=MAX_CONTEXT_AGE_MS && allFresh;
+
+  const eventAnalysis=isRecord(payload.event_analysis) ? payload.event_analysis : {};
+  const sourceEvents=Array.isArray(eventAnalysis.events) ? eventAnalysis.events : [];
+  const events=sourceEvents.slice(0,MAX_EVENTS).filter(isRecord).map(event=>({
+    category:safeText(event.category,40) || "OTHER",
+    horizon:safeText(event.horizon,30) || "UNSPECIFIED",
+    headline:safeText(event.headline,240),
+    evidenceStatus:safeText(event.evidence_status,50) || "UNCONFIRMED",
+    impactStatus:safeText(event.impact_status,70) || "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED",
+    impacts:isRecord(event.impacts) ? {
+      gold:safeText(event.impacts.gold,20) || "UNCERTAIN",
+      oil:safeText(event.impacts.oil,20) || "UNCERTAIN",
+      usd:safeText(event.impacts.usd,20) || "UNCERTAIN",
+      riskAssets:safeText(event.impacts.risk_assets,20) || "UNCERTAIN",
+      crypto:safeText(event.impacts.crypto,20) || "UNCERTAIN"
+    } : null
+  })).filter(event=>event.headline);
+
+  const calendar=isRecord(payload.calendar) ? payload.calendar : {};
+  const upcoming=Array.isArray(calendar.upcoming_events) ? calendar.upcoming_events : [];
+  const upcomingEvents=upcoming.slice(0,MAX_CALENDAR_ITEMS).filter(isRecord).map(event=>({
+    name:safeText(event.event_name,180),
+    category:safeText(event.event_category,40) || "OTHER",
+    country:safeText(event.country_code,8),
+    scheduledDate:safeText(event.scheduled_date,20),
+    scheduledAtMs:validEpoch(event.scheduled_at_ms),
+    timeZone:safeText(event.time_zone,60),
+    timePrecision:safeText(event.time_precision,20) || "DATE_ONLY"
+  })).filter(event=>event.name && event.scheduledDate);
+
+  const market=payload.market_regime;
+  return {
+    schemaVersion:1,
+    service:"mofid-cross-asset-watch",
+    status:ready ? "RESEARCH_CONTEXT_READY" : "DEGRADED",
+    reason:ready ? null : !clockSafe ? "future_dated_context" :
+      ageMs>MAX_CONTEXT_AGE_MS ? "context_stale" :
+      !allFresh ? "central_quality_checks_not_all_fresh" : "central_context_degraded",
+    capturedAt:new Date(capturedAtMs).toISOString(),
+    ageMs,
+    globalRegime:ready ? safeText(market.direction,24) || "UNCONFIRMED" : "UNCONFIRMED",
+    regimeStatus:safeText(market.status,40) || "UNCONFIRMED",
+    summaryFa:safeText(eventAnalysis.summary_fa,700),
+    events,
+    upcomingEventCount:Math.max(0,Number(calendar.last_event_count)||0),
+    upcomingEvents,
+    calibrationStatus:"NOT_CALIBRATED",
+    researchOnly:true,
+    affectsTradeDirection:false,
+    orderAuthorized:false,
+    liveTradingEnabled:false
+  };
+}
+
+export async function fetchTabdealCentralTradingContext(serviceBinding, {
+  nowMs = Date.now(),
+  timeoutMs = 5_000
+} = {}) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 15_000) {
+    return unavailable("central_context_timeout_invalid",nowMs);
+  }
+  if (!serviceBinding || typeof serviceBinding.fetch !== "function") {
+    return unavailable("central_context_service_binding_missing",nowMs);
+  }
+  try {
+    const signal=globalThis.AbortSignal?.timeout
+      ? globalThis.AbortSignal.timeout(timeoutMs) : undefined;
+    const response=await serviceBinding.fetch(new Request(
+      "https://mofid-cross-asset-watch/trading-context",
+      {method:"GET",headers:{accept:"application/json"},...(signal ? {signal} : {})}
+    ));
+    if (!response?.ok) return unavailable("central_context_http_"+String(response?.status||"error"),nowMs);
+    let payload;
+    try { payload=await response.json(); }
+    catch { return unavailable("central_context_invalid_json",nowMs); }
+    return normalizeTabdealCentralTradingContext(payload,{nowMs});
+  } catch {
+    return unavailable("central_context_fetch_failed",nowMs);
+  }
+}
