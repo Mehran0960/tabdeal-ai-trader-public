@@ -184,3 +184,15 @@ test("opportunity summary separates gross forward markouts from costs and net re
   assert.equal(summary.recentSignals[0].markouts.fiveMinuteNetBps,-33);
   assert.equal(summary.recentSignals[0].markouts.sixtyMinuteGrossBps,null);
 });
+
+test("future shared macro context is rejected",()=>{
+  const nowMs=Date.parse("2026-12-10T04:55:00.000Z");
+  const result=normalizeTabdealMacroResearchContext({
+    status:"RESEARCH_CONTEXT_READY",capturedAt:new Date(nowMs+6*60_000).toISOString(),
+    globalRegime:"RISK_ON",researchOnly:true,affectsTradeDirection:false,
+    orderAuthorized:false,liveTradingEnabled:false
+  },{nowMs});
+  assert.equal(result.status,"UNAVAILABLE");
+  assert.equal(result.reason,"macro_timestamp_in_future");
+  assert.equal(result.globalRegime,"UNCONFIRMED");
+});
