@@ -318,8 +318,12 @@ test("scheduled event awaits collection and persists a first snapshot", async ()
   }
   assert.equal(FAPI_DATA.calls.puts.length,2);
   assert.ok(FAPI_DATA.values.has("fapi/latest"));
-  assert.equal(JSON.parse(FAPI_DATA.values.get("fapi/latest")).status,
-    "snapshot_complete_for_sampled_markets");
+  const pointer=JSON.parse(FAPI_DATA.values.get("fapi/latest"));
+  assert.equal(pointer.status,"snapshot_complete_for_sampled_markets");
+  assert.equal(pointer.macroContext.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(pointer.macroContext.affectsTradeDirection,false);
+  assert.equal(pointer.macroContext.orderAuthorized,false);
+  assert.equal(pointer.macroContext.liveTradingEnabled,false);
 });
 
 test("FAPI service incorporates sampled public aggressor flow and confirms only on consecutive cross-market samples", async () => {
