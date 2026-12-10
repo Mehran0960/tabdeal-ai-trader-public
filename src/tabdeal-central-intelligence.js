@@ -9,6 +9,56 @@ const safeText = (value, max = 300) => typeof value === "string" ? value.trim().
 const validEpoch = value => Number.isSafeInteger(Number(value)) && Number(value) > 0
   ? Number(value) : null;
 
+
+function normalizeHistoricalEventStudy(raw, nowMs) {
+  if (!isRecord(raw) || raw.schema_version !== 1) return null;
+  const generatedAtMs=validEpoch(raw.generated_at_ms);
+  if (generatedAtMs===null || generatedAtMs>nowMs+MAX_FUTURE_SKEW_MS) return null;
+  const ageMs=Math.max(0,nowMs-generatedAtMs);
+  if (ageMs>24*60*60_000) return null;
+  const groups=(Array.isArray(raw.groups)?raw.groups:[]).slice(0,20)
+    .filter(isRecord).map(group=>({
+      category:safeText(group.category,40)||"OTHER",
+      symbol:safeText(group.symbol,40),
+      horizonSessions:Math.max(1,Number(group.horizon_sessions)||1),
+      sampleCount:Math.max(0,Number(group.sample_count)||0),
+      meanReturnBps:Number.isFinite(Number(group.mean_return_bps))?Number(group.mean_return_bps):null,
+      medianReturnBps:Number.isFinite(Number(group.median_return_bps))?Number(group.median_return_bps):null,
+      positiveRatePct:Number.isFinite(Number(group.positive_rate_pct))?Number(group.positive_rate_pct):null,
+      p25ReturnBps:Number.isFinite(Number(group.p25_return_bps))?Number(group.p25_return_bps):null,
+      p75ReturnBps:Number.isFinite(Number(group.p75_return_bps))?Number(group.p75_return_bps):null,
+      corroboratedEventCount:Math.max(0,Number(group.corroborated_event_count)||0),
+      primaryOnlyEventCount:Math.max(0,Number(group.primary_only_event_count)||0),
+      sampleStatus:group.sample_status==="DESCRIPTIVE_ONLY"?"DESCRIPTIVE_ONLY":"INSUFFICIENT_SAMPLE"
+    })).filter(group=>group.symbol);
+  const recentEvents=(Array.isArray(raw.recent_events)?raw.recent_events:[]).slice(0,6)
+    .filter(isRecord).map(event=>({
+      category:safeText(event.category,40)||"OTHER",
+      eventAt:new Date(validEpoch(event.event_at_ms)||generatedAtMs).toISOString(),
+      headline:safeText(event.headline,180),
+      publisherCount:Math.max(0,Number(event.publisher_count)||0),
+      evidenceStatus:safeText(event.evidence_status,40)||"UNCONFIRMED",
+      marketSymbolsWithReturns:Math.max(0,Number(event.market_symbols_with_returns)||0)
+    })).filter(event=>event.headline);
+  return {
+    status:raw.status==="DESCRIPTIVE_READY"?"DESCRIPTIVE_READY":
+      raw.status==="UNAVAILABLE"?"UNAVAILABLE":"INSUFFICIENT_SAMPLE",
+    generatedAt:new Date(generatedAtMs).toISOString(),
+    ageMs,
+    lookbackDays:Math.max(0,Number(raw.lookback_days)||0),
+    headlineCount:Math.max(0,Number(raw.headline_count)||0),
+    eligibleEventCount:Math.max(0,Number(raw.eligible_event_count)||0),
+    independentlyCorroboratedEventCount:Math.max(0,Number(raw.independently_corroborated_event_count)||0),
+    marketObservationCount:Math.max(0,Number(raw.market_observation_count)||0),
+    minimumSampleSize:Math.max(2,Number(raw.minimum_sample_size)||20),
+    groups,recentEvents,
+    researchOnly:true,
+    affectsTradeDirection:false,
+    forecastAuthorized:false,
+    tradeAuthority:false
+  };
+}
+
 function unavailable(reason, nowMs) {
   return {
     schemaVersion:1,
@@ -21,6 +71,7 @@ function unavailable(reason, nowMs) {
     summaryFa:"",
     events:[],
     upcomingEvents:[],
+    historicalEventStudy:null,
     sourceHealth:[],
     sourceHealthSummary:{freshPrimary:0,freshAggregated:0,successful:0},
     researchOnly:true,
@@ -111,6 +162,7 @@ export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now
     freshAggregated:Math.max(0,Number(payload.freshness.fresh_aggregated_source_count)||0),
     successful:Math.max(0,Number(payload.freshness.successful_source_count)||0)
   };
+  const historicalEventStudy=normalizeHistoricalEventStudy(payload.historical_event_study,nowMs);
 
   const market=payload.market_regime;
   return {
@@ -128,6 +180,7 @@ export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now
     events,
     upcomingEventCount:Math.max(0,Number(calendar.last_event_count)||0),
     upcomingEvents,
+    historicalEventStudy,
     sourceHealth,
     sourceHealthSummary:sourceSummary,
     calibrationStatus:"NOT_CALIBRATED",
