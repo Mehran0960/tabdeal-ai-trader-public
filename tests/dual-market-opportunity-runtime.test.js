@@ -51,6 +51,29 @@ test("stale or authority-unsafe macro context is fail-closed and cannot set a re
   assert.equal(unsafe.liveTradingEnabled,false);
 });
 
+
+test("fresh degraded macro context remains available for research but cannot set market regime",()=>{
+  const nowMs=Date.parse("2026-12-10T05:10:00.000Z");
+  const result=normalizeTabdealMacroResearchContext({
+    status:"DEGRADED",capturedAt:new Date(nowMs-60_000).toISOString(),
+    globalRegime:"RISK_OFF",summaryFa:"Fresh event summary.",
+    events:[{category:"INFLATION",horizon:"DAYS",headline:"CPI release",
+      impacts:{gold:"UNCERTAIN",oil:"UNCERTAIN",usd:"BULLISH",riskAssets:"BEARISH",crypto:"UNCERTAIN"}}],
+    upcomingEvents:[{name:"PPI",category:"INFLATION",country:"US",scheduledDate:"2026-12-15",
+      scheduledAtMs:nowMs+5*86_400_000,timeZone:"America/New_York",timePrecision:"MINUTE"}],
+    sourceHealthSummary:{freshPrimary:5,freshAggregated:4,successful:9},
+    researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
+  },{nowMs});
+  assert.equal(result.status,"DEGRADED");
+  assert.equal(result.globalRegime,"UNCONFIRMED");
+  assert.equal(result.summaryFa,"Fresh event summary.");
+  assert.equal(result.events.length,1);
+  assert.equal(result.upcomingEvents.length,1);
+  assert.equal(result.affectsTradeDirection,false);
+  assert.equal(result.orderAuthorized,false);
+  assert.equal(result.liveTradingEnabled,false);
+});
+
 test("forward markout elapsed time starts at the actual observation timestamp",()=>{
   const signalAtMs=Date.UTC(2026,11,1,8,0,30);
   const target=signalAtMs+5*60_000;
