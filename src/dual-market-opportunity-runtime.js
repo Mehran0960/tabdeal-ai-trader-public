@@ -92,11 +92,11 @@ export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}
           symbol:String(group.symbol||"").slice(0,40),
           horizonSessions:Math.max(1,Number(group.horizonSessions)||1),
           sampleCount:Math.max(0,Number(group.sampleCount)||0),
-          meanReturnBps:Number.isFinite(Number(group.meanReturnBps))?Number(group.meanReturnBps):null,
-          medianReturnBps:Number.isFinite(Number(group.medianReturnBps))?Number(group.medianReturnBps):null,
-          positiveRatePct:Number.isFinite(Number(group.positiveRatePct))?Number(group.positiveRatePct):null,
-          p25ReturnBps:Number.isFinite(Number(group.p25ReturnBps))?Number(group.p25ReturnBps):null,
-          p75ReturnBps:Number.isFinite(Number(group.p75ReturnBps))?Number(group.p75ReturnBps):null,
+          meanReturnBps:group.meanReturnBps!=null&&Number.isFinite(Number(group.meanReturnBps))?Number(group.meanReturnBps):null,
+          medianReturnBps:group.medianReturnBps!=null&&Number.isFinite(Number(group.medianReturnBps))?Number(group.medianReturnBps):null,
+          positiveRatePct:group.positiveRatePct!=null&&Number.isFinite(Number(group.positiveRatePct))?Number(group.positiveRatePct):null,
+          p25ReturnBps:group.p25ReturnBps!=null&&Number.isFinite(Number(group.p25ReturnBps))?Number(group.p25ReturnBps):null,
+          p75ReturnBps:group.p75ReturnBps!=null&&Number.isFinite(Number(group.p75ReturnBps))?Number(group.p75ReturnBps):null,
           sampleStatus:group.sampleStatus==="DESCRIPTIVE_ONLY"?"DESCRIPTIVE_ONLY":"INSUFFICIENT_SAMPLE"
         })).filter(group=>group.symbol),
       recentEvents:(Array.isArray(historyRaw.recentEvents)?historyRaw.recentEvents:[]).slice(0,4)
