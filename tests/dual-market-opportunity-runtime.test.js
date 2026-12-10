@@ -50,6 +50,43 @@ test("shared macro context is attached only as a fresh research annotation",()=>
   assert.equal(result.liveTradingEnabled,false);
 });
 
+
+test("forwards sanitized Iranian reference prices into the final opportunity report without directional authority",()=>{
+  const nowMs=Date.parse("2026-12-10T05:05:00.000Z");
+  const source={
+    status:"RESEARCH_CONTEXT_READY",capturedAt:new Date(nowMs-60_000).toISOString(),
+    globalRegime:"RISK_OFF",researchOnly:true,affectsTradeDirection:false,
+    orderAuthorized:false,liveTradingEnabled:false,
+    localMarketReferences:{
+      provider:"Arzbin",status:"READY",capturedAt:new Date(nowMs-30_000).toISOString(),
+      ageMs:30_000,indicativeOnly:true,affectsTradeDirection:false,
+      fiat:[
+        {code:"USD",name:"US Dollar",buyToman:291000,sellToman:293000,change:"up",
+          canonicalUrl:"https://www.arzbin.com/currency/usd-to-toman"},
+        {code:"EUR",name:"Untrusted",buyToman:100,sellToman:101,change:"up",
+          canonicalUrl:"https://example.com/fx"}
+      ],
+      gold:[{code:"GOLD_GRAM",name:"Gold",buyToman:null,sellToman:26000000,
+        canonicalUrl:"https://www.arzbin.com/gold"}],
+      crypto:[{code:"USDT",name:"Tether",tomanPrice:298000,usdPrice:1,
+        change24hPct:0.2,change7dPct:0.1,isStale:false,updatedAt:"2026-12-10T05:04:00Z",
+        canonicalUrl:"https://www.arzbin.com/crypto"}]
+    }
+  };
+  const result=normalizeTabdealMacroResearchContext(source,{nowMs});
+  assert.equal(result.localMarketReferences.provider,"Arzbin");
+  assert.equal(result.localMarketReferences.status,"READY");
+  assert.equal(result.localMarketReferences.fiat.length,1);
+  assert.equal(result.localMarketReferences.fiat[0].sellToman,293000);
+  assert.equal(result.localMarketReferences.gold[0].buyToman,null);
+  assert.equal(result.localMarketReferences.crypto[0].code,"USDT");
+  assert.equal(result.localMarketReferences.indicativeOnly,true);
+  assert.equal(result.localMarketReferences.affectsTradeDirection,false);
+  assert.equal(result.affectsTradeDirection,false);
+  assert.equal(result.orderAuthorized,false);
+  assert.equal(result.liveTradingEnabled,false);
+});
+
 test("stale or authority-unsafe macro context is fail-closed and cannot set a regime",()=>{
   const nowMs=Date.parse("2026-12-10T04:55:00.000Z");
   const base={
