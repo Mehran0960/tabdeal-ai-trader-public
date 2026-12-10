@@ -1,4 +1,6 @@
 import {runTabdealFapiPublicProbe} from "./fapi-public.js";
+import {collectTabdealFapiBroadcastTrades} from "../../src/tabdeal-fapi-broadcast.js";
+import {TABDEAL_FAPI_FLOW_POLICY, buildTabdealFapiTradeFlowIntelligence} from "../../src/tabdeal-fapi-flow-intelligence.js";
 
 const RETENTION_SECONDS = 14 * 24 * 60 * 60;
 const SCAN_INTERVAL_MINUTES = 5;
@@ -35,7 +37,7 @@ function snapshotKey(report) {
   return SNAPSHOT_PREFIX + dateKey(millis) + "/" + String(millis).padStart(16, "0");
 }
 
-function latestPointer(report, key) {
+function latestPointer(report, key, tradeFlow = null, tradeFlowHistory = []) {
   return {
     capturedAt: report.capturedAt,
     snapshotKey: key,
@@ -49,6 +51,8 @@ function latestPointer(report, key) {
     rotationGroupCount: report.marketUniverse.rotationGroupCount,
     fullUniverseCycleMinutes: report.marketUniverse.approximateMinutesForFullUniverse,
     medianSpreadBps: finiteOrNull(report.bookSummary.medianSpreadBps),
+    ...(tradeFlow ? {tradeFlow} : {}),
+    tradeFlowHistory,
     liveTradingEnabled: false,
     ordersSubmitted: false,
     fundsMoved: false
@@ -60,7 +64,9 @@ export async function runTabdealFapiCollection(env, {
   fetchImpl = globalThis.fetch,
   maxDepthMarkets = MAX_DEPTH_MARKETS,
   rotationIntervalMinutes = SCAN_INTERVAL_MINUTES,
-  concurrency = 6
+  concurrency = 6,
+  broadcastCollector = null,
+  broadcastDurationMs = TABDEAL_FAPI_FLOW_POLICY.captureDurationMs
 } = {}) {
   const kv = env?.FAPI_DATA;
   if (!kv || typeof kv.put !== "function" || typeof kv.get !== "function" ||
@@ -84,8 +90,45 @@ export async function runTabdealFapiCollection(env, {
     concurrency
   });
 
+  let tradeFlow = null;
+  let tradeFlowHistory = [];
+  if (typeof broadcastCollector === "function") {
+    let previousPointer = null;
+    try { previousPointer = await kv.get(LATEST_KEY, "json"); } catch { previousPointer = null; }
+    const previousHistory = Array.isArray(previousPointer?.tradeFlowHistory) ? previousPointer.tradeFlowHistory : [];
+    try {
+      const capture = await broadcastCollector({
+        symbols: [...TABDEAL_FAPI_FLOW_POLICY.symbols],
+        durationMs: broadcastDurationMs,
+        connectionTimeoutMs: 10_000
+      });
+      tradeFlow = buildTabdealFapiTradeFlowIntelligence(capture, {
+        previousHistory,
+        generatedAtMs: Date.parse(capture?.endedAt) || Date.now()
+      });
+      tradeFlowHistory = tradeFlow.history;
+    } catch (error) {
+      tradeFlow = {
+        schemaVersion: 1,
+        engine: "TABDEAL_FAPI_PUBLIC_AGGRESSOR_FLOW",
+        generatedAt: new Date().toISOString(),
+        capturedAt: null,
+        status: "UNAVAILABLE",
+        direction: "NEUTRAL",
+        reason: safeCode(error),
+        confirmed: false,
+        consecutiveSamples: 0,
+        previousHistoryPreserved: previousHistory.length,
+        limitations: ["public_trade_flow_capture_failed", "no_trade_direction_is_inferred_from_order_book_depth", "signals_are_observation_only_and_are_not_trade_instructions"],
+        safety: {publicWebsocketOnly:true,privateEndpointsUsed:false,ordersSubmitted:false,fundsMoved:false,leverageChanged:false,liveTradingEnabled:false}
+      };
+      tradeFlowHistory = previousHistory.slice(-TABDEAL_FAPI_FLOW_POLICY.maximumHistoryRows);
+    }
+    report.tradeFlow = tradeFlow;
+  }
+
   const key = snapshotKey(report);
-  const pointer = latestPointer(report, key);
+  const pointer = latestPointer(report, key, tradeFlow, tradeFlowHistory);
   const snapshotValue = JSON.stringify(report);
   if (new TextEncoder().encode(snapshotValue).byteLength > 20 * 1024 * 1024) {
     throw new Error("tabdeal_fapi_snapshot_exceeds_safe_kv_size");
@@ -319,7 +362,10 @@ export default {
     const scheduledAt = Number(controller?.scheduledTime) || Date.now();
     console.log("[fapi-shadow] scheduled_start", new Date(scheduledAt).toISOString());
     try {
-      const result = await runTabdealFapiCollection(env, {nowMs: scheduledAt});
+      const result = await runTabdealFapiCollection(env, {
+        nowMs: scheduledAt,
+        broadcastCollector: env?.FAPI_BROADCAST_COLLECTOR ?? collectTabdealFapiBroadcastTrades
+      });
       console.log("[fapi-shadow] scheduled_complete", JSON.stringify({
         capturedAt: result.capturedAt,
         status: result.status,
@@ -327,6 +373,8 @@ export default {
         selectedForDepth: result.selectedForDepth,
         validBooks: result.validBooks,
         failedBooks: result.failedBooks,
+        tradeFlowStatus: result.tradeFlow?.status ?? "not_collected",
+        tradeFlowDirection: result.tradeFlow?.direction ?? "NEUTRAL",
         snapshotBytes: result.snapshotBytes
       }));
       return result;
@@ -359,13 +407,17 @@ export default {
         if (!constantTimeTokenMatch(env.FAPI_COLLECTOR_TOKEN, supplied)) {
           return json({error: "not_found"}, 404);
         }
-        const report = await runTabdealFapiCollection(env);
+        const report = await runTabdealFapiCollection(env, {
+          broadcastCollector: env?.FAPI_BROADCAST_COLLECTOR ?? collectTabdealFapiBroadcastTrades
+        });
         return json(report, report.status === "unavailable" ? 503 : 200);
       }
       // Private service-binding route. This Worker must remain without public ingress.
       if (url.pathname === "/internal/run-service") {
         if (request.method !== "POST") return json({error: "method_not_allowed"}, 405);
-        const report = await runTabdealFapiCollection(env);
+        const report = await runTabdealFapiCollection(env, {
+          broadcastCollector: env?.FAPI_BROADCAST_COLLECTOR ?? collectTabdealFapiBroadcastTrades
+        });
         return json(report, report.status === "unavailable" ? 503 : 200);
       }
       if (request.method !== "GET") return json({error: "method_not_allowed"}, 405);
