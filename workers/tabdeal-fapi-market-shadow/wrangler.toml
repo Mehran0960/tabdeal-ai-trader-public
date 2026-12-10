@@ -1,0 +1,16 @@
+name = "tabdeal-fapi-market-shadow"
+main = "index.js"
+compatibility_date = "2026-12-02"
+workers_dev = true
+
+# Preserve the existing production FAPI_DATA namespace.
+[[kv_namespaces]]
+binding = "FAPI_DATA"
+id = "3e09a0f4b26841fdac5e6e84e60dc3ae"
+
+# Internal Cloudflare service binding to the shared macro/news context.
+# This uses the existing Mofid Worker; it adds no Cron trigger or credential.
+[[services]]
+binding = "MACRO_INTELLIGENCE"
+service = "mofid-cross-asset-watch"
+environment = "production"
