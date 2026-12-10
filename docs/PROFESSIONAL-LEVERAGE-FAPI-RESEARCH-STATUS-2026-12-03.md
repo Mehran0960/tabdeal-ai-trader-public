@@ -188,3 +188,21 @@ A production snapshot at 03:40:12 UTC successfully collected 44 FAPI depth books
 The FAPI depth cap is therefore reduced from 44 to **38**. With 123 active markets and the eight core markets reserved, this still leaves 30 rotating slots, four rotation groups, and an approximately **20-minute** full-universe cycle at five-minute collection intervals. This saves six depth subrequests per run, leaving headroom for the six public Broadcast sockets and the read-only Mofid context binding.
 
 The existing orchestrator Cron (`* * * * *`, dispatching auxiliary services only on UTC minutes divisible by five), FAPI KV namespace and collector secret are unchanged. Orchestrator logs are also corrected to read the flat collector result fields and now include flow/context status, avoiding misleading null metrics. The new default-cap regression test verifies 38 selected markets, four rotation groups, 20-minute universe coverage, two KV writes, and no live execution.
+
+
+### Post-38-cap production verification — 2026-12-10 03:50:12 UTC
+
+The first five-minute production run after deploying the reduced cap completed successfully:
+- 123 active USDT FAPI markets observed.
+- 38 of 38 selected order books valid; zero failed books.
+- Four rotating groups; approximate full-universe cycle remains 20 minutes.
+- The Mofid Service Binding returned a context response; `macroContext=DEGRADED` and `globalRegime=UNCONFIRMED` because the hub's central freshness checks were not all passing. The prior subrequest-limit error did not recur.
+- Six Broadcast markets connected; two passed per-market flow eligibility, so cross-market breadth was insufficient and the aggregate stayed `MIXED_OR_INSUFFICIENT / NEUTRAL`.
+- Orchestrator logs now report the actual flat collector metrics (123 active, 38 selected, 38 valid, zero failed) plus flow and macro-context status.
+- FAPI live execution remains disabled; no orders were submitted and no funds or leverage were changed.
+
+### Exchange and conversion-route selection policy
+
+A larger count of direct asset-to-asset pairs is not, by itself, an exchange advantage. For any Spot conversion or rebalancing workflow, compare the full executable route from source asset to destination asset, including every intermediate leg, taker/maker fee, bid/ask spread, order-book depth at the user's ticket size, expected slippage, minimum order sizes, quote-asset conversion, and any withdrawal/network costs or delays. A two-leg route through USDT can be better or worse than a direct pair; only live all-in route cost decides.
+
+Professional-Leverage FAPI is a separate USDT-margined derivatives product, not a Spot conversion engine. Its exchange-selection criteria are account-available collateral, executable market depth, account-specific trading fees, funding, leverage/maintenance-margin rules, liquidation distance, and reliable protective-order lifecycle. No Tabdeal advantage over another exchange is assumed until those criteria are measured on comparable instruments and ticket sizes.
