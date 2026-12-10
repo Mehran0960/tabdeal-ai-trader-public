@@ -154,3 +154,28 @@ The zero-available-collateral discrepancy remains unexplained. Do not infer trad
 6. Only after all gates pass, conduct an independently reviewed, separately authorized tiny-notional live pilot. No live orders are allowed before that release.
 
 The older Spot authorization does not authorize professional-leverage FAPI orders or leverage changes.
+
+## Shared public trade-flow and macro-context rollout — 2026-12-10
+
+The public aggressor-flow and central-context integration was merged in [PR #288](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/288) (merge commit `b6c89c2`) and the sanitized service-binding diagnostic follow-up in [PR #289](https://github.com/Mehran0960/tabdeal-ai-trader-public/pull/289) (merge commit `53f516f`). The production FAPI Worker was uploaded at 03:29:57 UTC and refreshed with the diagnostic build at 03:35:09 UTC.
+
+### Public aggressor-flow observation
+
+- The existing `tabdeal-mvp-shadow` Worker keeps its one-minute Cron (`* * * * *`) and dispatches auxiliary market collectors only on UTC minutes divisible by five. No new Cron trigger was created; the FAPI Worker itself still has no Cron.
+- The FAPI Worker now samples the public `special_margin/broadcast` trade stream for six major USDT contracts for approximately 15 seconds during each five-minute collection.
+- A verified post-deploy capture at 03:35:12 UTC recorded 123 active USDT markets, 15 valid order books in that rotation slot, and six of six Broadcast connections.
+- The bounded trade sample contained 56 prints and approximately 10,584.19 USDT of observed quote turnover: 3,873.34 USDT reported buy-side versus 6,710.84 USDT reported sell-side. Only one of six markets passed the per-market evidence threshold (SOL_USDT); therefore the aggregate result was `MIXED_OR_INSUFFICIENT / NEUTRAL`, not a sell instruction.
+- Two consecutive neutral samples are currently in history. The flow engine is an observation-only filter, not a whale identifier: public prints do not reveal beneficial owners or prove that a large participant is institutional.
+- The history and flow summary reuse the existing two KV writes per FAPI collection; no additional KV write was introduced.
+
+### Shared Mofid macro/event context
+
+The FAPI Worker now uses an internal Cloudflare Service Binding named `MACRO_INTELLIGENCE` to read `GET /trading-context` from `mofid-cross-asset-watch`. The original `FAPI_COLLECTOR_TOKEN` secret and `FAPI_DATA` KV binding remain intact. The shared hub retains its existing 15-minute Cron and its AI/D1 bindings.
+
+The first verified FAPI snapshot after the binding rollout (03:35:12 UTC) successfully stored `macroContext`. Its status was `DEGRADED`, with `globalRegime=UNCONFIRMED`, because the latest central monitor run was still in progress and the available price rows were all marked as closed/last-known quotes. Event impacts remained explicitly uncalibrated hypotheses. The context has no trade authority: `affectsTradeDirection=false`, `orderAuthorized=false`, and `liveTradingEnabled=false`.
+
+The Mofid hub was subsequently tightened in [PR #37](https://github.com/Mehran0960/mofid-ai-trader/pull/37): at least 3 of the 15 monitored assets must have genuinely fresh quotes before the central context can be marked ready. The updated Mofid Worker was deployed at 03:38:45 UTC, its original `*/15 * * * *` Cron and AI/D1 bindings were preserved, and the post-merge read-only smoke workflow passed. The next FAPI collection is expected to apply this stricter freshness gate; do not promote a degraded context.
+
+### Current execution decision
+
+**RESEARCH / WAIT — no live FAPI order is authorized or submitted.** The public trade-flow sampler is operating and the shared context is connected, but neither is a live strategy. The zero-available-USDT-collateral discrepancy from the prior signed audit, account-specific fee schedule, funding costs, order minimums, per-symbol leverage, maintenance-margin/liquidation rules, and server-side protective-stop behaviour remain unresolved. Continue read-only/Paper work and preserve the live-execution block until every account, strategy, risk, and order-lifecycle gate is independently verified.
