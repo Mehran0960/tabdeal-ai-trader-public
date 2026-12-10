@@ -118,6 +118,17 @@ export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}
     ageMs,
     globalRegime:fresh?String(value.globalRegime||"UNCONFIRMED").slice(0,24):"UNCONFIRMED",
     summaryFa:recent?String(value.summaryFa||"").slice(0,600):"",
+    analysisStatus:String(value.analysisStatus||"NOT_AVAILABLE").slice(0,40),
+    analysisAvailable:value.analysisAvailable===true,
+    recentHeadlines:recent && Array.isArray(value.recentHeadlines)
+      ? value.recentHeadlines.slice(0,6).filter(isRecord).map(row=>({
+          title:String(row.title||"").slice(0,220),
+          source:String(row.source||"").slice(0,80),
+          url:String(row.url||"").slice(0,500),
+          publishedAtMs:Number.isSafeInteger(row.publishedAtMs)?row.publishedAtMs:null,
+          capturedAtMs:Number.isSafeInteger(row.capturedAtMs)?row.capturedAtMs:null
+        })).filter(row=>row.title)
+      : [],
     events:safeEventsForDisplay,
     upcomingEvents:recent?upcoming:[],
     historicalEventStudy,

@@ -21,7 +21,7 @@ Mofid retains its own Tehran-market catalogue, TSETMC/Mofid prices and breadth, 
 
 ## Existing connection
 
-The existing Cloudflare service binding from `tabdeal-fapi-market-shadow` to `mofid-cross-asset-watch` is the canonical macro-context route. The Tabdeal MVP Worker already reads the resulting FAPI snapshot and passes the normalized context into its dual-market research scan. Do not add a second Tabdeal macro-news collector or duplicate the primary feeds.
+The canonical macro-context route for Tabdeal's decision research is a direct read-only service binding from `tabdeal-mvp-shadow` to `mofid-cross-asset-watch`. The FAPI Worker retains its own service binding for independent FAPI market-data research, but the MVP no longer depends on the FAPI last-run snapshot to obtain macro/news/calendar context. This prevents a stale FAPI cache from making otherwise fresh shared research appear degraded. Do not add a second Tabdeal macro-news collector or duplicate the primary feeds.
 
 ## Authority and quality rules
 
@@ -37,7 +37,7 @@ The shared global regime may be displayed and used for hypothesis review, but it
 
 ## Operations
 
-- Use the common Worker and its existing 15-minute bounded schedule.
+- Use the common Worker and its existing 15-minute bounded schedule; Tabdeal reads its latest snapshot through the direct service binding only when the dual-market Paper research scan runs.
 - Keep the Tabdeal GitHub Actions automation pause intact; CI/manual checks remain separate from market collection and trading.
 - Keep API credentials in Cloudflare/GitHub secret storage only.
 - Do not persist private account information in the shared macro database.
