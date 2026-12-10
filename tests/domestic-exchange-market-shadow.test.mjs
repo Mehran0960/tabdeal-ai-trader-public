@@ -8,6 +8,7 @@ import {
   nobitexStatsKey,
   buildUniverseSnapshot,
   buildUniverseView,
+  DOMESTIC_UNIVERSE_CAPTURE_COOLDOWN_MS,
   selectCrossVenueBookCandidates,
   crossVenueBookSymbol,
   crossVenueBookUrl,
@@ -163,6 +164,10 @@ test("discovers active Bitpin, Nobitex and Tabdeal Spot markets with explicit qu
   assert.equal(tabdealEth[17],50000);
   assert.equal(tabdealEth[18],0.000001);
   assert.equal(tabdealEth[19],1);
+});
+
+test("domestic universe discovery is throttled separately from live cross-venue book sampling",()=>{
+  assert.equal(DOMESTIC_UNIVERSE_CAPTURE_COOLDOWN_MS,4*60*60_000);
 });
 
 test("universe view groups cross-listed assets without mixing USDT and Toman turnover",()=>{

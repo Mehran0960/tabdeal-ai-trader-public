@@ -449,7 +449,12 @@ async function captureOnce(env,trigger="cron") {
 }
 
 
-const UNIVERSE_CAPTURE_COOLDOWN_MS = 25 * 60_000;
+// Market listings and 24h turnover change much slower than live books. Keep
+// broad catalog discovery on a four-hour cadence; the separate cross-venue
+// sampler continues checking selected order books at its shorter cadence.
+// This keeps the account-wide free D1 write budget available for live candles.
+export const DOMESTIC_UNIVERSE_CAPTURE_COOLDOWN_MS = 4 * 60 * 60_000;
+const UNIVERSE_CAPTURE_COOLDOWN_MS = DOMESTIC_UNIVERSE_CAPTURE_COOLDOWN_MS;
 const UNIVERSE_RETENTION_DAYS = 30;
 const UNIVERSE_ENDPOINTS = Object.freeze({
   bitpinMarkets: "https://api.bitpin.org/api/v1/mkt/markets/",
