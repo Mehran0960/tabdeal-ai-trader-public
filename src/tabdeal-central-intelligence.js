@@ -59,6 +59,58 @@ function normalizeHistoricalEventStudy(raw, nowMs) {
   };
 }
 
+
+function positivePrice(value) {
+  const number=Number(value);
+  return Number.isFinite(number)&&number>0 ? number : null;
+}
+
+function normalizeLocalMarketReferences(raw, nowMs) {
+  if (!isRecord(raw)) return {
+    provider:"Arzbin",status:"UNAVAILABLE",capturedAt:null,ageMs:null,
+    indicativeOnly:true,affectsTradeDirection:false,fiat:[],gold:[],crypto:[]
+  };
+  const status=["READY","PARTIAL","STALE","UNAVAILABLE"].includes(raw.status)
+    ? raw.status : "UNAVAILABLE";
+  const capturedAtMs=validEpoch(raw.captured_at_ms);
+  const ageMs=capturedAtMs===null?null:Math.max(0,nowMs-capturedAtMs);
+  const safeUrl=value=>{
+    const url=safeText(value,500);
+    try {
+      const parsed=new URL(url);
+      return parsed.protocol==="https:"&&parsed.hostname==="www.arzbin.com" ? url : "";
+    } catch { return ""; }
+  };
+  const fiat=(Array.isArray(raw.fiat)?raw.fiat:[]).slice(0,8).filter(isRecord).map(row=>{
+    const code=safeText(row.code,12).toUpperCase();
+    const buy=positivePrice(row.buy_toman),sell=positivePrice(row.sell_toman),url=safeUrl(row.canonical_url);
+    return ["USD","EUR","AED","GBP","TRY"].includes(code)&&(buy||sell)&&url ? {
+      code,name:safeText(row.name,100),buyToman:buy,sellToman:sell,
+      change:safeText(row.change,20),canonicalUrl:url
+    } : null;
+  }).filter(Boolean);
+  const gold=(Array.isArray(raw.gold)?raw.gold:[]).slice(0,8).filter(isRecord).map(row=>{
+    const code=safeText(row.code,20).toUpperCase();
+    const buy=positivePrice(row.buy_toman),sell=positivePrice(row.sell_toman),url=safeUrl(row.canonical_url);
+    return ["EMAMI","AZADI","GOLD_GRAM","NIM","ROB"].includes(code)&&(buy||sell)&&url ? {
+      code,name:safeText(row.name,100),category:safeText(row.category,20),
+      buyToman:buy,sellToman:sell,change:safeText(row.change,20),canonicalUrl:url
+    } : null;
+  }).filter(Boolean);
+  const crypto=(Array.isArray(raw.crypto)?raw.crypto:[]).slice(0,8).filter(isRecord).map(row=>{
+    const code=safeText(row.code,12).toUpperCase();
+    const toman=positivePrice(row.toman_price),usd=positivePrice(row.usd_price),url=safeUrl(row.canonical_url);
+    return ["USDT","BTC","ETH","SOL","XRP","DOGE"].includes(code)&&(toman||usd)&&url ? {
+      code,name:safeText(row.name,80),tomanPrice:toman,usdPrice:usd,
+      change24hPct:Number.isFinite(Number(row.change_24h_pct))?Number(row.change_24h_pct):null,
+      change7dPct:Number.isFinite(Number(row.change_7d_pct))?Number(row.change_7d_pct):null,
+      isStale:row.is_stale===true,updatedAt:safeText(row.updated_at,40),canonicalUrl:url
+    } : null;
+  }).filter(Boolean);
+  return {provider:"Arzbin",status,capturedAt:capturedAtMs?new Date(capturedAtMs).toISOString():null,
+    ageMs,indicativeOnly:true,affectsTradeDirection:false,fiat,gold,crypto};
+}
+
 function unavailable(reason, nowMs) {
   return {
     schemaVersion:1,
