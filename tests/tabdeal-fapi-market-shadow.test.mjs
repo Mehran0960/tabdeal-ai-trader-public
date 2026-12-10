@@ -368,7 +368,8 @@ test("FAPI macro service binding is stored as research context but cannot alter 
   const stored=JSON.parse(FAPI_DATA.values.get(report.snapshotKey));
   assert.equal(pointer.macroContext.status,"RESEARCH_CONTEXT_READY");
   assert.equal(stored.macroContext.affectsTradeDirection,false);
-  assert.equal(stored.execution.ordersSubmitted,false);\n  assert.equal(pointer.liveTradingEnabled,false);
+  assert.equal(stored.execution.ordersSubmitted,false);
+  assert.equal(pointer.liveTradingEnabled,false);
 });
 
 test("degraded or rejected central context is attached as UNAVAILABLE without stopping market collection", async () => {
