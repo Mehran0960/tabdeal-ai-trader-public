@@ -2,6 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker, {runTabdealFapiCollection} from "../workers/tabdeal-fapi-market-shadow/index.js";
 
+function fakeBroadcastCapture(endedAt, direction = "BUY") {
+  const symbols = ["BTC_USDT","ETH_USDT","XRP_USDT","BNB_USDT","SOL_USDT","DOGE_USDT"];
+  return {endedAt,durationMs:15_000,requestedSymbols:symbols,
+    candles:symbols.map(symbol=>({symbol,open:"100",close:direction==="BUY"?"100.1":"99.9",quoteVolume:"200",reportedBuyQuoteVolume:direction==="BUY"?"120":"80",reportedSellQuoteVolume:direction==="BUY"?"80":"120",tradeCount:24})),
+    quality:{connectedSymbolCount:6,symbolsWithTrades:6,totalTradeCount:144}};
+}
 function makeKV() {
   const values = new Map();
   const calls = {puts: [], gets: [], lists: []};
@@ -280,7 +286,8 @@ test("scheduled event awaits collection and persists a first snapshot", async ()
   const originalFetch = globalThis.fetch;
   globalThis.fetch = fetchImpl;
   try {
-    await worker.scheduled({scheduledTime:1796234400000},{FAPI_DATA});
+    await worker.scheduled({scheduledTime:1796234400000},{FAPI_DATA,
+      FAPI_BROADCAST_COLLECTOR: async () => fakeBroadcastCapture("2026-12-02T00:00:15.000Z")});
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -290,6 +297,45 @@ test("scheduled event awaits collection and persists a first snapshot", async ()
     "snapshot_complete_for_sampled_markets");
 });
 
+test("FAPI service incorporates sampled public aggressor flow and confirms only on consecutive cross-market samples", async () => {
+  const FAPI_DATA=makeKV(); const {fetchImpl}=fakeFetch();
+  const firstAt=Date.parse("2026-12-02T00:00:00.000Z");
+  const first=await runTabdealFapiCollection({FAPI_DATA},{nowMs:firstAt,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    broadcastCollector:async()=>fakeBroadcastCapture(new Date(firstAt+15_000).toISOString())});
+  assert.equal(first.tradeFlow.status,"WATCH_BUY_PRESSURE");
+  assert.equal(first.tradeFlow.confirmed,false);
+  assert.equal(first.tradeFlow.direction,"BUY");
+  assert.equal(first.tradeFlow.markets.length,6);
+  assert.equal(first.kvWrites,2);
+  assert.equal(FAPI_DATA.calls.puts.length,2);
+  const secondAt=firstAt+5*60_000;
+  const second=await runTabdealFapiCollection({FAPI_DATA},{nowMs:secondAt,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    broadcastCollector:async()=>fakeBroadcastCapture(new Date(secondAt+15_000).toISOString())});
+  assert.equal(second.tradeFlow.status,"CONFIRMED_BUY_PRESSURE");
+  assert.equal(second.tradeFlow.confirmed,true);
+  assert.equal(second.tradeFlow.consecutiveSamples,2);
+  assert.equal(JSON.parse(FAPI_DATA.values.get("fapi/latest")).tradeFlowHistory.length,2);
+  const stored=JSON.parse(FAPI_DATA.values.get(second.snapshotKey));
+  assert.equal(stored.tradeFlow.status,"CONFIRMED_BUY_PRESSURE");
+  assert.equal(stored.tradeFlow.safety.liveTradingEnabled,false);
+  assert.equal(stored.tradeFlow.safety.ordersSubmitted,false);
+});
+
+test("FAPI broadcast failure is non-fatal and preserves flow history", async () => {
+  const FAPI_DATA=makeKV(); const {fetchImpl}=fakeFetch();
+  const firstAt=Date.parse("2026-12-02T00:00:00.000Z");
+  await runTabdealFapiCollection({FAPI_DATA},{nowMs:firstAt,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    broadcastCollector:async()=>fakeBroadcastCapture(new Date(firstAt+15_000).toISOString())});
+  const secondAt=firstAt+5*60_000;
+  const second=await runTabdealFapiCollection({FAPI_DATA},{nowMs:secondAt,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    broadcastCollector:async()=>{throw new Error("upstream_socket_unavailable");}});
+  assert.equal(second.tradeFlow.status,"UNAVAILABLE");
+  assert.equal(second.tradeFlow.direction,"NEUTRAL");
+  assert.equal(second.tradeFlow.previousHistoryPreserved,1);
+  assert.equal(second.tradeFlowHistory.length,1);
+  assert.equal(second.liveTradingEnabled,false);
+  assert.equal(second.ordersSubmitted,false);
+});
 test("health exposes a recent scheduled failure when no snapshot has succeeded", async () => {
   const FAPI_DATA=makeKV();
   FAPI_DATA.values.set("fapi/last-error",JSON.stringify({
