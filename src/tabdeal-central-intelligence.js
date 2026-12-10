@@ -2,6 +2,7 @@ const MAX_CONTEXT_AGE_MS = 30 * 60_000;
 const MAX_FUTURE_SKEW_MS = 5 * 60_000;
 const MAX_EVENTS = 4;
 const MAX_CALENDAR_ITEMS = 6;
+const MAX_SOURCE_ITEMS = 12;
 
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const safeText = (value, max = 300) => typeof value === "string" ? value.trim().slice(0,max) : "";
@@ -20,6 +21,8 @@ function unavailable(reason, nowMs) {
     summaryFa:"",
     events:[],
     upcomingEvents:[],
+    sourceHealth:[],
+    sourceHealthSummary:{freshPrimary:0,freshAggregated:0,successful:0},
     researchOnly:true,
     affectsTradeDirection:false,
     orderAuthorized:false,
@@ -60,7 +63,7 @@ export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now
   const ageMs=Math.max(0,rawAgeMs);
   const checks=payload.freshness.quality_checks;
   const allFresh=isRecord(checks) &&
-    ["monitor","quotes","news","ai","calendar"].every(key=>checks[key]===true);
+    ["monitor","quotes","news","ai","calendar","primary_sources"].every(key=>checks[key]===true);
   const ready=payload.status==="RESEARCH_CONTEXT_READY" &&
     clockSafe && ageMs<=MAX_CONTEXT_AGE_MS && allFresh;
 
@@ -93,6 +96,22 @@ export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now
     timePrecision:safeText(event.time_precision,20) || "DATE_ONLY"
   })).filter(event=>event.name && event.scheduledDate);
 
+  const sourceRows=Array.isArray(payload.source_health) ? payload.source_health : [];
+  const sourceHealth=sourceRows.slice(0,MAX_SOURCE_ITEMS).filter(isRecord).map(row=>({
+    sourceId:safeText(row.source_id,80),
+    sourceName:safeText(row.source_name,100),
+    tier:safeText(row.tier,20) || "AGGREGATED",
+    category:safeText(row.category,40) || "OTHER",
+    lastSuccessAt:validEpoch(row.last_success_ms) ? new Date(Number(row.last_success_ms)).toISOString() : null,
+    acceptedItems:Math.max(0,Number(row.last_accepted_count)||0),
+    errorCode:safeText(row.error_code,80) || null
+  }));
+  const sourceSummary={
+    freshPrimary:Math.max(0,Number(payload.freshness.fresh_primary_source_count)||0),
+    freshAggregated:Math.max(0,Number(payload.freshness.fresh_aggregated_source_count)||0),
+    successful:Math.max(0,Number(payload.freshness.successful_source_count)||0)
+  };
+
   const market=payload.market_regime;
   return {
     schemaVersion:1,
@@ -109,6 +128,8 @@ export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now
     events,
     upcomingEventCount:Math.max(0,Number(calendar.last_event_count)||0),
     upcomingEvents,
+    sourceHealth,
+    sourceHealthSummary:sourceSummary,
     calibrationStatus:"NOT_CALIBRATED",
     researchOnly:true,
     affectsTradeDirection:false,
