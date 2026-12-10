@@ -139,7 +139,14 @@ export async function fetchTabdealCentralTradingContext(serviceBinding, {
     try { payload=await response.json(); }
     catch { return unavailable("central_context_invalid_json",nowMs); }
     return normalizeTabdealCentralTradingContext(payload,{nowMs});
-  } catch {
-    return unavailable("central_context_fetch_failed",nowMs);
+  } catch (error) {
+    const diagnostic = String(error?.name || "Error") + "_" +
+      String(error?.message || "fetch_failed");
+    const code = diagnostic
+      .replace(/https?:\/\/\S+/gi, "url")
+      .replace(/[^a-z0-9]+/gi, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 100) || "unknown";
+    return unavailable("central_context_fetch_failed_" + code,nowMs);
   }
 }
