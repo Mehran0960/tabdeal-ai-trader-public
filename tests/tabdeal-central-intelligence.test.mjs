@@ -91,6 +91,7 @@ test("missing binding and network errors are fail-soft",async()=>{
   assert.equal(missing.orderAuthorized,false);
   const failed=await fetchTabdealCentralTradingContext({fetch:async()=>{throw new Error("network_down");}},{nowMs});
   assert.equal(failed.status,"UNAVAILABLE");
+  assert.match(failed.reason,/central_context_fetch_failed_error_network_down/);
   assert.equal(failed.liveTradingEnabled,false);
 });
 
