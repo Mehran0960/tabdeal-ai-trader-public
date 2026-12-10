@@ -143,4 +143,30 @@ test("FAPI Worker imports the shared-context reader but still records no trade a
   assert.match(source,/tradeFlowDirection: result\.tradeFlow/);
   assert.match(source,/liveTradingEnabled: false/);
 });
-console.log("Tabdeal central intelligence tests: 6 groups passed");
+test("AI interpretation is optional when primary research context is fresh",()=>{
+  const result=normalizeTabdealCentralTradingContext(payload({
+    freshness:{
+      successful_source_count:10,fresh_primary_source_count:7,fresh_aggregated_source_count:0,
+      ai_analysis_status:"INVALID_OUTPUT",
+      quality_checks:{monitor:true,quotes:true,news:true,ai:false,calendar:true,primary_sources:true}
+    },
+    event_analysis:null,
+    recent_headlines:[{
+      title:"Central bank policy update",
+      source:"Federal Reserve",
+      url:"https://www.federalreserve.gov/newsevents/test.htm",
+      published_at_ms:nowMs-30_000,
+      captured_at_ms:nowMs-20_000
+    }]
+  }),{nowMs});
+  assert.equal(result.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(result.globalRegime,"RISK_ON");
+  assert.equal(result.analysisAvailable,false);
+  assert.equal(result.analysisStatus,"INVALID_OUTPUT");
+  assert.equal(result.events.length,0);
+  assert.equal(result.recentHeadlines.length,1);
+  assert.equal(result.recentHeadlines[0].source,"Federal Reserve");
+  assert.equal(result.orderAuthorized,false);
+  assert.equal(result.liveTradingEnabled,false);
+});
+console.log("Tabdeal central intelligence tests: 7 groups passed");

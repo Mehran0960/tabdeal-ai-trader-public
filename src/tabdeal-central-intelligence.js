@@ -69,7 +69,10 @@ function unavailable(reason, nowMs) {
     ageMs:null,
     globalRegime:"UNCONFIRMED",
     summaryFa:"",
+    analysisStatus:"UNAVAILABLE",
+    analysisAvailable:false,
     events:[],
+    recentHeadlines:[],
     upcomingEvents:[],
     historicalEventStudy:null,
     sourceHealth:[],
@@ -114,7 +117,10 @@ export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now
   const ageMs=Math.max(0,rawAgeMs);
   const checks=payload.freshness.quality_checks;
   const allFresh=isRecord(checks) &&
-    ["monitor","quotes","news","ai","calendar","primary_sources"].every(key=>checks[key]===true);
+    ["monitor","quotes","news","calendar","primary_sources"].every(key=>checks[key]===true);
+  const analysisStatus=safeText(payload.freshness.ai_analysis_status,40) ||
+    (checks?.ai===true ? "OK" : "NOT_AVAILABLE");
+  const analysisAvailable=checks?.ai===true && isRecord(payload.event_analysis);
   const ready=payload.status==="RESEARCH_CONTEXT_READY" &&
     clockSafe && ageMs<=MAX_CONTEXT_AGE_MS && allFresh;
 
@@ -163,6 +169,14 @@ export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now
     successful:Math.max(0,Number(payload.freshness.successful_source_count)||0)
   };
   const historicalEventStudy=normalizeHistoricalEventStudy(payload.historical_event_study,nowMs);
+  const recentHeadlines=(Array.isArray(payload.recent_headlines)?payload.recent_headlines:[])
+    .slice(0,6).filter(isRecord).map(row=>({
+      title:safeText(row.title,220),
+      source:safeText(row.source,80),
+      url:safeText(row.url,500),
+      publishedAtMs:validEpoch(row.published_at_ms),
+      capturedAtMs:validEpoch(row.captured_at_ms)
+    })).filter(row=>row.title);
 
   const market=payload.market_regime;
   return {
@@ -176,8 +190,11 @@ export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now
     ageMs,
     globalRegime:ready ? safeText(market.direction,24) || "UNCONFIRMED" : "UNCONFIRMED",
     regimeStatus:safeText(market.status,40) || "UNCONFIRMED",
-    summaryFa:safeText(eventAnalysis.summary_fa,700),
-    events,
+    summaryFa:analysisAvailable ? safeText(eventAnalysis.summary_fa,700) : "",
+    analysisStatus,
+    analysisAvailable,
+    events:analysisAvailable ? events : [],
+    recentHeadlines,
     upcomingEventCount:Math.max(0,Number(calendar.last_event_count)||0),
     upcomingEvents,
     historicalEventStudy,
