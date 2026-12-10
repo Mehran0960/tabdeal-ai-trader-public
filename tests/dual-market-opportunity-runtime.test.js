@@ -21,6 +21,16 @@ test("shared macro context is attached only as a fresh research annotation",()=>
       impacts:{gold:"BULLISH",oil:"UNCERTAIN",usd:"BEARISH",riskAssets:"BEARISH",crypto:"BEARISH"}}],
     upcomingEvents:[{name:"CPI",category:"INFLATION",country:"US",scheduledDate:"2026-12-11",
       scheduledAtMs:nowMs+86_400_000,timeZone:"America/New_York",timePrecision:"MINUTE"}],
+    historicalEventStudy:{
+      status:"INSUFFICIENT_SAMPLE",generatedAt:new Date(nowMs-60_000).toISOString(),
+      lookbackDays:180,eligibleEventCount:2,independentlyCorroboratedEventCount:1,
+      marketObservationCount:12,minimumSampleSize:20,
+      groups:[{category:"ENERGY",symbol:"CL=F",horizonSessions:1,sampleCount:2,
+        meanReturnBps:12,medianReturnBps:8,positiveRatePct:50,
+        p25ReturnBps:-5,p75ReturnBps:20,sampleStatus:"INSUFFICIENT_SAMPLE"}],
+      recentEvents:[],researchOnly:true,affectsTradeDirection:false,
+      forecastAuthorized:false,tradeAuthority:false
+    },
     sourceHealthSummary:{freshPrimary:4,freshAggregated:3,successful:7},
     researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
   };
@@ -28,6 +38,9 @@ test("shared macro context is attached only as a fresh research annotation",()=>
   assert.equal(result.status,"RESEARCH_CONTEXT_READY");
   assert.equal(result.globalRegime,"RISK_OFF");
   assert.equal(result.events.length,1);
+  assert.equal(result.historicalEventStudy.status,"INSUFFICIENT_SAMPLE");
+  assert.equal(result.historicalEventStudy.groups[0].sampleCount,2);
+  assert.equal(result.historicalEventStudy.tradeAuthority,false);
   assert.equal(result.sourceHealthSummary.freshPrimary,4);
   assert.equal(result.affectsTradeDirection,false);
   assert.equal(result.orderAuthorized,false);
