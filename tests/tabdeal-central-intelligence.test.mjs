@@ -10,7 +10,8 @@ function payload(overrides={}) {
   return {
     schema_version:1,service:"mofid-cross-asset-watch",status:"RESEARCH_CONTEXT_READY",
     as_of_ms:nowMs-60_000,as_of:new Date(nowMs-60_000).toISOString(),
-    freshness:{quality_checks:{monitor:true,quotes:true,news:true,ai:true,calendar:true}},
+    freshness:{successful_source_count:3,fresh_primary_source_count:2,fresh_aggregated_source_count:1,
+      quality_checks:{monitor:true,quotes:true,news:true,ai:true,calendar:true,primary_sources:true}},
     market_regime:{status:"RESEARCH_CONTEXT_ONLY",direction:"RISK_ON"},
     event_analysis:{summary_fa:"research only",events:[{
       category:"MONETARY_POLICY",horizon:"DAYS",headline:"Policy update",
@@ -36,6 +37,9 @@ test("normalizes fresh shared macro context into a read-only research annotation
   assert.equal(result.events.length,1);
   assert.equal(result.events[0].impactStatus,"HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED");
   assert.equal(result.upcomingEvents.length,1);
+  assert.equal(result.sourceHealth.length,3);
+  assert.equal(result.sourceHealthSummary.freshPrimary,2);
+  assert.equal(result.sourceHealthSummary.freshAggregated,1);
   assert.equal(result.researchOnly,true);
   assert.equal(result.affectsTradeDirection,false);
   assert.equal(result.orderAuthorized,false);
@@ -49,7 +53,7 @@ test("stale, incomplete and future-dated inputs are degraded and cannot steer di
   assert.equal(stale.status,"DEGRADED");
   assert.equal(stale.globalRegime,"UNCONFIRMED");
   const incomplete=normalizeTabdealCentralTradingContext(payload({
-    freshness:{quality_checks:{monitor:true,quotes:false,news:true,ai:true,calendar:true}}
+    freshness:{quality_checks:{monitor:true,quotes:false,news:true,ai:true,calendar:true,primary_sources:false}}
   }),{nowMs});
   assert.equal(incomplete.status,"DEGRADED");
   assert.equal(incomplete.globalRegime,"UNCONFIRMED");
@@ -59,6 +63,21 @@ test("stale, incomplete and future-dated inputs are degraded and cannot steer di
   assert.equal(future.status,"DEGRADED");
   assert.equal(future.reason,"future_dated_context");
   assert.equal(future.globalRegime,"UNCONFIRMED");
+});
+
+
+test("insufficient primary-source coverage degrades otherwise complete macro context",()=>{
+  const result=normalizeTabdealCentralTradingContext(payload({
+    freshness:{
+      successful_source_count:1,fresh_primary_source_count:1,fresh_aggregated_source_count:0,
+      quality_checks:{monitor:true,quotes:true,news:true,ai:true,calendar:true,primary_sources:false}
+    },
+    source_health:[{source_id:"news",tier:"AGGREGATED",last_success_ms:nowMs-30_000}]
+  }),{nowMs});
+  assert.equal(result.status,"DEGRADED");
+  assert.equal(result.globalRegime,"UNCONFIRMED");
+  assert.equal(result.sourceHealthSummary.freshPrimary,1);
+  assert.equal(result.orderAuthorized,false);
 });
 
 test("rejects central payloads that try to grant an order or directional instruction",()=>{
