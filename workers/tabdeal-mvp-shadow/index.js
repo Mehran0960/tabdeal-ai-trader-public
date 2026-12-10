@@ -228,6 +228,43 @@ function errorCode(error, fallback) {
   return /^[a-z0-9_]+$/.test(message) ? message : fallback;
 }
 
+async function readTabdealSharedMacroContext(env, nowMs = Date.now()) {
+  const unavailable = reason => ({
+    status:"UNAVAILABLE",reason,capturedAt:null,ageMs:null,
+    globalRegime:"UNCONFIRMED",summaryFa:"",events:[],upcomingEvents:[],
+    sourceHealthSummary:{freshPrimary:0,freshAggregated:0,successful:0},
+    researchOnly:true,affectsTradeDirection:false,
+    orderAuthorized:false,liveTradingEnabled:false
+  });
+  const binding=env?.FAPI_MARKET_SHADOW;
+  if(typeof binding?.fetch!=="function")return unavailable("fapi_service_binding_missing");
+  try{
+    const response=await binding.fetch(new Request("https://fapi.internal/health",{
+      method:"GET",headers:{accept:"application/json"}
+    }));
+    if(!response?.ok)return unavailable("fapi_health_http_"+String(response.status||"unknown"));
+    const health=await response.json();
+    const context=health?.lastRun?.macroContext;
+    if(!isRecord(context))return unavailable("fapi_macro_context_not_published");
+    const capturedAtMs=Date.parse(String(context.capturedAt||""));
+    const ageMs=Number.isFinite(capturedAtMs)?nowMs-capturedAtMs:null;
+    const authoritySafe=context.researchOnly===true&&
+      context.affectsTradeDirection===false&&context.orderAuthorized===false&&
+      context.liveTradingEnabled===false;
+    if(!authoritySafe)return unavailable("fapi_macro_context_authority_rejected");
+    if(!Number.isFinite(ageMs)||ageMs< -5*60_000)return unavailable("fapi_macro_context_timestamp_invalid");
+    return {
+      ...context,
+      ageMs:Math.max(0,ageMs),
+      status:ageMs>30*60_000?"DEGRADED":context.status,
+      globalRegime:ageMs>30*60_000?"UNCONFIRMED":context.globalRegime
+    };
+  }catch(error){
+    return unavailable(errorCode(error,"fapi_macro_context_read_failed"));
+  }
+}
+
+
 export function evaluateTabdealMvpShadow({
   krakenOhlc,
   tabdealExchangeInfo,
@@ -3268,8 +3305,10 @@ export default {
     // remains a separate research workflow and never creates executable fills.
     if (shouldRunTabdealPaperBot(event)) {
       try {
+        const sharedMacroContext=await readTabdealSharedMacroContext(env,Date.now());
         const dualMarket = await runTabdealDualMarketOpportunityScan(env, {
-          symbols: [...new Set([...activeSymbols, ...TABDEAL_IRT_PAPER_WATCHLIST])]
+          symbols: [...new Set([...activeSymbols, ...TABDEAL_IRT_PAPER_WATCHLIST])],
+          macroContext:sharedMacroContext
         });
         console.info("TABDEAL_DUAL_MARKET_OPPORTUNITY_SCAN " + JSON.stringify({
           status: dualMarket.status,
@@ -3278,6 +3317,10 @@ export default {
           paperEligibleCount: dualMarket.paperEligibleCount,
           signalRowsInserted: dualMarket.signalRowsInserted,
           forwardMarkoutsUpdated: dualMarket.forwardMarkoutsUpdated,
+          macroContextStatus:dualMarket.report?.sharedMacroContext?.status||"UNAVAILABLE",
+          macroRegime:dualMarket.report?.sharedMacroContext?.globalRegime||"UNCONFIRMED",
+          macroContextAgeMs:dualMarket.report?.sharedMacroContext?.ageMs??null,
+          macroSourceHealth:dualMarket.report?.sharedMacroContext?.sourceHealthSummary||null,
           liveTradingEnabled: false,
           exchangeOrdersCreated: 0,
           fundsMoved: false
