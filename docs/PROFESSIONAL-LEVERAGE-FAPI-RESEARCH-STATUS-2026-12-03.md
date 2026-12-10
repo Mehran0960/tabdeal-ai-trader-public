@@ -179,3 +179,12 @@ The Mofid hub was subsequently tightened in [PR #37](https://github.com/Mehran09
 ### Current execution decision
 
 **RESEARCH / WAIT — no live FAPI order is authorized or submitted.** The public trade-flow sampler is operating and the shared context is connected, but neither is a live strategy. The zero-available-USDT-collateral discrepancy from the prior signed audit, account-specific fee schedule, funding costs, order minimums, per-symbol leverage, maintenance-margin/liquidation rules, and server-side protective-stop behaviour remain unresolved. Continue read-only/Paper work and preserve the live-execution block until every account, strategy, risk, and order-lifecycle gate is independently verified.
+
+
+### Worker subrequest-budget adjustment — 2026-12-10 03:41 UTC
+
+A production snapshot at 03:40:12 UTC successfully collected 44 FAPI depth books but the additional Mofid Service Binding request was rejected by Cloudflare with `Too many subrequests by single Worker invocation`. This is a per-invocation resource limit, not a Mofid endpoint or authentication failure. A previous 15-book rotation successfully read the shared context.
+
+The FAPI depth cap is therefore reduced from 44 to **38**. With 123 active markets and the eight core markets reserved, this still leaves 30 rotating slots, four rotation groups, and an approximately **20-minute** full-universe cycle at five-minute collection intervals. This saves six depth subrequests per run, leaving headroom for the six public Broadcast sockets and the read-only Mofid context binding.
+
+The existing orchestrator Cron (`* * * * *`, dispatching auxiliary services only on UTC minutes divisible by five), FAPI KV namespace and collector secret are unchanged. Orchestrator logs are also corrected to read the flat collector result fields and now include flow/context status, avoiding misleading null metrics. The new default-cap regression test verifies 38 selected markets, four rotation groups, 20-minute universe coverage, two KV writes, and no live execution.
