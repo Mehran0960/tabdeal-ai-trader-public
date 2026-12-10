@@ -47,8 +47,14 @@ test("dispatch calls both private services and registers waitUntil", async () =>
         calls.push({service: "fapi", method: request.method, url: request.url});
         return new Response(JSON.stringify({
           capturedAt: new Date(at(25)).toISOString(),
-          marketUniverse: {activeMarketCount: 123},
-          bookSummary: {validBooks: 44, unavailableOrInvalidBooks: 0}
+          activeMarketCount: 123,
+          selectedForDepth: 38,
+          validBooks: 38,
+          failedBooks: 0,
+          tradeFlow: {status:"MIXED_OR_INSUFFICIENT",direction:"NEUTRAL"},
+          macroContext: {status:"DEGRADED",globalRegime:"UNCONFIRMED"},
+          liveTradingEnabled: false,
+          ordersSubmitted: false
         }), {status: 200, headers: {"content-type": "application/json"}});
       }
     },
@@ -60,6 +66,9 @@ test("dispatch calls both private services and registers waitUntil", async () =>
     }
   };
   const ctx = {waitUntil(promise) { waited = promise; }};
+  const originalInfo = console.info;
+  const capturedLogs = [];
+  console.info = (...args) => capturedLogs.push(args);
   const result = dispatchTabdealAuxiliaryCollectors(
     {scheduledTime: at(25)}, env, ctx, at(25)
   );
@@ -67,7 +76,22 @@ test("dispatch calls both private services and registers waitUntil", async () =>
   assert.equal(result.status, "scheduled");
   assert.equal(result.taskCount, 2);
   assert.ok(waited);
-  await waited;
+  try {
+    await waited;
+  } finally {
+    console.info = originalInfo;
+  }
+  const fapiLog = capturedLogs.find(args => args[0] === "TABDEAL_FAPI_AUXILIARY_COLLECTOR");
+  assert.ok(fapiLog);
+  const fapiMetrics = JSON.parse(fapiLog[1]);
+  assert.equal(fapiMetrics.activeMarketCount,123);
+  assert.equal(fapiMetrics.selectedForDepth,38);
+  assert.equal(fapiMetrics.validBooks,38);
+  assert.equal(fapiMetrics.failedBooks,0);
+  assert.equal(fapiMetrics.tradeFlowStatus,"MIXED_OR_INSUFFICIENT");
+  assert.equal(fapiMetrics.tradeFlowDirection,"NEUTRAL");
+  assert.equal(fapiMetrics.macroContextStatus,"DEGRADED");
+  assert.equal(fapiMetrics.macroRegime,"UNCONFIRMED");
   assert.deepEqual(calls.map(x => [x.service, x.method]), [
     ["fapi", "POST"],
     ["domestic", "GET"]
