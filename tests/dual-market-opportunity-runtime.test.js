@@ -3,8 +3,53 @@ import assert from "node:assert/strict";
 import {
   calculateDualMarketForwardMarkout,
   getJson,
-  readTabdealDualMarketOpportunitySummary
+  readTabdealDualMarketOpportunitySummary,
+  normalizeTabdealMacroResearchContext
 } from "../src/dual-market-opportunity-runtime.js";
+
+
+test("shared macro context is attached only as a fresh research annotation",()=>{
+  const nowMs=Date.parse("2026-12-10T04:55:00.000Z");
+  const source={
+    status:"RESEARCH_CONTEXT_READY",
+    capturedAt:new Date(nowMs-60_000).toISOString(),
+    globalRegime:"RISK_OFF",
+    summaryFa:"بانک مرکزی نرخ سیاستی را تغییر داد.",
+    events:[{category:"MONETARY_POLICY",horizon:"DAYS",headline:"Policy decision",
+      evidenceStatus:"MULTI_PUBLISHER_CORROBORATED",
+      impactStatus:"HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED",
+      impacts:{gold:"BULLISH",oil:"UNCERTAIN",usd:"BEARISH",riskAssets:"BEARISH",crypto:"BEARISH"}}],
+    upcomingEvents:[{name:"CPI",category:"INFLATION",country:"US",scheduledDate:"2026-12-11",
+      scheduledAtMs:nowMs+86_400_000,timeZone:"America/New_York",timePrecision:"MINUTE"}],
+    sourceHealthSummary:{freshPrimary:4,freshAggregated:3,successful:7},
+    researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
+  };
+  const result=normalizeTabdealMacroResearchContext(source,{nowMs});
+  assert.equal(result.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(result.globalRegime,"RISK_OFF");
+  assert.equal(result.events.length,1);
+  assert.equal(result.sourceHealthSummary.freshPrimary,4);
+  assert.equal(result.affectsTradeDirection,false);
+  assert.equal(result.orderAuthorized,false);
+  assert.equal(result.liveTradingEnabled,false);
+});
+
+test("stale or authority-unsafe macro context is fail-closed and cannot set a regime",()=>{
+  const nowMs=Date.parse("2026-12-10T04:55:00.000Z");
+  const base={
+    status:"RESEARCH_CONTEXT_READY",capturedAt:new Date(nowMs-31*60_000).toISOString(),
+    globalRegime:"RISK_ON",events:[{headline:"Old event"}],
+    researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
+  };
+  const stale=normalizeTabdealMacroResearchContext(base,{nowMs});
+  assert.equal(stale.status,"DEGRADED");
+  assert.equal(stale.globalRegime,"UNCONFIRMED");
+  assert.equal(stale.events.length,0);
+  const unsafe=normalizeTabdealMacroResearchContext({...base,orderAuthorized:true},{nowMs});
+  assert.equal(unsafe.status,"UNAVAILABLE");
+  assert.equal(unsafe.orderAuthorized,false);
+  assert.equal(unsafe.liveTradingEnabled,false);
+});
 
 test("forward markout elapsed time starts at the actual observation timestamp",()=>{
   const signalAtMs=Date.UTC(2026,11,1,8,0,30);
