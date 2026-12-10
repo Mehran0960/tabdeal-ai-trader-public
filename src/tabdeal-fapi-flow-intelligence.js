@@ -100,9 +100,9 @@ export function buildTabdealFapiTradeFlowIntelligence(captureReport, {
   const eligibleMarkets = markets.filter(row => row.eligible);
   const buyBreadth = eligibleMarkets.filter(row => row.direction === "BUY").length;
   const sellBreadth = eligibleMarkets.filter(row => row.direction === "SELL").length;
-  const totalQuote = eligibleMarkets.reduce((sum, row) => sum + row.totalQuoteTurnoverUsdt, 0);
-  const buyQuote = eligibleMarkets.reduce((sum, row) => sum + row.reportedBuyQuoteUsdt, 0);
-  const sellQuote = eligibleMarkets.reduce((sum, row) => sum + row.reportedSellQuoteUsdt, 0);
+  const totalQuote = markets.reduce((sum, row) => sum + row.totalQuoteTurnoverUsdt, 0);
+  const buyQuote = markets.reduce((sum, row) => sum + row.reportedBuyQuoteUsdt, 0);
+  const sellQuote = markets.reduce((sum, row) => sum + row.reportedSellQuoteUsdt, 0);
   const directionalQuote = buyQuote + sellQuote;
   const aggregateDelta = directionalQuote > 0 ? (buyQuote - sellQuote) / directionalQuote : 0;
   const sideCoverage = totalQuote > 0 ? directionalQuote / totalQuote : 0;
