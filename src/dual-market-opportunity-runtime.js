@@ -19,6 +19,70 @@ const MARKOUT_HORIZONS=Object.freeze([
 
 function isRecord(value){return value!==null&&typeof value==="object"&&!Array.isArray(value);}
 function fail(code){throw new Error(code);}
+export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}) {
+  const unavailable=(reason)=>({
+    status:"UNAVAILABLE",reason,capturedAt:null,ageMs:null,
+    globalRegime:"UNCONFIRMED",summaryFa:"",events:[],upcomingEvents:[],
+    sourceHealthSummary:{freshPrimary:0,freshAggregated:0,successful:0},
+    researchOnly:true,affectsTradeDirection:false,
+    orderAuthorized:false,liveTradingEnabled:false
+  });
+  if(!Number.isSafeInteger(nowMs)||nowMs<=0)return unavailable("invalid_clock");
+  if(!isRecord(value))return unavailable("missing_shared_context");
+  const safeAuthority=value.researchOnly===true&&
+    value.affectsTradeDirection===false&&value.orderAuthorized===false&&
+    value.liveTradingEnabled===false;
+  if(!safeAuthority)return unavailable("macro_authority_contract_rejected");
+  const capturedAtMs=Date.parse(String(value.capturedAt||""));
+  if(!Number.isSafeInteger(capturedAtMs)||capturedAtMs<=0)return unavailable("macro_timestamp_missing");
+  const rawAgeMs=nowMs-capturedAtMs;
+  if(rawAgeMs < -5*60_000)return unavailable("macro_timestamp_in_future");
+  const ageMs=Math.max(0,rawAgeMs);
+  const fresh=ageMs<=30*60_000&&value.status==="RESEARCH_CONTEXT_READY";
+  const safeEvents=Array.isArray(value.events)?value.events.slice(0,3).filter(isRecord).map(event=>({
+    category:String(event.category||"OTHER").slice(0,40),
+    horizon:String(event.horizon||"UNSPECIFIED").slice(0,24),
+    headline:String(event.headline||"").slice(0,220),
+    evidenceStatus:String(event.evidenceStatus||"UNCONFIRMED").slice(0,60),
+    impactStatus:String(event.impactStatus||"HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED").slice(0,80),
+    impacts:isRecord(event.impacts)?{
+      gold:String(event.impacts.gold||"UNCERTAIN").slice(0,20),
+      oil:String(event.impacts.oil||"UNCERTAIN").slice(0,20),
+      usd:String(event.impacts.usd||"UNCERTAIN").slice(0,20),
+      riskAssets:String(event.impacts.riskAssets||"UNCERTAIN").slice(0,20),
+      crypto:String(event.impacts.crypto||"UNCERTAIN").slice(0,20)
+    }:null
+  })).filter(event=>event.headline):[];
+  const safeEventsForDisplay=fresh?safeEvents:[];
+  const upcoming=Array.isArray(value.upcomingEvents)?value.upcomingEvents.slice(0,3).filter(isRecord).map(event=>({
+    name:String(event.name||"").slice(0,140),
+    category:String(event.category||"OTHER").slice(0,40),
+    country:String(event.country||"").slice(0,8),
+    scheduledDate:String(event.scheduledDate||"").slice(0,20),
+    scheduledAtMs:Number.isSafeInteger(event.scheduledAtMs)?event.scheduledAtMs:null,
+    timeZone:String(event.timeZone||"").slice(0,60),
+    timePrecision:String(event.timePrecision||"DATE_ONLY").slice(0,20)
+  })).filter(event=>event.name&&event.scheduledDate):[];
+  const sourceSummary=isRecord(value.sourceHealthSummary)?{
+    freshPrimary:Math.max(0,Number(value.sourceHealthSummary.freshPrimary)||0),
+    freshAggregated:Math.max(0,Number(value.sourceHealthSummary.freshAggregated)||0),
+    successful:Math.max(0,Number(value.sourceHealthSummary.successful)||0)
+  }:{freshPrimary:0,freshAggregated:0,successful:0};
+  return {
+    status:fresh?"RESEARCH_CONTEXT_READY":"DEGRADED",
+    reason:fresh?null:(ageMs>30*60_000?"macro_context_stale":"macro_context_not_ready"),
+    capturedAt:new Date(capturedAtMs).toISOString(),
+    ageMs,
+    globalRegime:fresh?String(value.globalRegime||"UNCONFIRMED").slice(0,24):"UNCONFIRMED",
+    summaryFa:fresh?String(value.summaryFa||"").slice(0,600):"",
+    events:safeEventsForDisplay,
+    upcomingEvents:fresh?upcoming:[],
+    sourceHealthSummary:sourceSummary,
+    researchOnly:true,affectsTradeDirection:false,
+    orderAuthorized:false,liveTradingEnabled:false
+  };
+}
+
 function normalizeSymbols(values){
   if(!Array.isArray(values)) return [];
   return [...new Set(values.map(value=>String(value??"").trim().toUpperCase())
@@ -162,7 +226,7 @@ async function updateForwardMarkouts(env,symbol,minuteBars,nowMs){
 }
 
 export async function runTabdealDualMarketOpportunityScan(env,{
-  symbols=[],nowMs=Date.now(),fetchImpl=fetch
+  symbols=[],nowMs=Date.now(),fetchImpl=fetch,macroContext=null
 }={}){
   const suppliedSymbols=normalizeSymbols(symbols);
   const killSwitchActive=String(env?.TABDEAL_DUAL_MARKET_KILL_SWITCH??"").trim().toLowerCase()==="true";
@@ -212,6 +276,7 @@ export async function runTabdealDualMarketOpportunityScan(env,{
     markets,marketDataBySymbol,usdtIrtBook:null,
     usdtIrtBookReceivedAtMs:null,nowMs:scanAtMs
   });
+  report.sharedMacroContext=normalizeTabdealMacroResearchContext(macroContext,{nowMs:scanAtMs});
   report.scanCadenceMinutes=5;
   report.killSwitchActive=killSwitchActive;
   report.execution.killSwitchActive=killSwitchActive;
