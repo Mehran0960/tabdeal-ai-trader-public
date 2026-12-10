@@ -24,6 +24,11 @@ function payload(overrides={}) {
       scheduled_date:"2026-12-10",scheduled_at_ms:nowMs+3_600_000,
       time_zone:"America/New_York",time_precision:"MINUTE"
     }]},
+    source_health:[
+      {source_id:"fed",source_name:"Federal Reserve",tier:"PRIMARY",category:"MONETARY_POLICY",last_success_ms:nowMs-30_000,last_accepted_count:2},
+      {source_id:"bls",source_name:"BLS",tier:"PRIMARY",category:"GROWTH",last_success_ms:nowMs-30_000,last_accepted_count:1},
+      {source_id:"news",source_name:"Global macro",tier:"AGGREGATED",category:"OTHER",last_success_ms:nowMs-30_000,last_accepted_count:3}
+    ],
     decision_authority:{buy_sell_instruction:null,order_authorized:false,
       live_orders_enabled:false,probability:null},
     ...overrides

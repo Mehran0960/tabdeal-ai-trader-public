@@ -38,7 +38,8 @@ export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}
   const rawAgeMs=nowMs-capturedAtMs;
   if(rawAgeMs < -5*60_000)return unavailable("macro_timestamp_in_future");
   const ageMs=Math.max(0,rawAgeMs);
-  const fresh=ageMs<=30*60_000&&value.status==="RESEARCH_CONTEXT_READY";
+  const recent=ageMs<=30*60_000;
+  const fresh=recent&&value.status==="RESEARCH_CONTEXT_READY";
   const safeEvents=Array.isArray(value.events)?value.events.slice(0,3).filter(isRecord).map(event=>({
     category:String(event.category||"OTHER").slice(0,40),
     horizon:String(event.horizon||"UNSPECIFIED").slice(0,24),
@@ -53,7 +54,8 @@ export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}
       crypto:String(event.impacts.crypto||"UNCERTAIN").slice(0,20)
     }:null
   })).filter(event=>event.headline):[];
-  const safeEventsForDisplay=fresh?safeEvents:[];
+  // Fresh, degraded context may still inform research; it never sets a regime or grants execution.
+  const safeEventsForDisplay=recent?safeEvents:[];
   const upcoming=Array.isArray(value.upcomingEvents)?value.upcomingEvents.slice(0,3).filter(isRecord).map(event=>({
     name:String(event.name||"").slice(0,140),
     category:String(event.category||"OTHER").slice(0,40),
@@ -74,9 +76,9 @@ export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}
     capturedAt:new Date(capturedAtMs).toISOString(),
     ageMs,
     globalRegime:fresh?String(value.globalRegime||"UNCONFIRMED").slice(0,24):"UNCONFIRMED",
-    summaryFa:fresh?String(value.summaryFa||"").slice(0,600):"",
+    summaryFa:recent?String(value.summaryFa||"").slice(0,600):"",
     events:safeEventsForDisplay,
-    upcomingEvents:fresh?upcoming:[],
+    upcomingEvents:recent?upcoming:[],
     sourceHealthSummary:sourceSummary,
     researchOnly:true,affectsTradeDirection:false,
     orderAuthorized:false,liveTradingEnabled:false
