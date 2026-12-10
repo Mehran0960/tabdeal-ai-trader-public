@@ -2,6 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker, {runTabdealFapiCollection} from "../workers/tabdeal-fapi-market-shadow/index.js";
 
+function fakeBroadcastCapture(endedAt, direction = "BUY") {
+  const symbols = ["BTC_USDT","ETH_USDT","XRP_USDT","BNB_USDT","SOL_USDT","DOGE_USDT"];
+  return {endedAt,durationMs:15_000,requestedSymbols:symbols,
+    candles:symbols.map(symbol=>({symbol,open:"100",close:direction==="BUY"?"100.1":"99.9",quoteVolume:"200",reportedBuyQuoteVolume:direction==="BUY"?"120":"80",reportedSellQuoteVolume:direction==="BUY"?"80":"120",tradeCount:24})),
+    quality:{connectedSymbolCount:6,symbolsWithTrades:6,totalTradeCount:144}};
+}
+function fakeMacroContext(status = "RESEARCH_CONTEXT_READY") {
+  return {schemaVersion:1,service:"mofid-cross-asset-watch",status,
+    capturedAt:"2026-12-10T03:30:00.000Z",ageMs:60_000,
+    globalRegime:status==="RESEARCH_CONTEXT_READY"?"RISK_ON":"UNCONFIRMED",
+    researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false};
+}
 function makeKV() {
   const values = new Map();
   const calls = {puts: [], gets: [], lists: []};
@@ -280,16 +292,125 @@ test("scheduled event awaits collection and persists a first snapshot", async ()
   const originalFetch = globalThis.fetch;
   globalThis.fetch = fetchImpl;
   try {
-    await worker.scheduled({scheduledTime:1796234400000},{FAPI_DATA});
+    await worker.scheduled({scheduledTime:1796234400000},{
+      FAPI_DATA,
+      FAPI_BROADCAST_COLLECTOR: async () => fakeBroadcastCapture("2026-12-02T00:00:15.000Z"),
+      MACRO_INTELLIGENCE: {
+        fetch: async request => {
+          assert.equal(request.method,"GET");
+          assert.equal(new URL(request.url).pathname,"/trading-context");
+          return Response.json({
+            schema_version:1,service:"mofid-cross-asset-watch",
+            status:"RESEARCH_CONTEXT_READY",
+            as_of_ms:1796234400000,
+            as_of:new Date(1796234400000).toISOString(),
+            freshness:{quality_checks:{monitor:true,quotes:true,news:true,ai:true,calendar:true}},
+            market_regime:{status:"RESEARCH_CONTEXT_ONLY",direction:"RISK_ON"},
+            event_analysis:{summary_fa:"research only",events:[]},
+            calendar:{last_event_count:0,upcoming_events:[]},
+            decision_authority:{buy_sell_instruction:null,order_authorized:false,live_orders_enabled:false,probability:null}
+          });
+        }
+      }
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
   assert.equal(FAPI_DATA.calls.puts.length,2);
   assert.ok(FAPI_DATA.values.has("fapi/latest"));
-  assert.equal(JSON.parse(FAPI_DATA.values.get("fapi/latest")).status,
-    "snapshot_complete_for_sampled_markets");
+  const pointer=JSON.parse(FAPI_DATA.values.get("fapi/latest"));
+  assert.equal(pointer.status,"snapshot_complete_for_sampled_markets");
+  assert.equal(pointer.macroContext.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(pointer.macroContext.affectsTradeDirection,false);
+  assert.equal(pointer.macroContext.orderAuthorized,false);
+  assert.equal(pointer.macroContext.liveTradingEnabled,false);
 });
 
+test("FAPI service incorporates sampled public aggressor flow and confirms only on consecutive cross-market samples", async () => {
+  const FAPI_DATA=makeKV(); const {fetchImpl}=fakeFetch();
+  const firstAt=Date.parse("2026-12-02T00:00:00.000Z");
+  const first=await runTabdealFapiCollection({FAPI_DATA},{nowMs:firstAt,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    broadcastCollector:async()=>fakeBroadcastCapture(new Date(firstAt+15_000).toISOString())});
+  assert.equal(first.tradeFlow.status,"WATCH_BUY_PRESSURE");
+  assert.equal(first.tradeFlow.confirmed,false);
+  assert.equal(first.tradeFlow.direction,"BUY");
+  assert.equal(first.tradeFlow.markets.length,6);
+  assert.equal(first.kvWrites,2);
+  assert.equal(FAPI_DATA.calls.puts.length,2);
+  const secondAt=firstAt+5*60_000;
+  const second=await runTabdealFapiCollection({FAPI_DATA},{nowMs:secondAt,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    broadcastCollector:async()=>fakeBroadcastCapture(new Date(secondAt+15_000).toISOString())});
+  assert.equal(second.tradeFlow.status,"CONFIRMED_BUY_PRESSURE");
+  assert.equal(second.tradeFlow.confirmed,true);
+  assert.equal(second.tradeFlow.consecutiveSamples,2);
+  assert.equal(JSON.parse(FAPI_DATA.values.get("fapi/latest")).tradeFlowHistory.length,2);
+  const stored=JSON.parse(FAPI_DATA.values.get(second.snapshotKey));
+  assert.equal(stored.tradeFlow.status,"CONFIRMED_BUY_PRESSURE");
+  assert.equal(stored.tradeFlow.safety.liveTradingEnabled,false);
+  assert.equal(stored.tradeFlow.safety.ordersSubmitted,false);
+});
+
+test("FAPI macro service binding is stored as research context but cannot alter aggressor flow or authorize orders", async () => {
+  const FAPI_DATA=makeKV(); const {fetchImpl}=fakeFetch();
+  const nowMs=Date.parse("2026-12-02T00:00:00.000Z");
+  const macro=fakeMacroContext();
+  const report=await runTabdealFapiCollection({FAPI_DATA},{nowMs,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    broadcastCollector:async()=>fakeBroadcastCapture(new Date(nowMs+15_000).toISOString()),
+    macroContextProvider:async()=>macro});
+  assert.equal(report.macroContext.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(report.macroContext.globalRegime,"RISK_ON");
+  assert.equal(report.macroContext.affectsTradeDirection,false);
+  assert.equal(report.macroContext.orderAuthorized,false);
+  assert.equal(report.macroContext.liveTradingEnabled,false);
+  assert.equal(report.tradeFlow.direction,"BUY");
+  assert.equal(report.tradeFlow.confirmed,false);
+  const pointer=JSON.parse(FAPI_DATA.values.get("fapi/latest"));
+  const stored=JSON.parse(FAPI_DATA.values.get(report.snapshotKey));
+  assert.equal(pointer.macroContext.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(stored.macroContext.affectsTradeDirection,false);
+  assert.equal(stored.execution.ordersSubmitted,false);
+  assert.equal(pointer.liveTradingEnabled,false);
+});
+
+test("degraded or rejected central context is attached as UNAVAILABLE without stopping market collection", async () => {
+  const FAPI_DATA=makeKV(); const {fetchImpl}=fakeFetch();
+  const nowMs=Date.parse("2026-12-02T00:00:00.000Z");
+  const report=await runTabdealFapiCollection({FAPI_DATA},{nowMs,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    macroContextProvider:async()=>({schemaVersion:1,service:"mofid-cross-asset-watch",status:"RESEARCH_CONTEXT_READY",
+      researchOnly:true,affectsTradeDirection:true,orderAuthorized:true,liveTradingEnabled:false})});
+  assert.equal(report.status,"snapshot_complete_for_sampled_markets");
+  assert.equal(report.macroContext.status,"UNAVAILABLE");
+  assert.equal(report.macroContext.globalRegime,"UNCONFIRMED");
+  assert.equal(report.macroContext.orderAuthorized,false);
+  assert.equal(report.ordersSubmitted,false);
+  assert.equal(FAPI_DATA.calls.puts.length,2);
+});
+
+test("macro provider outage does not break FAPI snapshot collection", async () => {
+  const FAPI_DATA=makeKV(); const {fetchImpl}=fakeFetch();
+  const nowMs=Date.parse("2026-12-02T00:00:00.000Z");
+  const report=await runTabdealFapiCollection({FAPI_DATA},{nowMs,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    macroContextProvider:async()=>{throw new Error("hub_temporarily_unavailable");}});
+  assert.equal(report.status,"snapshot_complete_for_sampled_markets");
+  assert.equal(report.macroContext.status,"UNAVAILABLE");
+  assert.equal(report.macroContext.liveTradingEnabled,false);
+  assert.equal(report.ordersSubmitted,false);
+});
+test("FAPI broadcast failure is non-fatal and preserves flow history", async () => {
+  const FAPI_DATA=makeKV(); const {fetchImpl}=fakeFetch();
+  const firstAt=Date.parse("2026-12-02T00:00:00.000Z");
+  await runTabdealFapiCollection({FAPI_DATA},{nowMs:firstAt,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    broadcastCollector:async()=>fakeBroadcastCapture(new Date(firstAt+15_000).toISOString())});
+  const secondAt=firstAt+5*60_000;
+  const second=await runTabdealFapiCollection({FAPI_DATA},{nowMs:secondAt,fetchImpl,maxDepthMarkets:44,concurrency:2,
+    broadcastCollector:async()=>{throw new Error("upstream_socket_unavailable");}});
+  assert.equal(second.tradeFlow.status,"UNAVAILABLE");
+  assert.equal(second.tradeFlow.direction,"NEUTRAL");
+  assert.equal(second.tradeFlow.previousHistoryPreserved,1);
+  assert.equal(second.tradeFlowHistory.length,1);
+  assert.equal(second.liveTradingEnabled,false);
+  assert.equal(second.ordersSubmitted,false);
+});
 test("health exposes a recent scheduled failure when no snapshot has succeeded", async () => {
   const FAPI_DATA=makeKV();
   FAPI_DATA.values.set("fapi/last-error",JSON.stringify({

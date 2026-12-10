@@ -1,4 +1,3 @@
-import {createHash} from "node:crypto";
 
 export const TABDEAL_FAPI_BROADCAST_WS_URL =
   "wss://api1.tabdeal.org/special_margin/broadcast/";
@@ -13,6 +12,12 @@ const MAX_TRADES_PER_SYMBOL = 50_000;
 
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+async function sha256Hex(value) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function normalizeSymbol(value) {
@@ -265,6 +270,8 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
         makerBaseVolume: "0",
         reportedBuyBaseVolume: "0",
         reportedSellBaseVolume: "0",
+        reportedBuyQuoteVolume: "0",
+        reportedSellQuoteVolume: "0",
         tradeCount: 0,
         firstTradeId: trade.id,
         lastTradeId: trade.id,
@@ -284,8 +291,10 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
     bar.quoteVolume = addPositiveDecimals(bar.quoteVolume, trade.quoteQty);
     if (trade.reportedSide === "BUY") {
       bar.reportedBuyBaseVolume = addPositiveDecimals(bar.reportedBuyBaseVolume, trade.qty);
+      bar.reportedBuyQuoteVolume = addPositiveDecimals(bar.reportedBuyQuoteVolume, trade.quoteQty);
     } else if (trade.reportedSide === "SELL") {
       bar.reportedSellBaseVolume = addPositiveDecimals(bar.reportedSellBaseVolume, trade.qty);
+      bar.reportedSellQuoteVolume = addPositiveDecimals(bar.reportedSellQuoteVolume, trade.quoteQty);
     }
     if (trade.buyer === true && trade.maker === false) {
       bar.takerBuyBaseVolume = addPositiveDecimals(bar.takerBuyBaseVolume, trade.qty);
@@ -317,7 +326,9 @@ export function aggregateTabdealFapiTrades(trades, {intervalMs = 60_000} = {}) {
       takerSellBaseVolume: normalizePositiveDecimal(bar.takerSellBaseVolume),
       makerBaseVolume: normalizePositiveDecimal(bar.makerBaseVolume),
       reportedBuyBaseVolume: normalizePositiveDecimal(bar.reportedBuyBaseVolume),
-      reportedSellBaseVolume: normalizePositiveDecimal(bar.reportedSellBaseVolume)
+      reportedSellBaseVolume: normalizePositiveDecimal(bar.reportedSellBaseVolume),
+      reportedBuyQuoteVolume: normalizePositiveDecimal(bar.reportedBuyQuoteVolume),
+      reportedSellQuoteVolume: normalizePositiveDecimal(bar.reportedSellQuoteVolume)
     }));
 }
 
@@ -529,7 +540,7 @@ export async function collectTabdealFapiBroadcastTrades({
     firstCandle: candles[0]?.openTime ?? null,
     lastCandle: candles.at(-1)?.openTime ?? null
   };
-  const captureId = createHash("sha256").update(JSON.stringify(captureMaterial)).digest("hex");
+  const captureId = await sha256Hex(JSON.stringify(captureMaterial));
   const connectedSymbolCount = markets.filter(row => row.connected && row.subscriptionSent).length;
   const symbolsWithTrades = markets.filter(row => row.tradeCount > 0).length;
   const totalTradeCount = markets.reduce((sum, row) => sum + row.tradeCount, 0);
