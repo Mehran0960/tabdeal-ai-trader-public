@@ -49,6 +49,7 @@ import {
 
 import {assessTabdealMicroCapitalFeasibility} from "../../src/tabdeal-capital-feasibility.js";
 import {dispatchTabdealAuxiliaryCollectors} from "../../src/tabdeal-runtime-orchestration.js";
+import {fetchTabdealCentralTradingContext} from "../../src/tabdeal-central-intelligence.js";
 
 const KRAKEN_OHLC = "https://api.kraken.com/0/public/OHLC";
 const TABDEAL_API = "https://api1.tabdeal.org/r/api/v1";
@@ -229,39 +230,10 @@ function errorCode(error, fallback) {
 }
 
 async function readTabdealSharedMacroContext(env, nowMs = Date.now()) {
-  const unavailable = reason => ({
-    status:"UNAVAILABLE",reason,capturedAt:null,ageMs:null,
-    globalRegime:"UNCONFIRMED",summaryFa:"",events:[],upcomingEvents:[],
-    sourceHealthSummary:{freshPrimary:0,freshAggregated:0,successful:0},
-    researchOnly:true,affectsTradeDirection:false,
-    orderAuthorized:false,liveTradingEnabled:false
-  });
-  const binding=env?.FAPI_MARKET_SHADOW;
-  if(typeof binding?.fetch!=="function")return unavailable("fapi_service_binding_missing");
-  try{
-    const response=await binding.fetch(new Request("https://fapi.internal/health",{
-      method:"GET",headers:{accept:"application/json"}
-    }));
-    if(!response?.ok)return unavailable("fapi_health_http_"+String(response.status||"unknown"));
-    const health=await response.json();
-    const context=health?.lastRun?.macroContext;
-    if(!isRecord(context))return unavailable("fapi_macro_context_not_published");
-    const capturedAtMs=Date.parse(String(context.capturedAt||""));
-    const ageMs=Number.isFinite(capturedAtMs)?nowMs-capturedAtMs:null;
-    const authoritySafe=context.researchOnly===true&&
-      context.affectsTradeDirection===false&&context.orderAuthorized===false&&
-      context.liveTradingEnabled===false;
-    if(!authoritySafe)return unavailable("fapi_macro_context_authority_rejected");
-    if(!Number.isFinite(ageMs)||ageMs< -5*60_000)return unavailable("fapi_macro_context_timestamp_invalid");
-    return {
-      ...context,
-      ageMs:Math.max(0,ageMs),
-      status:ageMs>30*60_000?"DEGRADED":context.status,
-      globalRegime:ageMs>30*60_000?"UNCONFIRMED":context.globalRegime
-    };
-  }catch(error){
-    return unavailable(errorCode(error,"fapi_macro_context_read_failed"));
-  }
+  // Read the canonical cross-asset context directly. The FAPI service remains
+  // a separate venue-data adapter and is not a cache or authority for macro/news.
+  const binding=env?.MACRO_INTELLIGENCE;
+  return fetchTabdealCentralTradingContext(binding,{nowMs,timeoutMs:5_000});
 }
 
 
