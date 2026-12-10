@@ -19,11 +19,65 @@ const MARKOUT_HORIZONS=Object.freeze([
 
 function isRecord(value){return value!==null&&typeof value==="object"&&!Array.isArray(value);}
 function fail(code){throw new Error(code);}
+
+function normalizeIndicativeLocalMarketReferences(value,{nowMs}={}) {
+  const unavailable={
+    provider:"Arzbin",status:"UNAVAILABLE",capturedAt:null,ageMs:null,
+    indicativeOnly:true,affectsTradeDirection:false,fiat:[],gold:[],crypto:[]
+  };
+  if(!isRecord(value)||value.provider!=="Arzbin"||
+     value.indicativeOnly!==true||value.affectsTradeDirection!==false||
+     !Number.isSafeInteger(nowMs)||nowMs<=0)return unavailable;
+  const capturedAtMs=Date.parse(String(value.capturedAt||""));
+  if(!Number.isSafeInteger(capturedAtMs)||capturedAtMs<=0||capturedAtMs>nowMs+5*60_000)return unavailable;
+  const ageMs=Math.max(0,nowMs-capturedAtMs);
+  const inputStatus=["READY","PARTIAL","STALE","UNAVAILABLE"].includes(value.status)?value.status:"UNAVAILABLE";
+  const status=ageMs>2*60*60_000&&inputStatus!=="UNAVAILABLE"?"STALE":inputStatus;
+  const safeUrl=raw=>{
+    try {
+      const url=new URL(String(raw||""));
+      return url.protocol==="https:"&&url.hostname==="www.arzbin.com"?url.href:null;
+    } catch { return null; }
+  };
+  const price=raw=>{
+    const number=Number(raw);
+    return Number.isFinite(number)&&number>0?number:null;
+  };
+  const rows=(raw,allowed,mapper)=>(Array.isArray(raw)?raw:[]).slice(0,8)
+    .filter(isRecord).map(row=>{
+      const code=String(row.code||"").trim().toUpperCase();
+      const canonicalUrl=safeUrl(row.canonicalUrl);
+      if(!allowed.includes(code)||!canonicalUrl)return null;
+      return mapper(row,code,canonicalUrl);
+    }).filter(Boolean);
+  const fiat=rows(value.fiat,["USD","EUR","AED","GBP","TRY"],(row,code,canonicalUrl)=>{
+    const buyToman=price(row.buyToman),sellToman=price(row.sellToman);
+    return buyToman||sellToman?{code,name:String(row.name||"").slice(0,100),buyToman,sellToman,
+      change:String(row.change||"").slice(0,20),canonicalUrl}:null;
+  });
+  const gold=rows(value.gold,["EMAMI","AZADI","GOLD_GRAM","NIM","ROB"],(row,code,canonicalUrl)=>{
+    const buyToman=price(row.buyToman),sellToman=price(row.sellToman);
+    return buyToman||sellToman?{code,name:String(row.name||"").slice(0,100),
+      category:String(row.category||"").slice(0,20),buyToman,sellToman,
+      change:String(row.change||"").slice(0,20),canonicalUrl}:null;
+  });
+  const crypto=rows(value.crypto,["USDT","BTC","ETH","SOL","XRP","DOGE"],(row,code,canonicalUrl)=>{
+    const tomanPrice=price(row.tomanPrice),usdPrice=price(row.usdPrice);
+    return tomanPrice||usdPrice?{code,name:String(row.name||"").slice(0,80),tomanPrice,usdPrice,
+      change24hPct:Number.isFinite(Number(row.change24hPct))?Number(row.change24hPct):null,
+      change7dPct:Number.isFinite(Number(row.change7dPct))?Number(row.change7dPct):null,
+      isStale:row.isStale===true,updatedAt:String(row.updatedAt||"").slice(0,40),canonicalUrl}:null;
+  });
+  return {provider:"Arzbin",status,capturedAt:new Date(capturedAtMs).toISOString(),ageMs,
+    indicativeOnly:true,affectsTradeDirection:false,fiat,gold,crypto};
+}
+
 export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}) {
   const unavailable=(reason)=>({
     status:"UNAVAILABLE",reason,capturedAt:null,ageMs:null,
     globalRegime:"UNCONFIRMED",summaryFa:"",events:[],upcomingEvents:[],
     historicalEventStudy:null,
+    localMarketReferences:normalizeIndicativeLocalMarketReferences(null,{nowMs}),
     sourceHealthSummary:{freshPrimary:0,freshAggregated:0,successful:0},
     researchOnly:true,affectsTradeDirection:false,
     orderAuthorized:false,liveTradingEnabled:false
@@ -132,6 +186,7 @@ export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}
     events:safeEventsForDisplay,
     upcomingEvents:recent?upcoming:[],
     historicalEventStudy,
+    localMarketReferences:normalizeIndicativeLocalMarketReferences(value.localMarketReferences,{nowMs}),
     sourceHealthSummary:sourceSummary,
     researchOnly:true,affectsTradeDirection:false,
     orderAuthorized:false,liveTradingEnabled:false
