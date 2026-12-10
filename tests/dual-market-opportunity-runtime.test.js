@@ -42,6 +42,9 @@ test("shared macro context is attached only as a fresh research annotation",()=>
   assert.equal(result.historicalEventStudy.groups[0].sampleCount,2);
   assert.equal(result.historicalEventStudy.tradeAuthority,false);
   assert.equal(result.sourceHealthSummary.freshPrimary,4);
+  assert.equal(result.analysisAvailable,false);
+  assert.equal(result.analysisStatus,"NOT_AVAILABLE");
+  assert.deepEqual(result.recentHeadlines,[]);
   assert.equal(result.affectsTradeDirection,false);
   assert.equal(result.orderAuthorized,false);
   assert.equal(result.liveTradingEnabled,false);
@@ -87,6 +90,43 @@ test("fresh degraded macro context remains available for research but cannot set
   assert.equal(result.liveTradingEnabled,false);
 });
 
+
+test("AI failure does not invalidate fresh shared macro context or headlines",()=>{
+  const nowMs=Date.parse("2026-12-10T20:32:00.000Z");
+  const result=normalizeTabdealMacroResearchContext({
+    status:"RESEARCH_CONTEXT_READY",
+    capturedAt:new Date(nowMs-30_000).toISOString(),
+    globalRegime:"RISK_OFF",
+    summaryFa:"",
+    analysisStatus:"INVALID_OUTPUT",
+    analysisAvailable:false,
+    events:[],
+    recentHeadlines:[{
+      title:"Central bank policy update",
+      source:"Federal Reserve",
+      url:"https://www.federalreserve.gov/newsevents/test.htm",
+      publishedAtMs:nowMs-20_000,
+      capturedAtMs:nowMs-10_000
+    }],
+    upcomingEvents:[{
+      name:"CPI release",category:"INFLATION",country:"US",
+      scheduledDate:"2026-12-15",scheduledAtMs:nowMs+5*86_400_000,
+      timeZone:"America/New_York",timePrecision:"MINUTE"
+    }],
+    sourceHealthSummary:{freshPrimary:10,freshAggregated:6,successful:16},
+    researchOnly:true,affectsTradeDirection:false,
+    orderAuthorized:false,liveTradingEnabled:false
+  },{nowMs});
+  assert.equal(result.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(result.globalRegime,"RISK_OFF");
+  assert.equal(result.analysisStatus,"INVALID_OUTPUT");
+  assert.equal(result.analysisAvailable,false);
+  assert.equal(result.recentHeadlines.length,1);
+  assert.equal(result.recentHeadlines[0].source,"Federal Reserve");
+  assert.equal(result.sourceHealthSummary.freshPrimary,10);
+  assert.equal(result.orderAuthorized,false);
+  assert.equal(result.liveTradingEnabled,false);
+});
 test("forward markout elapsed time starts at the actual observation timestamp",()=>{
   const signalAtMs=Date.UTC(2026,11,1,8,0,30);
   const target=signalAtMs+5*60_000;
