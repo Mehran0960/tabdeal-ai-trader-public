@@ -19,6 +19,17 @@ function payload(overrides={}) {
       impact_status:"HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED",
       impacts:{gold:"BEARISH",crypto:"BULLISH"}
     }]},
+    historical_event_study:{
+      schema_version:1,generated_at_ms:nowMs-20_000,status:"INSUFFICIENT_SAMPLE",
+      lookback_days:180,headline_count:500,eligible_event_count:2,
+      independently_corroborated_event_count:1,market_observation_count:12,
+      minimum_sample_size:20,
+      groups:[{category:"ENERGY",symbol:"CL=F",horizon_sessions:1,sample_count:2,
+        mean_return_bps:12,median_return_bps:8,positive_rate_pct:50,
+        p25_return_bps:-5,p75_return_bps:20,corroborated_event_count:1,
+        primary_only_event_count:1,sample_status:"INSUFFICIENT_SAMPLE"}],
+      recent_events:[],forecast_authorized:false,trade_authority:false
+    },
     calendar:{last_event_count:3,upcoming_events:[{
       event_name:"CPI",event_category:"INFLATION",country_code:"US",
       scheduled_date:"2026-12-10",scheduled_at_ms:nowMs+3_600_000,
@@ -41,6 +52,11 @@ test("normalizes fresh shared macro context into a read-only research annotation
   assert.equal(result.globalRegime,"RISK_ON");
   assert.equal(result.events.length,1);
   assert.equal(result.events[0].impactStatus,"HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED");
+  assert.equal(result.historicalEventStudy.status,"INSUFFICIENT_SAMPLE");
+  assert.equal(result.historicalEventStudy.groups[0].sampleCount,2);
+  assert.equal(result.historicalEventStudy.groups[0].sampleStatus,"INSUFFICIENT_SAMPLE");
+  assert.equal(result.historicalEventStudy.forecastAuthorized,false);
+  assert.equal(result.historicalEventStudy.tradeAuthority,false);
   assert.equal(result.upcomingEvents.length,1);
   assert.equal(result.sourceHealth.length,3);
   assert.equal(result.sourceHealthSummary.freshPrimary,2);
@@ -49,6 +65,7 @@ test("normalizes fresh shared macro context into a read-only research annotation
   assert.equal(result.affectsTradeDirection,false);
   assert.equal(result.orderAuthorized,false);
   assert.equal(result.liveTradingEnabled,false);
+  assert.equal(result.historicalEventStudy.researchOnly,true);
 });
 
 test("stale, incomplete and future-dated inputs are degraded and cannot steer direction",()=>{
