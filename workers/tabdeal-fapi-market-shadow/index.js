@@ -1,6 +1,7 @@
 import {runTabdealFapiPublicProbe} from "./fapi-public.js";
 import {collectTabdealFapiBroadcastTrades} from "../../src/tabdeal-fapi-broadcast.js";
 import {TABDEAL_FAPI_FLOW_POLICY, buildTabdealFapiTradeFlowIntelligence} from "../../src/tabdeal-fapi-flow-intelligence.js";
+import {fetchTabdealCentralTradingContext} from "../../src/tabdeal-central-intelligence.js";
 
 const RETENTION_SECONDS = 14 * 24 * 60 * 60;
 const SCAN_INTERVAL_MINUTES = 5;
@@ -37,7 +38,7 @@ function snapshotKey(report) {
   return SNAPSHOT_PREFIX + dateKey(millis) + "/" + String(millis).padStart(16, "0");
 }
 
-function latestPointer(report, key, tradeFlow = null, tradeFlowHistory = []) {
+function latestPointer(report, key, tradeFlow = null, tradeFlowHistory = [], macroContext = null) {
   return {
     capturedAt: report.capturedAt,
     snapshotKey: key,
@@ -53,6 +54,7 @@ function latestPointer(report, key, tradeFlow = null, tradeFlowHistory = []) {
     medianSpreadBps: finiteOrNull(report.bookSummary.medianSpreadBps),
     ...(tradeFlow ? {tradeFlow} : {}),
     tradeFlowHistory,
+    ...(macroContext ? {macroContext} : {}),
     liveTradingEnabled: false,
     ordersSubmitted: false,
     fundsMoved: false
@@ -66,7 +68,8 @@ export async function runTabdealFapiCollection(env, {
   rotationIntervalMinutes = SCAN_INTERVAL_MINUTES,
   concurrency = 6,
   broadcastCollector = null,
-  broadcastDurationMs = TABDEAL_FAPI_FLOW_POLICY.captureDurationMs
+  broadcastDurationMs = TABDEAL_FAPI_FLOW_POLICY.captureDurationMs,
+  macroContextProvider = null
 } = {}) {
   const kv = env?.FAPI_DATA;
   if (!kv || typeof kv.put !== "function" || typeof kv.get !== "function" ||
@@ -127,8 +130,35 @@ export async function runTabdealFapiCollection(env, {
     report.tradeFlow = tradeFlow;
   }
 
+  let macroContext = null;
+  if (typeof macroContextProvider === "function") {
+    try {
+      const candidate = await macroContextProvider();
+      if (candidate && candidate.orderAuthorized === false &&
+          candidate.liveTradingEnabled === false &&
+          candidate.affectsTradeDirection === false &&
+          candidate.researchOnly === true) {
+        macroContext = candidate;
+      } else {
+        macroContext = {
+          schemaVersion:1,service:"mofid-cross-asset-watch",status:"UNAVAILABLE",
+          reason:"central_context_authority_or_schema_rejected",
+          globalRegime:"UNCONFIRMED",researchOnly:true,
+          affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
+        };
+      }
+    } catch (error) {
+      macroContext = {
+        schemaVersion:1,service:"mofid-cross-asset-watch",status:"UNAVAILABLE",
+        reason:safeCode(error),globalRegime:"UNCONFIRMED",researchOnly:true,
+        affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
+      };
+    }
+    report.macroContext = macroContext;
+  }
+
   const key = snapshotKey(report);
-  const pointer = latestPointer(report, key, tradeFlow, tradeFlowHistory);
+  const pointer = latestPointer(report, key, tradeFlow, tradeFlowHistory, macroContext);
   const snapshotValue = JSON.stringify(report);
   if (new TextEncoder().encode(snapshotValue).byteLength > 20 * 1024 * 1024) {
     throw new Error("tabdeal_fapi_snapshot_exceeds_safe_kv_size");
@@ -364,7 +394,10 @@ export default {
     try {
       const result = await runTabdealFapiCollection(env, {
         nowMs: scheduledAt,
-        broadcastCollector: env?.FAPI_BROADCAST_COLLECTOR ?? collectTabdealFapiBroadcastTrades
+        broadcastCollector: env?.FAPI_BROADCAST_COLLECTOR ?? collectTabdealFapiBroadcastTrades,
+        macroContextProvider: env?.MACRO_INTELLIGENCE
+          ? () => fetchTabdealCentralTradingContext(env.MACRO_INTELLIGENCE, {nowMs:scheduledAt})
+          : null
       });
       console.log("[fapi-shadow] scheduled_complete", JSON.stringify({
         capturedAt: result.capturedAt,
@@ -375,6 +408,8 @@ export default {
         failedBooks: result.failedBooks,
         tradeFlowStatus: result.tradeFlow?.status ?? "not_collected",
         tradeFlowDirection: result.tradeFlow?.direction ?? "NEUTRAL",
+        macroContextStatus: result.macroContext?.status ?? "not_collected",
+        macroRegime: result.macroContext?.globalRegime ?? "UNCONFIRMED",
         snapshotBytes: result.snapshotBytes
       }));
       return result;
@@ -408,7 +443,10 @@ export default {
           return json({error: "not_found"}, 404);
         }
         const report = await runTabdealFapiCollection(env, {
-          broadcastCollector: env?.FAPI_BROADCAST_COLLECTOR ?? collectTabdealFapiBroadcastTrades
+          broadcastCollector: env?.FAPI_BROADCAST_COLLECTOR ?? collectTabdealFapiBroadcastTrades,
+          macroContextProvider: env?.MACRO_INTELLIGENCE
+            ? () => fetchTabdealCentralTradingContext(env.MACRO_INTELLIGENCE)
+            : null
         });
         return json(report, report.status === "unavailable" ? 503 : 200);
       }
@@ -416,7 +454,10 @@ export default {
       if (url.pathname === "/internal/run-service") {
         if (request.method !== "POST") return json({error: "method_not_allowed"}, 405);
         const report = await runTabdealFapiCollection(env, {
-          broadcastCollector: env?.FAPI_BROADCAST_COLLECTOR ?? collectTabdealFapiBroadcastTrades
+          broadcastCollector: env?.FAPI_BROADCAST_COLLECTOR ?? collectTabdealFapiBroadcastTrades,
+          macroContextProvider: env?.MACRO_INTELLIGENCE
+            ? () => fetchTabdealCentralTradingContext(env.MACRO_INTELLIGENCE)
+            : null
         });
         return json(report, report.status === "unavailable" ? 503 : 200);
       }
