@@ -5,7 +5,7 @@ import {fetchTabdealCentralTradingContext} from "../../src/tabdeal-central-intel
 
 const RETENTION_SECONDS = 14 * 24 * 60 * 60;
 const SCAN_INTERVAL_MINUTES = 5;
-const MAX_DEPTH_MARKETS = 44;
+const MAX_DEPTH_MARKETS = 38;
 const DEPTH_LIMIT = 20;
 const QUOTE_NOTIONALS = Object.freeze([0.4, 2, 5, 10, 20]);
 const SNAPSHOT_PREFIX = "fapi-snapshots/";

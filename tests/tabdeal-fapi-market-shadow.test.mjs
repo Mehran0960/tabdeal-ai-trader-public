@@ -74,6 +74,39 @@ function fakeFetch() {
   return {fetchImpl, requests};
 }
 
+test("production default keeps the full FAPI universe cycle at 20 minutes within a smaller subrequest budget", async () => {
+  const FAPI_DATA=makeKV();
+  const core=["BTC_USDT","ETH_USDT","XRP_USDT","SOL_USDT","BNB_USDT","DOGE_USDT","ADA_USDT","TRX_USDT"];
+  const nonCore=Array.from({length:115},(_,i)=>"ALT"+i+"_USDT");
+  const symbols=[...core,...nonCore].map(symbol=>({
+    symbol,status:"TRADING",baseAsset:symbol.split("_")[0],quoteAsset:"USDT",
+    pricePrecision:2,quantityPrecision:3,quotePrecision:3
+  }));
+  const requests=[];
+  const fetchImpl=async (url,init)=>{
+    requests.push(url);
+    assert.equal(init.method,"GET");
+    if(url.endsWith("/ping")) return {ok:true,status:200,json:async()=>({})};
+    if(url.endsWith("/exchangeInfo")) return {ok:true,status:200,json:async()=>({symbols})};
+    if(url.includes("/depth?")) return {ok:true,status:200,json:async()=>({
+      lastUpdateId:7,bids:[["100","3"],["99","2"]],asks:[["100.1","3"],["101","2"]]
+    })};
+    throw new Error("unexpected_url");
+  };
+  const report=await runTabdealFapiCollection({FAPI_DATA},{
+    nowMs:Date.parse("2026-12-10T04:00:00.000Z"),fetchImpl
+  });
+  assert.equal(report.activeMarketCount,123);
+  assert.equal(report.selectedForDepth,38);
+  assert.equal(report.validBooks,38);
+  assert.equal(report.rotationGroupCount,4);
+  assert.equal(report.fullUniverseCycleMinutes,20);
+  assert.equal(requests.filter(url=>url.includes("/depth?")).length,38);
+  assert.equal(report.kvWrites,2);
+  assert.equal(report.execution.ordersSubmitted,false);
+  assert.equal(report.liveTradingEnabled,false);
+});
+
 test("FAPI collector writes one durable snapshot and one latest pointer with 14-day TTL", async () => {
   const FAPI_DATA = makeKV();
   const {fetchImpl, requests} = fakeFetch();

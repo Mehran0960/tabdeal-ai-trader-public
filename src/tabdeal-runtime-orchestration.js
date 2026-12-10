@@ -39,9 +39,14 @@ export function dispatchTabdealAuxiliaryCollectors(event, env, ctx, nowMs = Date
       const report = await response.json();
       console.info("TABDEAL_FAPI_AUXILIARY_COLLECTOR", JSON.stringify({
         capturedAt: report.capturedAt ?? null,
-        activeMarketCount: report.marketUniverse?.activeMarketCount ?? null,
-        validBooks: report.bookSummary?.validBooks ?? null,
-        failedBooks: report.bookSummary?.unavailableOrInvalidBooks ?? null
+        activeMarketCount: report.activeMarketCount ?? null,
+        selectedForDepth: report.selectedForDepth ?? null,
+        validBooks: report.validBooks ?? null,
+        failedBooks: report.failedBooks ?? null,
+        tradeFlowStatus: report.tradeFlow?.status ?? "not_collected",
+        tradeFlowDirection: report.tradeFlow?.direction ?? "NEUTRAL",
+        macroContextStatus: report.macroContext?.status ?? "not_collected",
+        macroRegime: report.macroContext?.globalRegime ?? "UNCONFIRMED"
       }));
     }).catch(error => {
       console.error("tabdeal_fapi_auxiliary_collector_failed", safeErrorCode(error));
