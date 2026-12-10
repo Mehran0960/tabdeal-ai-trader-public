@@ -23,6 +23,7 @@ export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}
   const unavailable=(reason)=>({
     status:"UNAVAILABLE",reason,capturedAt:null,ageMs:null,
     globalRegime:"UNCONFIRMED",summaryFa:"",events:[],upcomingEvents:[],
+    historicalEventStudy:null,
     sourceHealthSummary:{freshPrimary:0,freshAggregated:0,successful:0},
     researchOnly:true,affectsTradeDirection:false,
     orderAuthorized:false,liveTradingEnabled:false
@@ -70,6 +71,46 @@ export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}
     freshAggregated:Math.max(0,Number(value.sourceHealthSummary.freshAggregated)||0),
     successful:Math.max(0,Number(value.sourceHealthSummary.successful)||0)
   }:{freshPrimary:0,freshAggregated:0,successful:0};
+
+  const historyRaw=isRecord(value.historicalEventStudy)?value.historicalEventStudy:null;
+  const historyAtMs=historyRaw?.generatedAt?Date.parse(String(historyRaw.generatedAt)):NaN;
+  const historyAgeMs=Number.isFinite(historyAtMs)?nowMs-historyAtMs:NaN;
+  const historicalEventStudy=historyRaw && Number.isFinite(historyAgeMs) &&
+    historyAgeMs>=-5*60_000 && historyAgeMs<=24*60*60_000 ? {
+      status:historyRaw.status==="DESCRIPTIVE_READY"?"DESCRIPTIVE_READY":
+        historyRaw.status==="UNAVAILABLE"?"UNAVAILABLE":"INSUFFICIENT_SAMPLE",
+      generatedAt:new Date(historyAtMs).toISOString(),
+      ageMs:Math.max(0,historyAgeMs),
+      lookbackDays:Math.max(0,Number(historyRaw.lookbackDays)||0),
+      eligibleEventCount:Math.max(0,Number(historyRaw.eligibleEventCount)||0),
+      independentlyCorroboratedEventCount:Math.max(0,Number(historyRaw.independentlyCorroboratedEventCount)||0),
+      marketObservationCount:Math.max(0,Number(historyRaw.marketObservationCount)||0),
+      minimumSampleSize:Math.max(2,Number(historyRaw.minimumSampleSize)||20),
+      groups:(Array.isArray(historyRaw.groups)?historyRaw.groups:[]).slice(0,12)
+        .filter(isRecord).map(group=>({
+          category:String(group.category||"OTHER").slice(0,40),
+          symbol:String(group.symbol||"").slice(0,40),
+          horizonSessions:Math.max(1,Number(group.horizonSessions)||1),
+          sampleCount:Math.max(0,Number(group.sampleCount)||0),
+          meanReturnBps:Number.isFinite(Number(group.meanReturnBps))?Number(group.meanReturnBps):null,
+          medianReturnBps:Number.isFinite(Number(group.medianReturnBps))?Number(group.medianReturnBps):null,
+          positiveRatePct:Number.isFinite(Number(group.positiveRatePct))?Number(group.positiveRatePct):null,
+          p25ReturnBps:Number.isFinite(Number(group.p25ReturnBps))?Number(group.p25ReturnBps):null,
+          p75ReturnBps:Number.isFinite(Number(group.p75ReturnBps))?Number(group.p75ReturnBps):null,
+          sampleStatus:group.sampleStatus==="DESCRIPTIVE_ONLY"?"DESCRIPTIVE_ONLY":"INSUFFICIENT_SAMPLE"
+        })).filter(group=>group.symbol),
+      recentEvents:(Array.isArray(historyRaw.recentEvents)?historyRaw.recentEvents:[]).slice(0,4)
+        .filter(isRecord).map(event=>({
+          category:String(event.category||"OTHER").slice(0,40),
+          headline:String(event.headline||"").slice(0,180),
+          publisherCount:Math.max(0,Number(event.publisherCount)||0),
+          evidenceStatus:String(event.evidenceStatus||"UNCONFIRMED").slice(0,40)
+        })).filter(event=>event.headline),
+      researchOnly:true,
+      affectsTradeDirection:false,
+      forecastAuthorized:false,
+      tradeAuthority:false
+    } : null;
   return {
     status:fresh?"RESEARCH_CONTEXT_READY":"DEGRADED",
     reason:fresh?null:(ageMs>30*60_000?"macro_context_stale":"macro_context_not_ready"),
@@ -79,6 +120,7 @@ export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}
     summaryFa:recent?String(value.summaryFa||"").slice(0,600):"",
     events:safeEventsForDisplay,
     upcomingEvents:recent?upcoming:[],
+    historicalEventStudy,
     sourceHealthSummary:sourceSummary,
     researchOnly:true,affectsTradeDirection:false,
     orderAuthorized:false,liveTradingEnabled:false
