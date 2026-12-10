@@ -68,6 +68,29 @@ test("normalizes fresh shared macro context into a read-only research annotation
   assert.equal(result.historicalEventStudy.researchOnly,true);
 });
 
+
+test("exposes validated indicative Iranian FX gold and crypto references without trade authority",()=>{
+  const result=normalizeTabdealCentralTradingContext(payload({
+    local_market_references:{
+      provider:"untrusted",status:"READY",captured_at_ms:nowMs-30_000,
+      fiat:[{code:"USD",name:"US Dollar",buy_toman:291000,sell_toman:293000,
+        change:"up",canonical_url:"https://www.arzbin.com/currency/usd-to-toman"}],
+      gold:[{code:"GOLD_GRAM",name:"Gold",buy_toman:0,sell_toman:26000000,
+        canonical_url:"https://www.arzbin.com/gold"}],
+      crypto:[{code:"USDT",name:"Tether",toman_price:298000,usd_price:1,
+        change_24h_pct:0.2,change_7d_pct:0.1,is_stale:false,
+        updated_at:"2026-12-10T03:30:00Z",canonical_url:"https://www.arzbin.com/crypto"}]
+    }
+  }),{nowMs});
+  assert.equal(result.localMarketReferences.provider,"Arzbin");
+  assert.equal(result.localMarketReferences.fiat[0].sellToman,293000);
+  assert.equal(result.localMarketReferences.gold[0].buyToman,null);
+  assert.equal(result.localMarketReferences.crypto[0].code,"USDT");
+  assert.equal(result.localMarketReferences.indicativeOnly,true);
+  assert.equal(result.localMarketReferences.affectsTradeDirection,false);
+  assert.equal(result.orderAuthorized,false);
+});
+
 test("stale, incomplete and future-dated inputs are degraded and cannot steer direction",()=>{
   const stale=normalizeTabdealCentralTradingContext(payload({
     as_of_ms:nowMs-90*60_000,as_of:new Date(nowMs-90*60_000).toISOString()
