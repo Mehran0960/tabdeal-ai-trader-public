@@ -309,3 +309,81 @@ test("future shared macro context is rejected",()=>{
   assert.equal(result.reason,"macro_timestamp_in_future");
   assert.equal(result.globalRegime,"UNCONFIRMED");
 });
+
+
+test("forwards fresh Gate.io derivatives into the dual-market report as research-only context",()=>{
+  const nowMs=Date.parse("2026-12-11T15:40:00.000Z");
+  const source={
+    status:"RESEARCH_CONTEXT_READY",
+    capturedAt:new Date(nowMs-30_000).toISOString(),
+    globalRegime:"RISK_OFF",
+    researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false,
+    cryptoDerivatives:{
+      provider:"Gate.io API v4 public USDT perpetual futures",
+      status:"READY",capturedAt:new Date(nowMs-30_000).toISOString(),ageMs:30_000,
+      researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false,
+      markets:[{
+        symbol:"BTCUSDT",status:"READY",fundingRate:0.0001,markPrice:100,indexPrice:99.9,
+        nextFundingTimeMs:nowMs+8*60*60_000,markIndexBasisBps:10,
+        openInterestContracts:1000,openInterestValueUsd:100000,
+        openInterestValue1hChangePct:1.5,takerBuySellRatio:1.2,
+        takerLongSize:120,takerShortSize:100,
+        checks:{premium:true,openInterest:true,taker:true,oiHistory:true},
+        observedAtMs:{premium:nowMs-20_000,openInterest:nowMs-10_000,takerRatio:nowMs-10_000}
+      }]
+    }
+  };
+  const result=normalizeTabdealMacroResearchContext(source,{nowMs});
+  assert.equal(result.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(result.globalRegime,"RISK_OFF");
+  assert.equal(result.cryptoDerivatives.provider,"Gate.io API v4 public USDT perpetual futures");
+  assert.equal(result.cryptoDerivatives.status,"READY");
+  assert.equal(result.cryptoDerivatives.markets.length,1);
+  assert.equal(result.cryptoDerivatives.markets[0].symbol,"BTCUSDT");
+  assert.equal(result.cryptoDerivatives.markets[0].openInterestValueUsd,100000);
+  assert.equal(result.cryptoDerivatives.markets[0].takerBuySellRatio,1.2);
+  assert.equal(result.cryptoDerivatives.affectsTradeDirection,false);
+  assert.equal(result.cryptoDerivatives.orderAuthorized,false);
+  assert.equal(result.cryptoDerivatives.liveTradingEnabled,false);
+  assert.equal(result.affectsTradeDirection,false);
+  assert.equal(result.orderAuthorized,false);
+  assert.equal(result.liveTradingEnabled,false);
+});
+
+test("rejects unknown, stale and incomplete Gate.io derivatives context without affecting macro status",()=>{
+  const nowMs=Date.parse("2026-12-11T15:40:00.000Z");
+  const valid={
+    provider:"Gate.io API v4 public USDT perpetual futures",
+    status:"READY",capturedAt:new Date(nowMs-30_000).toISOString(),ageMs:30_000,
+    researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false,
+    markets:[{
+      symbol:"BTCUSDT",status:"READY",fundingRate:0.0001,markPrice:100,indexPrice:99.9,
+      openInterestValueUsd:100000,openInterestValue1hChangePct:1.5,takerBuySellRatio:1.2,
+      checks:{premium:true,openInterest:true,taker:true,oiHistory:true},
+      observedAtMs:{premium:nowMs-20_000,openInterest:nowMs-10_000,takerRatio:nowMs-10_000}
+    }]
+  };
+  const base={status:"RESEARCH_CONTEXT_READY",capturedAt:new Date(nowMs-30_000).toISOString(),
+    globalRegime:"RISK_OFF",researchOnly:true,affectsTradeDirection:false,
+    orderAuthorized:false,liveTradingEnabled:false};
+  const unknown=normalizeTabdealMacroResearchContext({...base,cryptoDerivatives:{
+    ...valid,provider:"Unknown public feed"
+  }},{nowMs});
+  assert.equal(unknown.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(unknown.cryptoDerivatives.status,"UNAVAILABLE");
+  assert.equal(unknown.cryptoDerivatives.markets.length,0);
+
+  const stale=normalizeTabdealMacroResearchContext({...base,cryptoDerivatives:{
+    ...valid,capturedAt:new Date(nowMs-21*60_000).toISOString()
+  }},{nowMs});
+  assert.equal(stale.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(stale.cryptoDerivatives.status,"STALE");
+  assert.equal(stale.cryptoDerivatives.markets.length,0);
+
+  const incomplete=normalizeTabdealMacroResearchContext({...base,cryptoDerivatives:{
+    ...valid,markets:[{...valid.markets[0],checks:{premium:true,openInterest:false,taker:true,oiHistory:false}}]
+  }},{nowMs});
+  assert.equal(incomplete.cryptoDerivatives.status,"PARTIAL");
+  assert.equal(incomplete.cryptoDerivatives.markets[0].status,"PARTIAL");
+  assert.equal(incomplete.orderAuthorized,false);
+});
