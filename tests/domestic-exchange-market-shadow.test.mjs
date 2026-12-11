@@ -167,7 +167,7 @@ test("discovers active Bitpin, Nobitex and Tabdeal Spot markets with explicit qu
 });
 
 test("domestic universe discovery is throttled separately from live cross-venue book sampling",()=>{
-  assert.equal(DOMESTIC_UNIVERSE_CAPTURE_COOLDOWN_MS,4*60*60_000);
+  assert.equal(DOMESTIC_UNIVERSE_CAPTURE_COOLDOWN_MS,24*60*60_000);
 });
 
 test("universe view groups cross-listed assets without mixing USDT and Toman turnover",()=>{
