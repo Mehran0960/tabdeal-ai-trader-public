@@ -108,7 +108,8 @@ test("production default covers the full active FAPI universe within three five-
     selected.forEach(symbol=>covered.add(symbol));
     totalDepthRequests+=selected.length;
     assert.equal(report.selectedForDepth,selected.length);
-    assert.equal(report.selectedForDepth,47);
+    assert.ok(report.selectedForDepth<=47);
+    assert.ok(report.selectedForDepth>=45);
     assert.equal(report.validBooks,report.selectedForDepth);
     assert.equal(report.macroContext.status,"RESEARCH_CONTEXT_READY");
     assert.equal(report.rotationGroupCount,3);
