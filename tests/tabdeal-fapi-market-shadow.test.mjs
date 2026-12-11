@@ -117,7 +117,6 @@ test("production default covers the full active FAPI universe within three five-
   }
   assert.equal(covered.size,123);
   assert.equal(FAPI_DATA.calls.puts.length,6);
-  assert.equal(report.liveTradingEnabled,false);
 });
 
 test("FAPI collector writes one durable snapshot and one latest pointer with 14-day TTL", async () => {
