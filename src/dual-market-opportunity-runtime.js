@@ -72,12 +72,84 @@ function normalizeIndicativeLocalMarketReferences(value,{nowMs}={}) {
     indicativeOnly:true,affectsTradeDirection:false,fiat,gold,crypto};
 }
 
+function normalizePublicDerivativesContext(value,{nowMs}={}) {
+  const provider="Gate.io API v4 public USDT perpetual futures";
+  const unavailable={
+    provider,status:"UNAVAILABLE",capturedAt:null,ageMs:null,markets:[],
+    researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
+  };
+  if(!isRecord(value)||value.provider!==provider||
+     value.researchOnly!==true||value.affectsTradeDirection!==false||
+     value.orderAuthorized!==false||value.liveTradingEnabled!==false||
+     !Number.isSafeInteger(nowMs)||nowMs<=0)return unavailable;
+  const capturedAtMs=Date.parse(String(value.capturedAt||""));
+  if(!Number.isSafeInteger(capturedAtMs)||capturedAtMs<=0||
+     capturedAtMs>nowMs+5*60_000)return unavailable;
+  const ageMs=Math.max(0,nowMs-capturedAtMs);
+  if(ageMs>20*60_000)return {...unavailable,status:"STALE",
+    capturedAt:new Date(capturedAtMs).toISOString(),ageMs};
+  const allowed=new Set(["BTCUSDT","ETHUSDT","SOLUSDT","ADAUSDT"]);
+  const markets=(Array.isArray(value.markets)?value.markets:[]).slice(0,4)
+    .filter(isRecord).map(row=>{
+      const symbol=String(row.symbol||"").trim().toUpperCase();
+      if(!allowed.has(symbol))return null;
+      const checks=isRecord(row.checks)?row.checks:{};
+      const observed=isRecord(row.observedAtMs)?row.observedAtMs:{};
+      const number=(raw)=>raw!==null&&raw!==undefined&&raw!==""&&Number.isFinite(Number(raw))?Number(raw):null;
+      const positive=(raw)=>{const n=number(raw);return n!==null&&n>0?n:null;};
+      const observedTime=(raw)=>Number.isSafeInteger(raw)&&raw>0&&raw<=nowMs+5*60_000?raw:null;
+      const premiumAt=observedTime(observed.premium);
+      const oiAt=observedTime(observed.openInterest);
+      const takerAt=observedTime(observed.takerRatio);
+      const premiumFresh=premiumAt!==null&&nowMs-premiumAt<=15*60_000;
+      const oiFresh=oiAt!==null&&nowMs-oiAt<=90*60_000;
+      const takerFresh=takerAt!==null&&nowMs-takerAt<=90*60_000;
+      const ready=checks.premium===true&&checks.openInterest===true&&
+        checks.taker===true&&checks.oiHistory===true&&premiumFresh&&oiFresh&&takerFresh&&row.status==="READY";
+      return {
+        symbol,status:ready?"READY":"PARTIAL",
+        fundingRate:number(row.fundingRate),
+        markPrice:positive(row.markPrice),
+        indexPrice:positive(row.indexPrice),
+        nextFundingTimeMs:Number.isSafeInteger(row.nextFundingTimeMs)?row.nextFundingTimeMs:null,
+        markIndexBasisBps:number(row.markIndexBasisBps),
+        openInterestContracts:positive(row.openInterestContracts),
+        openInterestValueUsd:positive(row.openInterestValueUsd),
+        openInterestValue1hChangePct:number(row.openInterestValue1hChangePct),
+        takerBuySellRatio:positive(row.takerBuySellRatio),
+        takerLongSize:positive(row.takerLongSize),
+        takerShortSize:positive(row.takerShortSize),
+        checks:{
+          premium:checks.premium===true&&premiumFresh,
+          openInterest:checks.openInterest===true&&oiFresh,
+          taker:checks.taker===true&&takerFresh,
+          oiHistory:checks.oiHistory===true&&oiFresh
+        },
+        observedAtMs:{
+          premium:premiumAt,
+          openInterest:oiAt,
+          takerRatio:takerAt
+        }
+      };
+    }).filter(Boolean);
+  const readyCount=markets.filter(row=>row.status==="READY").length;
+  const inputStatus=["READY","PARTIAL","UNAVAILABLE"].includes(value.status)?value.status:"UNAVAILABLE";
+  const status=inputStatus==="READY"&&readyCount===0
+    ?(markets.length?"PARTIAL":"UNAVAILABLE")
+    :inputStatus==="READY"&&readyCount<markets.length?"PARTIAL":inputStatus;
+  return {
+    provider,status,capturedAt:new Date(capturedAtMs).toISOString(),ageMs,
+    markets,researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
+  };
+}
+
 export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}) {
   const unavailable=(reason)=>({
     status:"UNAVAILABLE",reason,capturedAt:null,ageMs:null,
     globalRegime:"UNCONFIRMED",summaryFa:"",events:[],upcomingEvents:[],
     historicalEventStudy:null,
     localMarketReferences:normalizeIndicativeLocalMarketReferences(null,{nowMs}),
+    cryptoDerivatives:normalizePublicDerivativesContext(null,{nowMs}),
     sourceHealthSummary:{freshPrimary:0,freshAggregated:0,successful:0},
     researchOnly:true,affectsTradeDirection:false,
     orderAuthorized:false,liveTradingEnabled:false
@@ -187,6 +259,7 @@ export function normalizeTabdealMacroResearchContext(value,{nowMs=Date.now()}={}
     upcomingEvents:recent?upcoming:[],
     historicalEventStudy,
     localMarketReferences:normalizeIndicativeLocalMarketReferences(value.localMarketReferences,{nowMs}),
+    cryptoDerivatives:normalizePublicDerivativesContext(value.cryptoDerivatives,{nowMs}),
     sourceHealthSummary:sourceSummary,
     researchOnly:true,affectsTradeDirection:false,
     orderAuthorized:false,liveTradingEnabled:false

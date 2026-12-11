@@ -91,12 +91,13 @@ test("exposes validated indicative Iranian FX gold and crypto references without
   assert.equal(result.orderAuthorized,false);
 });
 
-test("normalizes the shared Bybit derivatives benchmark as research-only data",()=>{
+test("normalizes the shared Gate.io derivatives benchmark as research-only data",()=>{
   const result=normalizeTabdealCentralTradingContext(payload({
     crypto_derivatives:{
       schema_version:1,provider:"Gate.io API v4 public USDT perpetual futures",status:"READY",
       captured_at_ms:nowMs-30_000,markets:[{
-        symbol:"BTCUSDT",status:"READY",funding_rate:0.0001,mark_index_basis_bps:2.5,
+        symbol:"BTCUSDT",status:"READY",funding_rate:0.0001,mark_price:46200,index_price:46203,
+        next_funding_time_ms:nowMs+8*60*60_000,mark_index_basis_bps:2.5,
         open_interest_contracts:1234,open_interest_value_usd:123456,open_interest_value_1h_change_pct:1.75,
         taker_long_size:125,taker_short_size:100,
         taker_buy_sell_ratio:1.2,
@@ -109,6 +110,9 @@ test("normalizes the shared Bybit derivatives benchmark as research-only data",(
   assert.equal(result.cryptoDerivatives.status,"READY");
   assert.equal(result.cryptoDerivatives.markets[0].symbol,"BTCUSDT");
   assert.equal(result.cryptoDerivatives.markets[0].fundingRate,0.0001);
+  assert.equal(result.cryptoDerivatives.markets[0].markPrice,46200);
+  assert.equal(result.cryptoDerivatives.markets[0].indexPrice,46203);
+  assert.equal(result.cryptoDerivatives.markets[0].nextFundingTimeMs,nowMs+8*60*60_000);
   assert.equal(result.cryptoDerivatives.markets[0].openInterestValue1hChangePct,1.75);
   assert.equal(result.cryptoDerivatives.affectsTradeDirection,false);
   assert.equal(result.cryptoDerivatives.orderAuthorized,false);
