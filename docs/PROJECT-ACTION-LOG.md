@@ -165,3 +165,14 @@ Keep the system in collection/Paper/WAIT. Do not activate real orders or leverag
 - Recorded latest relevant run evidence: Tabdeal full-market Spot scan `48876297515` succeeded; Mofid daily opportunity scan `48875082332` succeeded; Mofid historical evaluation `48874577059` was cancelled during evaluation after tests passed. Cancellation cause remains unproven and requires log inspection.
 - No Worker/Cron/schedule/secret/database changes; no deployments, live orders, leverage changes, or fund movements.
 - Next investigation: inspect the cancelled Mofid job logs and the latest scanner artifacts before changing runtime capacity or strategy policy.
+
+
+### Additional artifact audit — 2026-12-12
+
+- Downloaded and inspected the full-market Tabdeal artifact from run `48876297515`.
+- Observed 1,020 subscribed Spot symbols; 266,947 recognized depth messages; 40,245 parser-invalid messages (~15.1%).
+- Final observation was `warming_up`: 8–10 bars per market, only 3 trailing contiguous bars, 861 book-quality blockers, 159 preliminary book-quality passes, and zero final discovery candidates.
+- No rolling-state symbols were restored at the beginning of this run; the end checkpoint was persisted to `signal-history`. Next scheduled run must verify restoration and continuity.
+- The USDT/IRT bridge was unavailable, blocking all 508 IRT quote markets from liquidity qualification.
+- Nominal provisional friction is 40 bps fees + 10 bps slippage per side (100 bps round trip before spread), not an account-verified schedule.
+- Decision: preserve all gates; do not lower thresholds. Investigate message semantics, state restoration, bridge freshness and real fee schedule before treating scanner candidates as tradeable.
