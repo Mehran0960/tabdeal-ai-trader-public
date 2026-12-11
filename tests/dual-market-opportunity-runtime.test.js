@@ -389,7 +389,7 @@ test("rejects unknown, stale and incomplete Gate.io derivatives context without 
 
   const metricStale=normalizeTabdealMacroResearchContext({...base,cryptoDerivatives:{
     ...valid,markets:[{...valid.markets[0],
-      observedAtMs:{premium:nowMs-20*60_000,openInterest:nowMs-10*60_000,takerRatio:nowMs-10*60_000}}]
+      observedAtMs:{premium:nowMs-21*60_000,openInterest:nowMs-10*60_000,takerRatio:nowMs-10*60_000}}]
   }},{nowMs});
   assert.equal(metricStale.status,"RESEARCH_CONTEXT_READY");
   assert.equal(metricStale.cryptoDerivatives.status,"PARTIAL");
