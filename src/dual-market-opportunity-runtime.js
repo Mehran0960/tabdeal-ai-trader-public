@@ -97,8 +97,15 @@ function normalizePublicDerivativesContext(value,{nowMs}={}) {
       const observed=isRecord(row.observedAtMs)?row.observedAtMs:{};
       const number=(raw)=>raw!==null&&raw!==undefined&&raw!==""&&Number.isFinite(Number(raw))?Number(raw):null;
       const positive=(raw)=>{const n=number(raw);return n!==null&&n>0?n:null;};
+      const observedTime=(raw)=>Number.isSafeInteger(raw)&&raw>0&&raw<=nowMs+5*60_000?raw:null;
+      const premiumAt=observedTime(observed.premium);
+      const oiAt=observedTime(observed.openInterest);
+      const takerAt=observedTime(observed.takerRatio);
+      const premiumFresh=premiumAt!==null&&nowMs-premiumAt<=15*60_000;
+      const oiFresh=oiAt!==null&&nowMs-oiAt<=90*60_000;
+      const takerFresh=takerAt!==null&&nowMs-takerAt<=90*60_000;
       const ready=checks.premium===true&&checks.openInterest===true&&
-        checks.taker===true&&checks.oiHistory===true&&row.status==="READY";
+        checks.taker===true&&checks.oiHistory===true&&premiumFresh&&oiFresh&&takerFresh&&row.status==="READY";
       return {
         symbol,status:ready?"READY":"PARTIAL",
         fundingRate:number(row.fundingRate),
@@ -113,15 +120,15 @@ function normalizePublicDerivativesContext(value,{nowMs}={}) {
         takerLongSize:positive(row.takerLongSize),
         takerShortSize:positive(row.takerShortSize),
         checks:{
-          premium:checks.premium===true,
-          openInterest:checks.openInterest===true,
-          taker:checks.taker===true,
-          oiHistory:checks.oiHistory===true
+          premium:checks.premium===true&&premiumFresh,
+          openInterest:checks.openInterest===true&&oiFresh,
+          taker:checks.taker===true&&takerFresh,
+          oiHistory:checks.oiHistory===true&&oiFresh
         },
         observedAtMs:{
-          premium:Number.isSafeInteger(observed.premium)?observed.premium:null,
-          openInterest:Number.isSafeInteger(observed.openInterest)?observed.openInterest:null,
-          takerRatio:Number.isSafeInteger(observed.takerRatio)?observed.takerRatio:null
+          premium:premiumAt,
+          openInterest:oiAt,
+          takerRatio:takerAt
         }
       };
     }).filter(Boolean);
