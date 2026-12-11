@@ -11,7 +11,7 @@ on:
       - "migrations/**"
       - "config/**"
       - "package.json"
-      - ".github/workflows/ci-only.yml"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:

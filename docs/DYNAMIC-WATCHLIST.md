@@ -82,3 +82,18 @@ disabled.
 - If the Worker receives an upstream watchlist whose source timestamp is stale, it records the stale-source error and retries after **one minute**. This handles the narrow race where a scheduled Worker invocation reads the old raw-file revision just before the market-history collector publishes the new file.
 - Network, malformed-schema, safety-contract and other refresh failures keep the existing **15-minute** backoff. The normal cache refresh cadence and all market-quality gates remain unchanged.
 - A stale/invalid feed still falls back to the six core symbols. The shorter retry only rechecks the public discovery file; it does not change order authority, Paper eligibility, D1 candle polling cadence, or live-trading state.
+
+
+## Scheduled feed reactivation — 2026-12-11
+
+The production Worker was repeatedly rejecting the public watchlist because the `signal-history` branch had not received a new capture since 2026-12-02. The source URL was therefore outside the eight-hour runtime freshness contract. The previous scheduled collector workflow had been removed from `main` when GitHub Actions were suspended.
+
+The focused workflow `.github/workflows/tabdeal-dynamic-spot-feed.yml` restores only the unauthenticated, public-market-data collector:
+
+- It runs every two hours (UTC) and supports manual dispatch.
+- It discovers the active Tabdeal Spot USDT universe, samples local order books, and checks recent local Tabdeal trades before selecting up to 20 research candidates.
+- It persists append-only public history and the current validated watchlist to `signal-history`; the production Worker still admits at most two additional Paper symbols beside its core set.
+- It uses no private account endpoints, exchange credentials, order submission, leverage changes, or funds movement.
+- All existing spread, two-sided depth, book freshness, recent-trade, turnover, schema and no-order-authority gates remain unchanged. An empty but fresh watchlist is a valid result; the runtime stays on its core capture set rather than weakening filters.
+
+The workflow is a data-collection restoration only. It does not activate the strategy executor or authorize live trading.

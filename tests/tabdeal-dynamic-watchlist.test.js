@@ -145,3 +145,16 @@ test("accepts an explicit empty-selection outcome and retries it on a short cach
     status: "no_market_passed_book_and_activity_gates"
   }), {nowMs: NOW}), /schema_invalid/);
 });
+
+
+test("reads only the public signal-history watchlist and keeps its strict eight-hour freshness gate", () => {
+  const policy = TABDEAL_DYNAMIC_WATCHLIST_RUNTIME_POLICY;
+  assert.equal(
+    policy.sourceUrl,
+    "https://raw.githubusercontent.com/Mehran0960/tabdeal-ai-trader-public/signal-history/data/dynamic-tabdeal-rotation-universe/latest-watchlist.json"
+  );
+  assert.equal(policy.maxAgeMs, 8 * 60 * 60_000);
+  assert.equal(policy.maxRuntimeSymbols, 2);
+  assert.equal(policy.maxBookAgeMs, 15 * 60_000);
+  assert.equal(policy.maxLatestTradeAgeMs, 3 * 60_000);
+});
