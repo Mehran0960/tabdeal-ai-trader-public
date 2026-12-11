@@ -118,12 +118,12 @@ function finiteNumber(value) {
 
 function normalizeCryptoDerivatives(raw,nowMs) {
   const unavailable={
-    provider:"Bybit V5 public linear market data",status:"UNAVAILABLE",
+    provider:"Gate.io API v4 public USDT perpetual futures",status:"UNAVAILABLE",
     capturedAt:null,ageMs:null,markets:[],researchOnly:true,
     affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
   };
   if(!isRecord(raw)||raw.schema_version!==1||
-     raw.provider!=="Bybit V5 public linear market data")return unavailable;
+     raw.provider!=="Gate.io API v4 public USDT perpetual futures")return unavailable;
   const capturedAtMs=validEpoch(raw.captured_at_ms);
   if(capturedAtMs===null||capturedAtMs>nowMs+MAX_FUTURE_SKEW_MS)return unavailable;
   const ageMs=Math.max(0,nowMs-capturedAtMs);
@@ -142,6 +142,9 @@ function normalizeCryptoDerivatives(raw,nowMs) {
         fundingRate:finiteNumber(row.funding_rate),
         markIndexBasisBps:finiteNumber(row.mark_index_basis_bps),
         openInterestContracts:positivePrice(row.open_interest_contracts),
+        openInterestValueUsd:positivePrice(row.open_interest_value_usd),
+        takerLongSize:positivePrice(row.taker_long_size),
+        takerShortSize:positivePrice(row.taker_short_size),
         openInterestValue1hChangePct:finiteNumber(row.open_interest_value_1h_change_pct),
         takerBuySellRatio:positivePrice(row.taker_buy_sell_ratio),
         checks:{
@@ -159,7 +162,7 @@ function normalizeCryptoDerivatives(raw,nowMs) {
     }).filter(Boolean);
   if(status==="READY"&&!markets.some(row=>row.status==="READY"))status="PARTIAL";
   return {
-    provider:"Bybit V5 public linear market data",status,
+    provider:"Gate.io API v4 public USDT perpetual futures",status,
     capturedAt:new Date(capturedAtMs).toISOString(),ageMs,markets,
     researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,
     liveTradingEnabled:false
