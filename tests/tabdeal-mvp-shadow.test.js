@@ -9,6 +9,7 @@ import {
   shouldRunTabdealPaperBot, isTabdealFiveMinuteEvaluationDue,
   latestTabdealFiveMinuteEvaluationCandleOpenMs,
   getTabdealRecentBackfillWindowOrder,
+  shouldRunTabdealIrtPositionManager,
   TABDEAL_TRADE_STREAM_RETENTION_DAYS
 } from "../workers/tabdeal-mvp-shadow/index.js";
 
@@ -469,6 +470,16 @@ test("paper capture records the requested symbol independently",async()=>{
   assert.equal(insert.params[0],"ETHUSDT");
 });
 
+
+test("IRT minute manager runs only for an open matching position; unknown state fails open",()=>{
+  const flat={schemaVersion:1,portfolioId:"tabdeal-irt-toman-paper-v1",position:null};
+  const btc={schemaVersion:1,portfolioId:"tabdeal-irt-toman-paper-v1",position:{symbol:"BTCIRT"}};
+  assert.equal(shouldRunTabdealIrtPositionManager(JSON.stringify(flat),"BTCIRT"),false);
+  assert.equal(shouldRunTabdealIrtPositionManager(JSON.stringify(btc),"BTCIRT"),true);
+  assert.equal(shouldRunTabdealIrtPositionManager(JSON.stringify(btc),"ETHIRT"),false);
+  assert.equal(shouldRunTabdealIrtPositionManager("not-json","BTCIRT"),true);
+  assert.equal(shouldRunTabdealIrtPositionManager(null,"BTCIRT"),true);
+});
 
 test("IRT capture canaries are capped to two Toman symbols and remain separate from USDT Paper",()=>{
   assert.deepEqual(TABDEAL_IRT_PAPER_WATCHLIST,["BTCIRT","ETHIRT"]);
