@@ -95,6 +95,7 @@ test("production default covers the full active FAPI universe within three five-
   };
   const baseTime=Date.parse("2026-12-10T04:00:00.000Z");
   const covered=new Set();
+  let totalDepthRequests=0;
   for(let batch=0;batch<3;batch++){
     const report=await runTabdealFapiCollection({FAPI_DATA},{
       nowMs:baseTime+batch*5*60_000,fetchImpl
@@ -103,13 +104,14 @@ test("production default covers the full active FAPI universe within three five-
     const snapshot=JSON.parse(FAPI_DATA.values.get(pointer.snapshotKey));
     const selected=snapshot.books.map(book=>book.symbol);
     selected.forEach(symbol=>covered.add(symbol));
+    totalDepthRequests+=selected.length;
     assert.equal(report.selectedForDepth,selected.length);
     assert.ok(report.selectedForDepth<=48);
     assert.equal(report.validBooks,report.selectedForDepth);
     assert.equal(report.rotationGroupCount,3);
     assert.equal(report.fullUniverseCycleMinutes,15);
     assert.equal(requests.filter(url=>url.includes("/depth?")).length,
-      selected.length*(batch+1));
+      totalDepthRequests);
     assert.equal(report.execution.ordersSubmitted,false);
     assert.equal(report.liveTradingEnabled,false);
   }
