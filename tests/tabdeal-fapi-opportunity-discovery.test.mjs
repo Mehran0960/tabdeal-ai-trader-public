@@ -55,7 +55,7 @@ test("does not invent momentum across stale or excessively wide observation gaps
     markets:[markets[0]],
     books:[book("BTC_USDT",{midPrice:101})],
     previousBookHistoryBySymbol:{
-      BTC_USDT:[{capturedAt:"2026-12-11T11:40:00.000Z",midPrice:100,
+      BTC_USDT:[{capturedAt:"2026-12-11T11:39:00.000Z",midPrice:100,
         depthImbalance:0.6,spreadBps:15}]
     }
   });
