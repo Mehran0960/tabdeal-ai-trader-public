@@ -29,7 +29,8 @@ export const TABDEAL_OFFICIAL_OHLCV_PROFILES = Object.freeze([
   Object.freeze({resolution: "15", interval: "15m", intervalMs: 15 * 60_000, lookbackDays: 90}),
   Object.freeze({resolution: "60", interval: "1h", intervalMs: 60 * 60_000, lookbackDays: 202}),
   Object.freeze({resolution: "240", interval: "4h", intervalMs: 4 * 60 * 60_000, lookbackDays: 202}),
-  Object.freeze({resolution: "1D", interval: "1d", intervalMs: 24 * 60 * 60_000, lookbackDays: 402})
+  Object.freeze({resolution: "1D", interval: "1d", intervalMs: 24 * 60 * 60_000, lookbackDays: 402}),
+  Object.freeze({resolution: "1W", interval: "1w", intervalMs: 7 * 24 * 60 * 60_000, lookbackDays: 1_460})
 ]);
 
 function isRecord(value) {
