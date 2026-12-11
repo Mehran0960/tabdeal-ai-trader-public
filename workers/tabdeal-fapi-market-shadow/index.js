@@ -2,6 +2,7 @@ import {runTabdealFapiPublicProbe} from "./fapi-public.js";
 import {collectTabdealFapiBroadcastTrades} from "../../src/tabdeal-fapi-broadcast.js";
 import {TABDEAL_FAPI_FLOW_POLICY, buildTabdealFapiTradeFlowIntelligence} from "../../src/tabdeal-fapi-flow-intelligence.js";
 import {fetchTabdealCentralTradingContext} from "../../src/tabdeal-central-intelligence.js";
+import {buildTabdealFapiOpportunityDiscovery} from "../../src/tabdeal-fapi-opportunity-discovery.js";
 
 const RETENTION_SECONDS = 14 * 24 * 60 * 60;
 const SCAN_INTERVAL_MINUTES = 5;
@@ -38,7 +39,7 @@ function snapshotKey(report) {
   return SNAPSHOT_PREFIX + dateKey(millis) + "/" + String(millis).padStart(16, "0");
 }
 
-function latestPointer(report, key, tradeFlow = null, tradeFlowHistory = [], macroContext = null) {
+function latestPointer(report, key, tradeFlow = null, tradeFlowHistory = [], macroContext = null, opportunityDiscovery = null) {
   return {
     capturedAt: report.capturedAt,
     snapshotKey: key,
@@ -55,6 +56,15 @@ function latestPointer(report, key, tradeFlow = null, tradeFlowHistory = [], mac
     ...(tradeFlow ? {tradeFlow} : {}),
     tradeFlowHistory,
     ...(macroContext ? {macroContext} : {}),
+    ...(opportunityDiscovery ? {
+      opportunityDiscovery: {
+        generatedAt: opportunityDiscovery.generatedAt,
+        status: opportunityDiscovery.status,
+        universe: opportunityDiscovery.universe,
+        candidateSummary: opportunityDiscovery.candidateSummary
+      },
+      opportunityBookHistoryBySymbol: opportunityDiscovery.bookHistoryBySymbol
+    } : {}),
     liveTradingEnabled: false,
     ordersSubmitted: false,
     fundsMoved: false
@@ -93,11 +103,13 @@ export async function runTabdealFapiCollection(env, {
     concurrency
   });
 
+  let previousPointer = null;
+  try { previousPointer = await kv.get(LATEST_KEY, "json"); } catch { previousPointer = null; }
+  const previousBookHistoryBySymbol = previousPointer?.opportunityBookHistoryBySymbol ?? {};
+
   let tradeFlow = null;
   let tradeFlowHistory = [];
   if (typeof broadcastCollector === "function") {
-    let previousPointer = null;
-    try { previousPointer = await kv.get(LATEST_KEY, "json"); } catch { previousPointer = null; }
     const previousHistory = Array.isArray(previousPointer?.tradeFlowHistory) ? previousPointer.tradeFlowHistory : [];
     try {
       const capture = await broadcastCollector({
@@ -157,8 +169,16 @@ export async function runTabdealFapiCollection(env, {
     report.macroContext = macroContext;
   }
 
+  report.opportunityDiscovery = buildTabdealFapiOpportunityDiscovery({
+    capturedAt: report.capturedAt,
+    markets: report.marketUniverse?.symbols ?? [],
+    books: report.books ?? [],
+    previousBookHistoryBySymbol,
+    tradeFlow
+  });
+
   const key = snapshotKey(report);
-  const pointer = latestPointer(report, key, tradeFlow, tradeFlowHistory, macroContext);
+  const pointer = latestPointer(report, key, tradeFlow, tradeFlowHistory, macroContext, report.opportunityDiscovery);
   const snapshotValue = JSON.stringify(report);
   if (new TextEncoder().encode(snapshotValue).byteLength > 20 * 1024 * 1024) {
     throw new Error("tabdeal_fapi_snapshot_exceeds_safe_kv_size");
@@ -463,13 +483,19 @@ export default {
       }
       if (request.method !== "GET") return json({error: "method_not_allowed"}, 405);
       if (url.pathname === "/health") return json(await health(env));
+      if (url.pathname === "/opportunities") {
+        const latest = await env.FAPI_DATA.get(LATEST_KEY, "json");
+        if (!latest?.snapshotKey) return json({status:"not_started",opportunityDiscovery:null},503);
+        const report = await env.FAPI_DATA.get(latest.snapshotKey, "json");
+        return json({capturedAt:latest.capturedAt,opportunityDiscovery:report?.opportunityDiscovery ?? null});
+      }
       if (url.pathname === "/summary") return await summary(env, url);
       if (url.pathname === "/markets") return await markets(env);
       if (url.pathname === "/snapshots") return await marketHistory(env, url);
       if (url.pathname === "/snapshots-batch") return await marketHistoryBatch(env, url);
       return json({
         service: "tabdeal-fapi-market-shadow",
-        routes: ["/health", "/summary?date=YYYY-MM-DD", "/markets",
+        routes: ["/health", "/opportunities", "/summary?date=YYYY-MM-DD", "/markets",
           "/snapshots?date=YYYY-MM-DD&symbol=BTC_USDT",
           "/snapshots-batch?date=YYYY-MM-DD&symbols=BTC_USDT,ETH_USDT"]
       });
