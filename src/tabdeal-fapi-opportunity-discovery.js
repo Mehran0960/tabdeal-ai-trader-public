@@ -212,12 +212,12 @@ export function buildTabdealFapiOpportunityDiscovery({
 
     const priorRows = history.slice(0, -1);
     const prior5m = [...priorRows].reverse().find(row => {
-      const gap = capturedAtMs - row.capturedAtMs;
+      const gap = book.capturedAtMs - row.capturedAtMs;
       return gap >= TABDEAL_FAPI_OPPORTUNITY_POLICY.minimumMomentumGapMs &&
         gap <= TABDEAL_FAPI_OPPORTUNITY_POLICY.maximumMomentum5mGapMs;
     });
     const prior15m = [...priorRows].reverse().find(row => {
-      const gap = capturedAtMs - row.capturedAtMs;
+      const gap = book.capturedAtMs - row.capturedAtMs;
       return gap >= TABDEAL_FAPI_OPPORTUNITY_POLICY.minimumMomentum15mGapMs &&
         gap <= TABDEAL_FAPI_OPPORTUNITY_POLICY.maximumMomentum15mGapMs;
     });
