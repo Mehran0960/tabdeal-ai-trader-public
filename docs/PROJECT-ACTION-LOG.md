@@ -155,3 +155,13 @@ A post-write read confirmed all three documents exist on \`main\`, the README li
 ### Decision
 
 Keep the system in collection/Paper/WAIT. Do not activate real orders or leverage until a strategy passes after-cost prospective and untouched out-of-sample tests, account/product permissions and balances are verified read-only, product-specific execution/risk adapters and order lifecycle tests pass, and the kill switch/monitoring gates pass. Existing risk limits and product-specific requirements remain in force.
+
+
+## 2026-12-12 — Combined «تبدیل مفید» coordination review
+
+- Reviewed the current Tabdeal and Mofid repository/workflow state and reconciled it against the older Tabdeal onboarding document.
+- Identified stale operational statements in `AI-START-HERE.md` that claimed scheduled GitHub Actions were absent; current main contains scheduled read-only discovery/history workflows. Added a dated superseding addendum rather than rewriting historical evidence.
+- Recorded the coordinated architecture: shared read-only intelligence/research context, venue-native data and paper ledgers, isolated execution adapters, fail-closed promotion gates.
+- Recorded latest relevant run evidence: Tabdeal full-market Spot scan `48876297515` succeeded; Mofid daily opportunity scan `48875082332` succeeded; Mofid historical evaluation `48874577059` was cancelled during evaluation after tests passed. Cancellation cause remains unproven and requires log inspection.
+- No Worker/Cron/schedule/secret/database changes; no deployments, live orders, leverage changes, or fund movements.
+- Next investigation: inspect the cancelled Mofid job logs and the latest scanner artifacts before changing runtime capacity or strategy policy.
