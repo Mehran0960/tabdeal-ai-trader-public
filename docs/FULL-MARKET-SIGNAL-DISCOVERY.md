@@ -1,6 +1,6 @@
 # Full-market Tabdeal Spot signal discovery
 
-**Status:** Implemented as a research-only extension to the public GitHub market watcher. It does not enable Paper promotion or live execution.
+**Status:** Scheduled, research-only full-market watcher. GitHub Actions runs a 13-minute public WebSocket observation every 15 minutes, subscribes the complete selected active Spot universe (up to 5,000 symbols), and appends the point-in-time market matrix plus rolling minute bars to the separate `signal-history` branch. Every run checks subscription acknowledgements, symbol updates and evidence persistence. It does not enable Paper promotion or live execution.
 
 ## Operating model
 
@@ -54,3 +54,11 @@ A candidate may move from broad discovery to focused Paper only after:
 6. Paper entries/exits reconcile against executable local bids/asks and the complete simulated portfolio.
 
 Broad evaluation is not a promise that every listed market is tradable. The purpose is to discover patterns across the entire supported universe and then reject the ones whose real activity, costs or liquidity make them unprofitable or unexecutable.
+
+
+## Scheduled coverage contract
+
+- Workflow: `.github/workflows/tabdeal-full-market-watch.yml` (every 15 minutes, 13-minute capture).
+- The operational ceiling is 5,000 active Spot markets. The report distinguishes the complete exchangeInfo inventory, selected markets, acknowledged subscriptions, symbols that actually produced updates, and persistence status. A run with missing acknowledgements or no persisted point-in-time snapshot fails its coverage gate; an artifact is still retained for diagnosis.
+- This is near-continuous sampling, not an absolute guarantee that every exchange event is captured. WebSocket disconnects, exchange limits, GitHub runner delays, and markets with no updates remain visible as coverage gaps.
+- The separate FAPI Professional perpetual collector samples the full active USDT perpetual universe in five-minute cycles (up to 150 markets per run). Its depth books are discovery evidence only; they are not forecast probabilities, orders or verified trade opportunities.
