@@ -94,12 +94,12 @@ test("exposes validated indicative Iranian FX gold and crypto references without
 test("normalizes the shared Binance derivatives benchmark as research-only data",()=>{
   const result=normalizeTabdealCentralTradingContext(payload({
     crypto_derivatives:{
-      schema_version:1,provider:"Binance USD-M public REST market data",status:"READY",
+      schema_version:1,provider:"Bybit V5 public linear market data",status:"READY",
       captured_at_ms:nowMs-30_000,markets:[{
         symbol:"BTCUSDT",status:"READY",funding_rate:0.0001,mark_index_basis_bps:2.5,
         open_interest_contracts:1234,open_interest_value_1h_change_pct:1.75,
         taker_buy_sell_ratio:1.2,
-        checks:{premium:true,openInterest:true,taker:true,oiHistory:true},
+        checks:{ticker:true,openInterestHistory:true,takerTrades:true},
         observed_at_ms:{premium:nowMs-20_000,open_interest:nowMs-10_000,taker_ratio:nowMs-600_000}
       }],
       research_only:true,affects_trade_direction:false,order_authorized:false,live_trading_enabled:false
@@ -120,7 +120,7 @@ test("rejects unknown and stale public crypto benchmark payloads",()=>{
   }),{nowMs});
   assert.equal(unknown.cryptoDerivatives.status,"UNAVAILABLE");
   const stale=normalizeTabdealCentralTradingContext(payload({
-    crypto_derivatives:{schema_version:1,provider:"Binance USD-M public REST market data",
+    crypto_derivatives:{schema_version:1,provider:"Bybit V5 public linear market data",
       status:"READY",captured_at_ms:nowMs-25*60_000,markets:[]}
   }),{nowMs});
   assert.equal(stale.cryptoDerivatives.status,"STALE");
