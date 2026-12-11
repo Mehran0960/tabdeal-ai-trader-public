@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildSignalConsensus,
   buildSignalFingerprint,
   normalizeSignal,
   scoreSignalSource,
@@ -12,6 +13,7 @@ const NOW = Date.parse("2026-11-28T12:00:00.000Z");
 function authorizedSource(overrides = {}) {
   return {
     sourceId: "provider.alpha",
+    independenceGroupId: "provider.alpha.group",
     displayName: "Provider Alpha",
     ingestionMode: "licensed_api",
     markets: ["crypto_spot", "crypto_derivatives", "equities", "etfs", "gold_funds", "commodities", "fx", "physical_gold", "fixed_income"],
@@ -196,4 +198,88 @@ test("source scoring excludes low-confidence quarantined observations", () => {
   assert.equal(score.resolvedTrades, 1);
   assert.equal(score.quarantinedSignals, 1);
   assert.equal(score.totalNetR, 1);
+});
+
+function normalizedSignal(sourceId, independenceGroupId, side = "LONG", publishedAt = "2026-11-28T11:00:00.000Z") {
+  const offset = side === "LONG" ? 0 : 1000;
+  const source = authorizedSource({
+    sourceId,
+    independenceGroupId,
+    displayName: sourceId
+  });
+  const result = normalizeSignal(validSignal({
+    side,
+    publishedAt,
+    firstSeenAt: new Date(Date.parse(publishedAt) + 3000).toISOString(),
+    expiresAt: "2026-11-28T18:00:00.000Z",
+    entry: side === "LONG" ? {min: "60000", max: "60100"} : {min: "62000", max: "62100"},
+    stopLoss: side === "LONG" ? "59000" : "63000",
+    targets: side === "LONG"
+      ? [{label:"TP1",price:"61000"},{label:"TP2",price:"62000"}]
+      : [{label:"TP1",price:"61000"},{label:"TP2",price:"60000"}]
+  }), source, {nowMs: NOW});
+  assert.equal(result.accepted, true, result.errors.join(","));
+  return result.signal;
+}
+
+test("source requires an explicit independence group for cross-channel deduplication", () => {
+  const source = authorizedSource({independenceGroupId: undefined});
+  const result = validateSignalSource(source, {nowMs: NOW});
+  assert.equal(result.accepted, false);
+  assert.ok(result.errors.includes("source_independence_group_invalid"));
+});
+
+test("consensus counts independent publisher groups, not channels or copied posts", () => {
+  const signals = [
+    normalizedSignal("alpha.telegram", "analyst.alpha"),
+    normalizedSignal("alpha.x", "analyst.alpha"),
+    normalizedSignal("beta.telegram", "analyst.beta"),
+    normalizedSignal("gamma.website", "analyst.gamma"),
+    normalizedSignal("delta.telegram", "analyst.delta", "SHORT")
+  ];
+  const result = buildSignalConsensus(signals, {nowMs: NOW});
+  const candidate = result.candidates.find(row => row.side === "LONG");
+  assert.ok(candidate);
+  assert.equal(candidate.independentSourceCount, 3);
+  assert.equal(candidate.opposingIndependentSourceCount, 1);
+  assert.equal(candidate.totalIndependentSourceCount, 4);
+  assert.equal(candidate.supportRatio, 0.75);
+  assert.equal(candidate.consensusQualified, true);
+  assert.equal(candidate.sources.some(row => row.independenceGroupId === "analyst.alpha"), true);
+  assert.equal(candidate.sources.filter(row => row.independenceGroupId === "analyst.alpha").length, 1);
+  assert.equal(candidate.executionEligible, false);
+  assert.equal(result.safety.liveTradingEnabled, false);
+});
+
+test("contradictory calls from one publisher group are excluded rather than counted twice", () => {
+  const signals = [
+    normalizedSignal("alpha.telegram", "analyst.alpha"),
+    normalizedSignal("alpha.x", "analyst.alpha", "SHORT"),
+    normalizedSignal("beta.telegram", "analyst.beta"),
+    normalizedSignal("gamma.website", "analyst.gamma"),
+    normalizedSignal("delta.blog", "analyst.delta", "SHORT")
+  ];
+  const result = buildSignalConsensus(signals, {nowMs: NOW});
+  const long = result.candidates.find(row => row.side === "LONG");
+  assert.equal(result.diagnostics.conflictingSourceGroups, 1);
+  assert.equal(long.independentSourceCount, 2);
+  assert.equal(long.consensusQualified, false);
+});
+
+test("expired, stale and low-confidence signals cannot contribute to consensus", () => {
+  const fresh = normalizedSignal("alpha.telegram", "analyst.alpha");
+  const expired = {...normalizedSignal("beta.telegram", "analyst.beta"),
+    expiresAt: "2026-11-28T11:59:00.000Z"};
+  const stale = {...normalizedSignal("gamma.website", "analyst.gamma"),
+    publishedAt: "2026-11-27T00:00:00.000Z",
+    firstSeenAt: "2026-11-27T00:00:03.000Z"};
+  const low = {...normalizedSignal("delta.blog", "analyst.delta"),
+    parser: {confidence: 0.7}};
+  const result = buildSignalConsensus([fresh, expired, stale, low], {nowMs: NOW});
+  assert.equal(result.diagnostics.accepted, 1);
+  assert.equal(result.diagnostics.expired, 1);
+  assert.equal(result.diagnostics.stale, 1);
+  assert.equal(result.diagnostics.lowConfidence, 1);
+  assert.equal(result.candidates[0].consensusQualified, false);
+  assert.equal(result.safety.orderAuthorized, false);
 });

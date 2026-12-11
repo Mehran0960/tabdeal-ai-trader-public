@@ -95,6 +95,10 @@ export function validateSignalSource(source, {nowMs = Date.now()} = {}) {
   if (!sourceId || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(sourceId)) {
     errors.push("source_id_invalid");
   }
+  const independenceGroupId = cleanString(source.independenceGroupId, 64)?.toLowerCase();
+  if (!independenceGroupId || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(independenceGroupId)) {
+    errors.push("source_independence_group_invalid");
+  }
   if (!ALLOWED_INGESTION_MODES.has(source.ingestionMode)) {
     errors.push("ingestion_mode_not_authorized");
   }
@@ -126,6 +130,7 @@ export function validateSignalSource(source, {nowMs = Date.now()} = {}) {
     errors,
     source: errors.length === 0 ? {
       sourceId,
+      independenceGroupId,
       displayName: cleanString(source.displayName, 120),
       ingestionMode: source.ingestionMode,
       markets,
@@ -256,6 +261,7 @@ export function normalizeSignal(input, source, {nowMs = Date.now()} = {}) {
     signalId: hash(`${sourceCheck.source.sourceId}|${input.publishedAt}|${rawContentHash}`),
     fingerprint: null,
     sourceId: sourceCheck.source.sourceId,
+    independenceGroupId: sourceCheck.source.independenceGroupId,
     sourceDisplayName: sourceCheck.source.displayName,
     market,
     instrument: {symbol, quoteUnit, venue, productType},
@@ -389,5 +395,215 @@ export function scoreSignalSource(records, {minimumResolvedTrades = 100, minimum
       "market_specific_execution_costs_and_fillability_required",
       "manual_risk_review_required"
     ]
+  };
+}
+
+export const SIGNAL_CONSENSUS_POLICY = Object.freeze({
+  minimumIndependentSources: 3,
+  minimumSupportRatio: 0.67,
+  maximumPublicationAgeMs: 6 * 60 * 60_000,
+  minimumParserConfidence: RESEARCH_CONFIDENCE_FLOOR
+});
+
+/**
+ * Builds a source-independence-aware consensus from already normalized signals.
+ * A signal is only a research observation: consensus never authorizes Paper or live orders.
+ * Sources that share an independenceGroupId count once; contradictory calls from the
+ * same group are excluded rather than counted as two votes.
+ */
+export function buildSignalConsensus(signals, {
+  nowMs = Date.now(),
+  minimumIndependentSources = SIGNAL_CONSENSUS_POLICY.minimumIndependentSources,
+  minimumSupportRatio = SIGNAL_CONSENSUS_POLICY.minimumSupportRatio,
+  maximumPublicationAgeMs = SIGNAL_CONSENSUS_POLICY.maximumPublicationAgeMs,
+  minimumParserConfidence = SIGNAL_CONSENSUS_POLICY.minimumParserConfidence
+} = {}) {
+  if (!Array.isArray(signals)) throw new Error("signal_consensus_input_must_be_an_array");
+  if (!Number.isSafeInteger(nowMs) || nowMs <= 0) throw new Error("signal_consensus_clock_invalid");
+  if (!Number.isSafeInteger(minimumIndependentSources) || minimumIndependentSources < 2) {
+    throw new Error("signal_consensus_minimum_sources_invalid");
+  }
+  if (!Number.isFinite(minimumSupportRatio) || minimumSupportRatio <= 0.5 || minimumSupportRatio > 1) {
+    throw new Error("signal_consensus_support_ratio_invalid");
+  }
+  if (!Number.isSafeInteger(maximumPublicationAgeMs) || maximumPublicationAgeMs < 60_000) {
+    throw new Error("signal_consensus_maximum_age_invalid");
+  }
+  if (!Number.isFinite(minimumParserConfidence) || minimumParserConfidence < 0 || minimumParserConfidence > 1) {
+    throw new Error("signal_consensus_parser_confidence_invalid");
+  }
+
+  const diagnostics = {
+    received: signals.length,
+    accepted: 0,
+    rejected: 0,
+    stale: 0,
+    expired: 0,
+    lowConfidence: 0,
+    invalidIdentity: 0,
+    conflictingSourceGroups: 0
+  };
+  const clusters = new Map();
+
+  for (const signal of signals) {
+    if (!isRecord(signal) || signal.schemaVersion !== SIGNAL_SCHEMA_VERSION ||
+        signal.researchEligible !== true || signal.executionEligible !== false ||
+        !normalizeMarket(signal.market) || !isRecord(signal.instrument) ||
+        !cleanString(signal.instrument.symbol, 48) ||
+        !cleanString(signal.instrument.quoteUnit, 24) ||
+        !cleanString(signal.instrument.productType, 32) ||
+        !["LONG", "SHORT"].includes(signal.side)) {
+      diagnostics.rejected++;
+      continue;
+    }
+
+    const publishedAtMs = parseInstant(signal.publishedAt);
+    const expiresAtMs = parseInstant(signal.expiresAt);
+    const captureAtMs = parseInstant(signal.firstSeenAt);
+    const groupId = cleanString(signal.independenceGroupId, 64)?.toLowerCase();
+    const parserConfidence = Number(signal.parser?.confidence);
+    if (!groupId || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(groupId)) {
+      diagnostics.invalidIdentity++;
+      diagnostics.rejected++;
+      continue;
+    }
+    if (publishedAtMs === null || expiresAtMs === null || captureAtMs === null ||
+        publishedAtMs > nowMs + 60_000 || captureAtMs > nowMs + 60_000 ||
+        captureAtMs < publishedAtMs - 5 * 60_000) {
+      diagnostics.rejected++;
+      continue;
+    }
+    if (nowMs - publishedAtMs > maximumPublicationAgeMs) {
+      diagnostics.stale++;
+      diagnostics.rejected++;
+      continue;
+    }
+    if (expiresAtMs <= nowMs) {
+      diagnostics.expired++;
+      diagnostics.rejected++;
+      continue;
+    }
+    if (!Number.isFinite(parserConfidence) || parserConfidence < minimumParserConfidence) {
+      diagnostics.lowConfidence++;
+      diagnostics.rejected++;
+      continue;
+    }
+
+    const key = [
+      signal.market,
+      String(signal.instrument.symbol).toUpperCase(),
+      String(signal.instrument.quoteUnit).toUpperCase(),
+      String(signal.instrument.productType).toLowerCase(),
+      String(signal.timeframe).toLowerCase()
+    ].join("|");
+    if (!clusters.has(key)) {
+      clusters.set(key, {
+        market: signal.market,
+        instrument: {
+          symbol: String(signal.instrument.symbol).toUpperCase(),
+          quoteUnit: String(signal.instrument.quoteUnit).toUpperCase(),
+          productType: String(signal.instrument.productType).toLowerCase()
+        },
+        timeframe: signal.timeframe,
+        groups: new Map()
+      });
+    }
+    const cluster = clusters.get(key);
+    if (!cluster.groups.has(groupId)) {
+      cluster.groups.set(groupId, {LONG: null, SHORT: null});
+    }
+    const group = cluster.groups.get(groupId);
+    const previous = group[signal.side];
+    if (!previous || Date.parse(signal.publishedAt) > Date.parse(previous.publishedAt)) {
+      group[signal.side] = signal;
+    }
+    diagnostics.accepted++;
+  }
+
+  const candidates = [];
+  for (const cluster of clusters.values()) {
+    const supportersBySide = {LONG: [], SHORT: []};
+    let conflictingGroups = 0;
+    for (const [independenceGroupId, directions] of cluster.groups) {
+      if (directions.LONG && directions.SHORT) {
+        conflictingGroups++;
+        continue;
+      }
+      const signal = directions.LONG || directions.SHORT;
+      if (signal) {
+        supportersBySide[signal.side].push({
+          independenceGroupId,
+          sourceId: signal.sourceId,
+          sourceDisplayName: signal.sourceDisplayName,
+          signalId: signal.signalId,
+          publishedAt: signal.publishedAt,
+          firstSeenAt: signal.firstSeenAt,
+          captureLagMs: signal.captureLagMs
+        });
+      }
+    }
+    diagnostics.conflictingSourceGroups += conflictingGroups;
+    const totalIndependentGroups = supportersBySide.LONG.length + supportersBySide.SHORT.length;
+    for (const side of ["LONG", "SHORT"]) {
+      const supporters = supportersBySide[side];
+      if (supporters.length === 0) continue;
+      const opposingCount = supportersBySide[side === "LONG" ? "SHORT" : "LONG"].length;
+      const supportRatio = totalIndependentGroups > 0 ? supporters.length / totalIndependentGroups : 0;
+      candidates.push({
+        market: cluster.market,
+        instrument: cluster.instrument,
+        timeframe: cluster.timeframe,
+        side,
+        independentSourceCount: supporters.length,
+        opposingIndependentSourceCount: opposingCount,
+        totalIndependentSourceCount: totalIndependentGroups,
+        conflictingSourceGroupCount: conflictingGroups,
+        supportRatio: Number(supportRatio.toFixed(4)),
+        consensusQualified: supporters.length >= minimumIndependentSources &&
+          supportRatio >= minimumSupportRatio,
+        sources: supporters,
+        researchOnly: true,
+        paperEligible: false,
+        executionEligible: false,
+        liveTradingEnabled: false,
+        orderAuthorized: false,
+        caveats: [
+          "source_consensus_is_not_a_success_probability",
+          "source_independence_depends_on_verified_provider_identity",
+          "source_track_record_must_be_measured_forward_net_of_costs",
+          "asset_specific_market_liquidity_and_execution_checks_required"
+        ]
+      });
+    }
+  }
+
+  candidates.sort((a, b) =>
+    Number(b.consensusQualified) - Number(a.consensusQualified) ||
+    b.independentSourceCount - a.independentSourceCount ||
+    b.supportRatio - a.supportRatio ||
+    a.instrument.symbol.localeCompare(b.instrument.symbol) ||
+    a.side.localeCompare(b.side)
+  );
+
+  return {
+    schemaVersion: SIGNAL_SCHEMA_VERSION,
+    generatedAt: new Date(nowMs).toISOString(),
+    status: candidates.some(item => item.consensusQualified)
+      ? "RESEARCH_CONSENSUS_AVAILABLE" : "NO_QUALIFIED_RESEARCH_CONSENSUS",
+    policy: {
+      minimumIndependentSources,
+      minimumSupportRatio,
+      maximumPublicationAgeMs,
+      minimumParserConfidence
+    },
+    diagnostics,
+    candidates,
+    safety: {
+      researchOnly: true,
+      paperEligible: false,
+      executionEligible: false,
+      liveTradingEnabled: false,
+      orderAuthorized: false
+    }
   };
 }
