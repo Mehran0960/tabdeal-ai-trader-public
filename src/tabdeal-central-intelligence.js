@@ -111,6 +111,61 @@ function normalizeLocalMarketReferences(raw, nowMs) {
     ageMs,indicativeOnly:true,affectsTradeDirection:false,fiat,gold,crypto};
 }
 
+function finiteNumber(value) {
+  const number=Number(value);
+  return value!==null&&value!==undefined&&value!==""&&Number.isFinite(number)?number:null;
+}
+
+function normalizeCryptoDerivatives(raw,nowMs) {
+  const unavailable={
+    provider:"Binance USD-M public REST market data",status:"UNAVAILABLE",
+    capturedAt:null,ageMs:null,markets:[],researchOnly:true,
+    affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
+  };
+  if(!isRecord(raw)||raw.schema_version!==1||
+     raw.provider!=="Binance USD-M public REST market data")return unavailable;
+  const capturedAtMs=validEpoch(raw.captured_at_ms);
+  if(capturedAtMs===null||capturedAtMs>nowMs+MAX_FUTURE_SKEW_MS)return unavailable;
+  const ageMs=Math.max(0,nowMs-capturedAtMs);
+  if(ageMs>20*60_000)return {...unavailable,status:"STALE",
+    capturedAt:new Date(capturedAtMs).toISOString(),ageMs};
+  let status=["READY","PARTIAL","UNAVAILABLE"].includes(raw.status)?raw.status:"UNAVAILABLE";
+  const allowed=new Set(["BTCUSDT","ETHUSDT","SOLUSDT","ADAUSDT"]);
+  const markets=(Array.isArray(raw.markets)?raw.markets:[]).slice(0,8)
+    .filter(isRecord).map(row=>{
+      const symbol=safeText(row.symbol,20).toUpperCase();
+      if(!allowed.has(symbol))return null;
+      const checks=isRecord(row.checks)?row.checks:{};
+      const observed=isRecord(row.observed_at_ms)?row.observed_at_ms:{};
+      return {
+        symbol,status:row.status==="READY"?"READY":"PARTIAL",
+        fundingRate:finiteNumber(row.funding_rate),
+        markIndexBasisBps:finiteNumber(row.mark_index_basis_bps),
+        openInterestContracts:positivePrice(row.open_interest_contracts),
+        openInterestValue1hChangePct:finiteNumber(row.open_interest_value_1h_change_pct),
+        takerBuySellRatio:positivePrice(row.taker_buy_sell_ratio),
+        checks:{
+          premium:checks.premium===true,
+          openInterest:checks.openInterest===true,
+          taker:checks.taker===true,
+          oiHistory:checks.oiHistory===true
+        },
+        observedAtMs:{
+          premium:validEpoch(observed.premium),
+          openInterest:validEpoch(observed.open_interest),
+          takerRatio:validEpoch(observed.taker_ratio)
+        }
+      };
+    }).filter(Boolean);
+  if(status==="READY"&&!markets.some(row=>row.status==="READY"))status="PARTIAL";
+  return {
+    provider:"Binance USD-M public REST market data",status,
+    capturedAt:new Date(capturedAtMs).toISOString(),ageMs,markets,
+    researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,
+    liveTradingEnabled:false
+  };
+}
+
 function unavailable(reason, nowMs) {
   return {
     schemaVersion:1,
@@ -128,6 +183,7 @@ function unavailable(reason, nowMs) {
     upcomingEvents:[],
     historicalEventStudy:null,
     localMarketReferences:normalizeLocalMarketReferences(null,nowMs),
+    cryptoDerivatives:normalizeCryptoDerivatives(null,nowMs),
     sourceHealth:[],
     sourceHealthSummary:{freshPrimary:0,freshAggregated:0,successful:0},
     researchOnly:true,
@@ -222,6 +278,7 @@ export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now
     successful:Math.max(0,Number(payload.freshness.successful_source_count)||0)
   };
   const historicalEventStudy=normalizeHistoricalEventStudy(payload.historical_event_study,nowMs);
+  const cryptoDerivatives=normalizeCryptoDerivatives(payload.crypto_derivatives,nowMs);
   const recentHeadlines=(Array.isArray(payload.recent_headlines)?payload.recent_headlines:[])
     .slice(0,6).filter(isRecord).map(row=>({
       title:safeText(row.title,220),
@@ -252,6 +309,7 @@ export function normalizeTabdealCentralTradingContext(payload, {nowMs = Date.now
     upcomingEvents,
     historicalEventStudy,
     localMarketReferences:normalizeLocalMarketReferences(payload.local_market_references,nowMs),
+    cryptoDerivatives,
     sourceHealth,
     sourceHealthSummary:sourceSummary,
     calibrationStatus:"NOT_CALIBRATED",
