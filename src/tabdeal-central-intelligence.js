@@ -145,15 +145,15 @@ function normalizeCryptoDerivatives(raw,nowMs) {
         openInterestValue1hChangePct:finiteNumber(row.open_interest_value_1h_change_pct),
         takerBuySellRatio:positivePrice(row.taker_buy_sell_ratio),
         checks:{
-          premium:checks.premium===true,
-          openInterest:checks.openInterest===true,
-          taker:checks.taker===true,
-          oiHistory:checks.oiHistory===true
+          premium:checks.ticker===true,
+          openInterest:checks.ticker===true,
+          taker:checks.takerTrades===true,
+          oiHistory:checks.openInterestHistory===true
         },
         observedAtMs:{
-          premium:validEpoch(observed.premium),
-          openInterest:validEpoch(observed.open_interest),
-          takerRatio:validEpoch(observed.taker_ratio)
+          premium:validEpoch(observed.ticker),
+          openInterest:validEpoch(observed.open_interest_history),
+          takerRatio:validEpoch(observed.latest_trade)
         }
       };
     }).filter(Boolean);
