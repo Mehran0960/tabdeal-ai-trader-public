@@ -134,8 +134,9 @@ function normalizePublicDerivativesContext(value,{nowMs}={}) {
     }).filter(Boolean);
   const readyCount=markets.filter(row=>row.status==="READY").length;
   const inputStatus=["READY","PARTIAL","UNAVAILABLE"].includes(value.status)?value.status:"UNAVAILABLE";
-  const status=inputStatus==="READY"&&readyCount===0?"UNAVAILABLE":
-    inputStatus==="READY"&&readyCount<markets.length?"PARTIAL":inputStatus;
+  const status=inputStatus==="READY"&&readyCount===0
+    ?(markets.length?"PARTIAL":"UNAVAILABLE")
+    :inputStatus==="READY"&&readyCount<markets.length?"PARTIAL":inputStatus;
   return {
     provider,status,capturedAt:new Date(capturedAtMs).toISOString(),ageMs,
     markets,researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
