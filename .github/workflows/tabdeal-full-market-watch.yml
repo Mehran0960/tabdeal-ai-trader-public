@@ -79,7 +79,8 @@ jobs:
           console.log(JSON.stringify(summary));
           if (!summary.symbolsWithUpdates || !summary.checkpointPersisted ||
               summary.liveTradingEnabled !== false ||
-              summary.subscribedSymbols + summary.rejectedSymbols < summary.selectedMarkets) {
+              summary.subscribedSymbols !== summary.selectedMarkets ||
+              summary.rejectedSymbols !== 0) {
             throw new Error('FULL_MARKET_WATCH_COVERAGE_OR_PERSISTENCE_INCOMPLETE');
           }
           NODE
