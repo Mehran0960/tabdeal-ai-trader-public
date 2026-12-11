@@ -35,6 +35,7 @@ import {
 } from "../../src/dual-market-timeframe-aggregation.js";
 
 import {
+  TABDEAL_IRT_PAPER_PORTFOLIO_POLICY,
   runTabdealIrtPaperPortfolio,
   readTabdealIrtPaperPortfolioSummary
 } from "../../src/tabdeal-irt-paper-portfolio.js";
@@ -429,6 +430,26 @@ export const TABDEAL_IRT_PAPER_MAX_NOTIONAL_IRT =
 export const TABDEAL_IRT_MIN_SIDE_DEPTH_USDT = 25;
 export const TABDEAL_IRT_MIN_SIDE_DEPTH_MULTIPLE = 5;
 export const TABDEAL_IRT_MAX_USDTIRT_SPREAD_BPS = 5;
+
+export function shouldRunTabdealIrtPositionManager(stateJson, symbol) {
+  const normalizedSymbol = String(symbol ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,26}IRT$/.test(normalizedSymbol) || normalizedSymbol === "USDTIRT") return false;
+  if (typeof stateJson !== "string" || !stateJson.trim()) return true;
+  let state;
+  try {
+    state = JSON.parse(stateJson);
+  } catch {
+    return true;
+  }
+  if (state?.schemaVersion !== 1 ||
+      state?.portfolioId !== TABDEAL_IRT_PAPER_PORTFOLIO_POLICY.portfolioId) return true;
+  if (state.position == null) return false;
+  const positionSymbol = String(state.position.symbol ?? "").trim().toUpperCase();
+  // An incomplete position record is uncertain: keep the manager enabled so it
+  // can fail closed and surface the integrity issue rather than silently skip it.
+  if (!/^[A-Z0-9]{2,26}IRT$/.test(positionSymbol) || positionSymbol === "USDTIRT") return true;
+  return positionSymbol === normalizedSymbol;
+}
 
 const DYNAMIC_WATCHLIST_REFRESH_MS = 15 * 60_000;
 const DYNAMIC_WATCHLIST_STALE_RETRY_MS = 60_000;
@@ -3143,19 +3164,24 @@ export default {
           console.warn("TABDEAL_IRT_LOCAL_PAPER_POLL_SKIPPED",JSON.stringify({symbol,pollStatus:poll.status}));
           continue;
         }
-        // Manage any open Toman position on every minute tick, independently
-        // of the five-minute signal cadence. This path only reads local candles
-        // and writes the isolated D1 Paper ledger.
-        const positionUpdate=await runTabdealIrtPaperPortfolio(env,{
-          symbol,nowMs:Date.now(),allowNewEntries:false
-        });
-        if(positionUpdate.status==="position_updated"||positionUpdate.status==="blocked"||
-           positionUpdate.status==="halted"||Number(positionUpdate.eventsRecorded||0)>0){
-          console.info("TABDEAL_IRT_PAPER_PORTFOLIO",JSON.stringify({
-            symbol,status:positionUpdate.status,reason:positionUpdate.reason||null,
-            eventsRecorded:Number(positionUpdate.eventsRecorded||0),
-            liveTradingEnabled:false,exchangeOrdersCreated:0,fundsMoved:false
-          }));
+        // The IRT ledger has one shared virtual portfolio. Only acquire its D1
+        // lease on the minute loop when this symbol actually owns an open
+        // position. Five-minute signal evaluation below remains active while flat.
+        const portfolioState=await env.DB.prepare(
+          "SELECT state_json FROM tabdeal_irt_paper_portfolio_state WHERE portfolio_id=?"
+        ).bind(TABDEAL_IRT_PAPER_PORTFOLIO_POLICY.portfolioId).first();
+        if(shouldRunTabdealIrtPositionManager(portfolioState?.state_json,symbol)){
+          const positionUpdate=await runTabdealIrtPaperPortfolio(env,{
+            symbol,nowMs:Date.now(),allowNewEntries:false
+          });
+          if(positionUpdate.status==="position_updated"||positionUpdate.status==="blocked"||
+             positionUpdate.status==="halted"||Number(positionUpdate.eventsRecorded||0)>0){
+            console.info("TABDEAL_IRT_PAPER_PORTFOLIO",JSON.stringify({
+              symbol,status:positionUpdate.status,reason:positionUpdate.reason||null,
+              eventsRecorded:Number(positionUpdate.eventsRecorded||0),
+              liveTradingEnabled:false,exchangeOrdersCreated:0,fundsMoved:false
+            }));
+          }
         }
         if(shouldRunTabdealPaperBot(event)){
           const result=await runTabdealLocalIrtPaperCapture(env,{symbol,allowedSymbols:TABDEAL_IRT_PAPER_WATCHLIST});

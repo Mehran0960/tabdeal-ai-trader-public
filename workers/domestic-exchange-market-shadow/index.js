@@ -449,11 +449,10 @@ async function captureOnce(env,trigger="cron") {
 }
 
 
-// Market listings and 24h turnover change much slower than live books. Keep
-// broad catalog discovery on a four-hour cadence; the separate cross-venue
-// sampler continues checking selected order books at its shorter cadence.
-// This keeps the account-wide free D1 write budget available for live candles.
-export const DOMESTIC_UNIVERSE_CAPTURE_COOLDOWN_MS = 4 * 60 * 60_000;
+// Listings and indicative 24h turnover are discovery metadata, not execution prices.
+// Refresh the broad catalog once daily; the independent cross-venue book sampler
+// continues refreshing selected live books at its shorter cadence.
+export const DOMESTIC_UNIVERSE_CAPTURE_COOLDOWN_MS = 24 * 60 * 60_000;
 const UNIVERSE_CAPTURE_COOLDOWN_MS = DOMESTIC_UNIVERSE_CAPTURE_COOLDOWN_MS;
 const UNIVERSE_RETENTION_DAYS = 30;
 const UNIVERSE_ENDPOINTS = Object.freeze({
