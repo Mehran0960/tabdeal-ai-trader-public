@@ -118,12 +118,12 @@ function finiteNumber(value) {
 
 function normalizeCryptoDerivatives(raw,nowMs) {
   const unavailable={
-    provider:"Binance USD-M public REST market data",status:"UNAVAILABLE",
+    provider:"Bybit V5 public linear market data",status:"UNAVAILABLE",
     capturedAt:null,ageMs:null,markets:[],researchOnly:true,
     affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
   };
   if(!isRecord(raw)||raw.schema_version!==1||
-     raw.provider!=="Binance USD-M public REST market data")return unavailable;
+     raw.provider!=="Bybit V5 public linear market data")return unavailable;
   const capturedAtMs=validEpoch(raw.captured_at_ms);
   if(capturedAtMs===null||capturedAtMs>nowMs+MAX_FUTURE_SKEW_MS)return unavailable;
   const ageMs=Math.max(0,nowMs-capturedAtMs);
@@ -159,7 +159,7 @@ function normalizeCryptoDerivatives(raw,nowMs) {
     }).filter(Boolean);
   if(status==="READY"&&!markets.some(row=>row.status==="READY"))status="PARTIAL";
   return {
-    provider:"Binance USD-M public REST market data",status,
+    provider:"Bybit V5 public linear market data",status,
     capturedAt:new Date(capturedAtMs).toISOString(),ageMs,markets,
     researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,
     liveTradingEnabled:false
