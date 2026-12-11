@@ -6,9 +6,11 @@ import {buildTabdealFapiOpportunityDiscovery} from "../../src/tabdeal-fapi-oppor
 
 const RETENTION_SECONDS = 14 * 24 * 60 * 60;
 const SCAN_INTERVAL_MINUTES = 5;
-// Cloudflare currently enforces a 50-external-subrequest budget for this Worker.
-// /ping and /exchangeInfo reserve two, leaving 48 public depth requests.
-const MAX_DEPTH_MARKETS = 48;
+// Cloudflare enforces a 50-subrequest budget for this Worker invocation.
+// Reserve two for /ping and /exchangeInfo, one for the shared macro service binding,
+// and keep one spare slot for runtime variance: 47 depth + 2 probes + 1 context = 50.
+// With eight pinned core markets, 47 books still covers 123 active markets in 3 rotations (15m).
+const MAX_DEPTH_MARKETS = 47;
 const DEPTH_LIMIT = 20;
 const QUOTE_NOTIONALS = Object.freeze([0.4, 2, 5, 10, 20]);
 const SNAPSHOT_PREFIX = "fapi-snapshots/";
