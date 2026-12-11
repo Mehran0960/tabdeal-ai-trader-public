@@ -101,7 +101,7 @@ function normalizePublicDerivativesContext(value,{nowMs}={}) {
       const premiumAt=observedTime(observed.premium);
       const oiAt=observedTime(observed.openInterest);
       const takerAt=observedTime(observed.takerRatio);
-      const premiumFresh=premiumAt!==null&&nowMs-premiumAt<=15*60_000;
+      const premiumFresh=premiumAt!==null&&nowMs-premiumAt<=20*60_000;
       const oiFresh=oiAt!==null&&nowMs-oiAt<=90*60_000;
       const takerFresh=takerAt!==null&&nowMs-takerAt<=90*60_000;
       const ready=checks.premium===true&&checks.openInterest===true&&
