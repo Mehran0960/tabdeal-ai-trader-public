@@ -91,7 +91,7 @@ test("exposes validated indicative Iranian FX gold and crypto references without
   assert.equal(result.orderAuthorized,false);
 });
 
-test("normalizes the shared Binance derivatives benchmark as research-only data",()=>{
+test("normalizes the shared Bybit derivatives benchmark as research-only data",()=>{
   const result=normalizeTabdealCentralTradingContext(payload({
     crypto_derivatives:{
       schema_version:1,provider:"Bybit V5 public linear market data",status:"READY",
@@ -100,7 +100,7 @@ test("normalizes the shared Binance derivatives benchmark as research-only data"
         open_interest_contracts:1234,open_interest_value_1h_change_pct:1.75,
         taker_buy_sell_ratio:1.2,
         checks:{ticker:true,openInterestHistory:true,takerTrades:true},
-        observed_at_ms:{premium:nowMs-20_000,open_interest:nowMs-10_000,taker_ratio:nowMs-600_000}
+        observed_at_ms:{ticker:nowMs-20_000,open_interest_history:nowMs-10_000,latest_trade:nowMs-600_000}
       }],
       research_only:true,affects_trade_direction:false,order_authorized:false,live_trading_enabled:false
     }
