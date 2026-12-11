@@ -1,3 +1,60 @@
+## Combined project operating addendum — 2026-12-12
+
+This addendum supersedes earlier operational statements in this file wherever they conflict with the verified repository and workflow state below. Historical reports remain historical evidence; do not silently reinterpret their dates.
+
+### Current repository and automation evidence
+
+- The latest main-branch commit observed during the 2026-12-12 review was `0746f101093f7156c9dcaaf92f3680d7d6e6ee54` (2026-12-11 21:22 UTC), titled "Reserve FAPI request budget for shared macro context".
+- The main branch currently contains scheduled GitHub Actions workflows; the older statement below claiming that main has only CI is stale:
+  - `.github/workflows/tabdeal-full-market-watch.yml`: read-only full Spot opportunity discovery every 15 minutes, with a 13-minute observation window and append-only evidence.
+  - `.github/workflows/tabdeal-dynamic-spot-feed.yml`: dynamic market history/watchlist capture every two hours.
+  - `.github/workflows/tabdeal-official-ohlcv-history.yml`: official multi-horizon OHLCV history capture every two hours.
+  - `.github/workflows/ci-only.yml`: validation for PR/manual events.
+- Run `48876297515` (full-market Spot opportunity discovery) completed successfully on 2026-12-11 21:23 UTC and produced artifact `tabdeal-full-market-spot-watch-48876297515-1`. A successful scan proves that workflow execution completed; it does not prove a profitable strategy or live readiness.
+- The separate FAPI research collector remains market-data-only. Do not infer account entitlement, order support, or permission to use leverage from public order-book coverage.
+- The older 2026-12-09 operational addendum's claim that the FAPI Worker itself owns a five-minute Cron is not a safe current assumption: the later reviewed architecture routes FAPI collection through the Tabdeal runtime/service-binding path. Recheck deployed bindings and schedules before changing runtime topology.
+
+### Coordinated Mofid status observed on 2026-12-12
+
+The companion repository is https://github.com/Mehran0960/mofid-ai-trader. Its latest main commit observed was `efbd71f37c1e6370a08a010a37df56d7fce91c1a` (2026-12-11 21:02 UTC).
+
+- `daily-opportunity-scan.yml`: scheduled paper-only opportunity scan.
+- `afterhours-flow-scan.yml`: read-only historical flow scan.
+- `historical-research.yml`: weekly multi-horizon research.
+- `mofid-account-snapshot.yml`: read-only private account snapshot, explicitly with live order writes disabled.
+- The Mofid daily opportunity scan run `48875082332` completed successfully on 2026-12-11.
+- The historical multi-horizon run `48874577059` was cancelled during its evaluation step after setup and tests passed. The reason is not established by the available evidence; investigate the job logs before changing timeouts, data limits, or schedules.
+- A successful account-snapshot workflow trigger is not proof that a fresh account snapshot was retrieved; the workflow's session/time-window gates must be checked.
+
+### Combined project architecture and decision
+
+Treat "تبدیل مفید" as one research and decision-support system with two isolated venue adapters, not as a codebase that blindly merges order execution:
+
+1. Shared research/intelligence: timestamped macro, news, cross-asset and market-regime context with source, freshness, coverage and confidence diagnostics. Context may rank or veto research hypotheses; it cannot directly authorize orders.
+2. Venue-specific data adapters: preserve each venue's native symbols, quote units, trading calendar, market rules, fee model, liquidity and data provenance.
+3. Independent strategy evaluation: separate Spot/USDT/Toman and Mofid instrument universes; no cross-venue price, fee, account or execution assumptions without explicit normalization and validation.
+4. Independent paper ledgers and risk gates: never net balances or positions across venues. A combined dashboard may aggregate reporting only after currency/time normalization.
+5. Separate execution adapters: Mofid UI/offline-order lifecycle and Tabdeal Spot/FAPI semantics remain isolated. Unknown order state, stale data, incomplete account checks, unsupported products, or failed reconciliation must fail closed to WAIT / NO TRADE.
+
+### Promotion policy
+
+- Keep all order-writing and fund-moving paths disabled during this research phase.
+- Do not promote a strategy on in-sample performance, a model score, a single successful scan, or a simulated fill.
+- Require realistic after-cost results, untouched out-of-sample testing, prospective paper evidence, drawdown and concentration limits, data-quality gates, and complete order lifecycle/recovery tests before proposing a separately reviewed live release.
+- Never alter or reclaim another project's Worker, Cron, secret, database, or schedule as a capacity shortcut. Existing shared resources remain untouched unless the owner is informed and separately approves a specific change.
+
+### Immediate engineering priorities
+
+1. Inspect and explain the cancelled Mofid historical evaluation from its job logs; fix only a demonstrated cause.
+2. Reconcile this handoff with the current workflow YAMLs and maintain a dated action log.
+3. Compare the latest Tabdeal and Mofid artifacts using common timestamped diagnostics: coverage, stale/missing data, opportunity counts, cost assumptions, net markouts, paper fills and failure reasons.
+4. Build a common read-only opportunity/evidence schema while preserving venue-native source records and ledgers.
+5. Keep WAIT / NO TRADE until strategy and execution gates are demonstrably passed.
+
+No Worker/Cron was moved, deleted, merged or reconfigured during this review. No live order, transfer, leverage change, or deployment was performed.
+ 
+---
+
 # AI Start Here — Tabdeal AI Trader
 
 **Last verified:** 2026-12-09  
