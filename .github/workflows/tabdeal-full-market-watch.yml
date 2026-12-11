@@ -2,6 +2,16 @@ name: Tabdeal full-market Spot opportunity discovery (read-only)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/tabdeal-full-market-watch.yml"
+      - "scripts/tabdeal-live-market-watch.mjs"
+      - "src/tabdeal-live-market-watch.js"
+      - "docs/FULL-MARKET-SIGNAL-DISCOVERY.md"
+      - "tests/tabdeal-live-market-watch.test.mjs"
+      - "tests/tabdeal-live-market-watch-irt.test.mjs"
   schedule:
     # A 13-minute observation window every 15 minutes; the full selected Spot
     # universe is subscribed during each run and the point-in-time matrix is
