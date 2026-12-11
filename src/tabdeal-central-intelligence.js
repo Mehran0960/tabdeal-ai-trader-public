@@ -118,12 +118,12 @@ function finiteNumber(value) {
 
 function normalizeCryptoDerivatives(raw,nowMs) {
   const unavailable={
-    provider:"Binance USD-M public REST market data",status:"UNAVAILABLE",
+    provider:"Bybit V5 public linear market data",status:"UNAVAILABLE",
     capturedAt:null,ageMs:null,markets:[],researchOnly:true,
     affectsTradeDirection:false,orderAuthorized:false,liveTradingEnabled:false
   };
   if(!isRecord(raw)||raw.schema_version!==1||
-     raw.provider!=="Binance USD-M public REST market data")return unavailable;
+     raw.provider!=="Bybit V5 public linear market data")return unavailable;
   const capturedAtMs=validEpoch(raw.captured_at_ms);
   if(capturedAtMs===null||capturedAtMs>nowMs+MAX_FUTURE_SKEW_MS)return unavailable;
   const ageMs=Math.max(0,nowMs-capturedAtMs);
@@ -145,21 +145,21 @@ function normalizeCryptoDerivatives(raw,nowMs) {
         openInterestValue1hChangePct:finiteNumber(row.open_interest_value_1h_change_pct),
         takerBuySellRatio:positivePrice(row.taker_buy_sell_ratio),
         checks:{
-          premium:checks.premium===true,
-          openInterest:checks.openInterest===true,
-          taker:checks.taker===true,
-          oiHistory:checks.oiHistory===true
+          premium:checks.ticker===true,
+          openInterest:checks.ticker===true,
+          taker:checks.takerTrades===true,
+          oiHistory:checks.openInterestHistory===true
         },
         observedAtMs:{
-          premium:validEpoch(observed.premium),
-          openInterest:validEpoch(observed.open_interest),
-          takerRatio:validEpoch(observed.taker_ratio)
+          premium:validEpoch(observed.ticker),
+          openInterest:validEpoch(observed.open_interest_history),
+          takerRatio:validEpoch(observed.latest_trade)
         }
       };
     }).filter(Boolean);
   if(status==="READY"&&!markets.some(row=>row.status==="READY"))status="PARTIAL";
   return {
-    provider:"Binance USD-M public REST market data",status,
+    provider:"Bybit V5 public linear market data",status,
     capturedAt:new Date(capturedAtMs).toISOString(),ageMs,markets,
     researchOnly:true,affectsTradeDirection:false,orderAuthorized:false,
     liveTradingEnabled:false
