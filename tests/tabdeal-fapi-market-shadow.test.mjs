@@ -74,7 +74,7 @@ function fakeFetch() {
   return {fetchImpl, requests};
 }
 
-test("production default keeps the full FAPI universe cycle at 20 minutes within a smaller subrequest budget", async () => {
+test("production default samples the whole active FAPI universe every five minutes", async () => {
   const FAPI_DATA=makeKV();
   const core=["BTC_USDT","ETH_USDT","XRP_USDT","SOL_USDT","BNB_USDT","DOGE_USDT","ADA_USDT","TRX_USDT"];
   const nonCore=Array.from({length:115},(_,i)=>"ALT"+i+"_USDT");
@@ -97,11 +97,11 @@ test("production default keeps the full FAPI universe cycle at 20 minutes within
     nowMs:Date.parse("2026-12-10T04:00:00.000Z"),fetchImpl
   });
   assert.equal(report.activeMarketCount,123);
-  assert.equal(report.selectedForDepth,38);
-  assert.equal(report.validBooks,38);
-  assert.equal(report.rotationGroupCount,4);
-  assert.equal(report.fullUniverseCycleMinutes,20);
-  assert.equal(requests.filter(url=>url.includes("/depth?")).length,38);
+  assert.equal(report.selectedForDepth,123);
+  assert.equal(report.validBooks,123);
+  assert.equal(report.rotationGroupCount,1);
+  assert.equal(report.fullUniverseCycleMinutes,5);
+  assert.equal(requests.filter(url=>url.includes("/depth?")).length,123);
   assert.equal(report.kvWrites,2);
   assert.equal(report.execution.ordersSubmitted,false);
   assert.equal(report.liveTradingEnabled,false);
