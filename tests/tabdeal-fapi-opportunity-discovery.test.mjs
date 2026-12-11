@@ -76,6 +76,44 @@ test("sampled trade tape can confirm direction but cannot bypass execution block
   assert.equal(report.candidates[0].paperEligible,false);
 });
 
+test("uses a recent cached book for broad discovery while marking it non-current and blocked",()=>{
+  const report=buildTabdealFapiOpportunityDiscovery({
+    capturedAt:at,
+    markets:[markets[0]],
+    books:[],
+    previousBookHistoryBySymbol:{
+      BTC_USDT:[{capturedAt:"2026-12-11T12:00:00.000Z",midPrice:100,
+        bestBid:99.9,bestAsk:100.1,depthImbalance:0.7,spreadBps:20,
+        bidTop5Quote:500,askTop5Quote:450}]
+    }
+  });
+  assert.equal(report.universe.marketsWithCurrentBooks,0);
+  assert.equal(report.universe.marketsWithCachedRecentBooks,1);
+  assert.equal(report.universe.marketsWithoutRecentBooks,0);
+  assert.equal(report.candidateSummary.generated,1);
+  assert.equal(report.candidates[0].observationFreshness,"CACHED_RECENT");
+  assert.equal(report.candidates[0].observationAgeMs,5*60_000);
+  assert.equal(report.candidates[0].observedAt,"2026-12-11T12:00:00.000Z");
+  assert.equal(report.candidates[0].executionStatus,"BLOCKED");
+  assert.ok(report.candidates[0].blockers.includes("cached_book_observation_not_current"));
+});
+
+test("rejects cached order books older than the full-universe rotation window",()=>{
+  const report=buildTabdealFapiOpportunityDiscovery({
+    capturedAt:at,
+    markets:[markets[0]],
+    books:[],
+    previousBookHistoryBySymbol:{
+      BTC_USDT:[{capturedAt:"2026-12-11T11:44:00.000Z",midPrice:100,
+        depthImbalance:0.7,spreadBps:20}]
+    }
+  });
+  assert.equal(report.universe.marketsWithCachedRecentBooks,0);
+  assert.equal(report.universe.marketsWithoutRecentBooks,1);
+  assert.equal(report.candidateSummary.generated,0);
+  assert.equal(report.marketEvaluations[0].observationStatus,"NOT_SAMPLED_OR_BOOK_UNAVAILABLE");
+});
+
 test("records every market even when no usable book is sampled",()=>{
   const report=buildTabdealFapiOpportunityDiscovery({capturedAt:at,markets,books:[]});
   assert.equal(report.marketEvaluations.length,3);
