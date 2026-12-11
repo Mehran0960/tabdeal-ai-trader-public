@@ -74,7 +74,7 @@ function fakeFetch() {
   return {fetchImpl, requests};
 }
 
-test("production default samples the whole active FAPI universe every five minutes", async () => {
+test("production default covers the full active FAPI universe within three five-minute batches", async () => {
   const FAPI_DATA=makeKV();
   const core=["BTC_USDT","ETH_USDT","XRP_USDT","SOL_USDT","BNB_USDT","DOGE_USDT","ADA_USDT","TRX_USDT"];
   const nonCore=Array.from({length:115},(_,i)=>"ALT"+i+"_USDT");
@@ -93,18 +93,30 @@ test("production default samples the whole active FAPI universe every five minut
     })};
     throw new Error("unexpected_url");
   };
-  const report=await runTabdealFapiCollection({FAPI_DATA},{
-    nowMs:Date.parse("2026-12-10T04:00:00.000Z"),fetchImpl
-  });
-  assert.equal(report.activeMarketCount,123);
-  assert.equal(report.selectedForDepth,123);
-  assert.equal(report.validBooks,123);
-  assert.equal(report.rotationGroupCount,1);
-  assert.equal(report.fullUniverseCycleMinutes,5);
-  assert.equal(requests.filter(url=>url.includes("/depth?")).length,123);
-  assert.equal(report.kvWrites,2);
-  assert.equal(report.execution.ordersSubmitted,false);
-  assert.equal(report.liveTradingEnabled,false);
+  const baseTime=Date.parse("2026-12-10T04:00:00.000Z");
+  const covered=new Set();
+  let totalDepthRequests=0;
+  for(let batch=0;batch<3;batch++){
+    const report=await runTabdealFapiCollection({FAPI_DATA},{
+      nowMs:baseTime+batch*5*60_000,fetchImpl
+    });
+    const pointer=JSON.parse(FAPI_DATA.values.get("fapi/latest"));
+    const snapshot=JSON.parse(FAPI_DATA.values.get(pointer.snapshotKey));
+    const selected=snapshot.books.map(book=>book.symbol);
+    selected.forEach(symbol=>covered.add(symbol));
+    totalDepthRequests+=selected.length;
+    assert.equal(report.selectedForDepth,selected.length);
+    assert.ok(report.selectedForDepth<=48);
+    assert.equal(report.validBooks,report.selectedForDepth);
+    assert.equal(report.rotationGroupCount,3);
+    assert.equal(report.fullUniverseCycleMinutes,15);
+    assert.equal(requests.filter(url=>url.includes("/depth?")).length,
+      totalDepthRequests);
+    assert.equal(report.execution.ordersSubmitted,false);
+    assert.equal(report.liveTradingEnabled,false);
+  }
+  assert.equal(covered.size,123);
+  assert.equal(FAPI_DATA.calls.puts.length,6);
 });
 
 test("FAPI collector writes one durable snapshot and one latest pointer with 14-day TTL", async () => {
