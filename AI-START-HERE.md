@@ -14,6 +14,20 @@ This addendum supersedes earlier operational statements in this file wherever th
 - The separate FAPI research collector remains market-data-only. Do not infer account entitlement, order support, or permission to use leverage from public order-book coverage.
 - The older 2026-12-09 operational addendum's claim that the FAPI Worker itself owns a five-minute Cron is not a safe current assumption: the later reviewed architecture routes FAPI collection through the Tabdeal runtime/service-binding path. Recheck deployed bindings and schedules before changing runtime topology.
 
+### Artifact-level audit — Tabdeal run 48876297515
+
+The archived `latest.json` artifact was downloaded and inspected rather than relying only on the green workflow status.
+
+- The run observed 1,020 active Spot markets and received updates for all 1,020 symbols. It opened six WebSocket connections and reconnected five times.
+- It recorded 266,947 recognized depth-stream messages and 40,245 invalid messages (about 15.1% of recognized messages). The current parser rejects a message when either side of the depth update is empty; because the stream's snapshot/delta semantics have not been independently confirmed, do not relax this validation or treat those messages as valid book snapshots without a correct sequence-aware local book reconstruction.
+- At the final observation, all 1,020 markets had only 8–10 minute bars and three trailing contiguous minute bars; 861 were blocked by book-quality gates, 159 passed the preliminary book-quality gate, and zero discovery candidates were emitted in that final observation. The report status was `warming_up`, with zero 15-minute-ready markets and zero 60-minute-ready markets.
+- The artifact reported no restored symbols at run start. The workflow does load rolling state from the `signal-history` checkout, and it persisted a checkpoint at run end. The next run must be checked to confirm that the state actually restores and contiguous history grows; one green run is not proof of continuous multi-run readiness.
+- The USDT/IRT bridge was unavailable in the artifact, blocking all 508 IRT-quoted markets from liquidity qualification. This must be resolved from fresh, validated bridge data before IRT depth can be compared on a common scale.
+- The configured provisional friction was 40 bps per order in fees plus 10 bps per order in slippage (nominally 100 bps round trip before spread and other execution effects). This is a conservative placeholder, not a verified account fee schedule. Strategy ranking must use actual venue/account costs where available.
+- No trade was authorized, no private account data was read, no orders were placed and no funds were moved.
+
+**Engineering decision:** do not lower spread/depth/history gates to manufacture candidates. Verify cross-run state restoration, bridge freshness, message semantics and actual fee assumptions first. A valid book-quality pass or a watch candidate is not an executable opportunity.
+
 ### Coordinated Mofid status observed on 2026-12-12
 
 The companion repository is https://github.com/Mehran0960/mofid-ai-trader. Its latest main commit observed was `efbd71f37c1e6370a08a010a37df56d7fce91c1a` (2026-12-11 21:02 UTC).
