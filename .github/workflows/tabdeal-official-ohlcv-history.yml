@@ -1,0 +1,94 @@
+name: Tabdeal Official Multi-Horizon OHLCV Archive
+
+on:
+  # Capture missed official Spot candles incrementally every two hours.
+  # The collector remains research-only and writes to the append-only archive branch.
+  schedule:
+    - cron: "31 */2 * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/tabdeal-official-ohlcv-history.yml"
+      - "scripts/collect-tabdeal-official-ohlcv.mjs"
+      - "src/tabdeal-official-ohlcv.js"
+      - "tests/tabdeal-official-ohlcv.test.mjs"
+      - "tests/tabdeal-official-ohlcv-archive.test.mjs"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tabdeal-official-multihorizon-ohlcv
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout trusted main-branch code
+        uses: actions/checkout@v4
+
+      - name: Checkout append-only research branch
+        uses: actions/checkout@v4
+        with:
+          ref: signal-history
+          path: signal-history
+          token: ${{ github.token }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate official OHLCV collector and archive tests
+        run: |
+          node --check src/tabdeal-official-ohlcv.js
+          node --check scripts/collect-tabdeal-official-ohlcv.mjs
+          node --test tests/tabdeal-official-ohlcv.test.mjs tests/tabdeal-official-ohlcv-archive.test.mjs
+
+      - name: Capture official Tabdeal Spot OHLCV across all research horizons
+        run: |
+          node scripts/collect-tabdeal-official-ohlcv.mjs \
+            --history-dir signal-history/data/tabdeal-official-ohlcv \
+            --mode auto \
+            --output artifacts/tabdeal-official-ohlcv/latest.json
+
+      - name: Upload sanitized capture report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tabdeal-official-multihorizon-ohlcv-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/tabdeal-official-ohlcv/latest.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Publish append-only OHLCV history
+        if: success()
+        shell: bash
+        run: |
+          cd signal-history
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/tabdeal-official-ohlcv/
+          if git diff --cached --quiet; then
+            echo "No new official OHLCV candles or revisions."
+            exit 0
+          fi
+          git commit -m "data: refresh official Tabdeal multi-horizon OHLCV archive"
+          for attempt in 1 2 3 4; do
+            if git push origin signal-history; then
+              exit 0
+            fi
+            git fetch origin signal-history
+            if ! git rebase origin/signal-history; then
+              git rebase --abort
+              echo "Research branch changed with conflicting edits; preserve the artifact and retry on the next scheduled run."
+              exit 1
+            fi
+          done
+          echo "Could not publish official OHLCV evidence after four safe retries."
+          exit 1
