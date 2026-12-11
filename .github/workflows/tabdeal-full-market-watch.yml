@@ -1,0 +1,95 @@
+name: Tabdeal full-market Spot opportunity discovery (read-only)
+
+on:
+  workflow_dispatch:
+  schedule:
+    # A 13-minute observation window every 15 minutes; the full selected Spot
+    # universe is subscribed during each run and the point-in-time matrix is
+    # appended to the separate research branch.
+    - cron: "*/15 * * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tabdeal-full-market-spot-watch
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - name: Checkout trusted main-branch code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout append-only research branch
+        uses: actions/checkout@v4
+        with:
+          ref: signal-history
+          path: signal-history
+          token: ${{ github.token }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate full-market discovery and safety tests
+        run: |
+          node --check src/tabdeal-live-market-watch.js
+          node --check scripts/tabdeal-live-market-watch.mjs
+          node --test tests/tabdeal-live-market-watch.test.mjs tests/tabdeal-live-market-watch-irt.test.mjs
+
+      - name: Observe every selected active Spot pair and persist point-in-time evidence
+        run: |
+          node scripts/tabdeal-live-market-watch.mjs \
+            --mode continuous \
+            --duration-minutes 13 \
+            --max-markets 5000 \
+            --batch-size 25 \
+            --history-repo signal-history \
+            --state-file data/tabdeal-live-market-watch/rolling-state.json \
+            --snapshot-dir data/tabdeal-market-universe \
+            --persist-every-minutes 60 \
+            --output artifacts/tabdeal-live-market-watch/latest.json
+
+      - name: Enforce observable coverage and successful evidence checkpoint
+        if: always() && hashFiles('artifacts/tabdeal-live-market-watch/latest.json') != ''
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFile} from 'node:fs/promises';
+          const r = JSON.parse(await readFile('artifacts/tabdeal-live-market-watch/latest.json','utf8'));
+          const u = r.universe || {};
+          const c = r.connectionStats || {};
+          const checkpoint = (r.checkpoints || []).at(-1);
+          const summary = {
+            activeSpotMarkets: u.activeSupportedSpotMarkets ?? 0,
+            selectedMarkets: u.selectedMarketCount ?? 0,
+            subscribedSymbols: c.subscriptionAcceptedSymbols ?? 0,
+            rejectedSymbols: c.subscriptionRejectedSymbols ?? 0,
+            symbolsWithUpdates: c.distinctSymbolsWithUpdates ?? 0,
+            checkpointPersisted: checkpoint?.persisted === true,
+            checkpointReason: checkpoint?.reason ?? null,
+            liveTradingEnabled: r.safety?.liveTradingEnabled ?? true
+          };
+          console.log(JSON.stringify(summary));
+          if (!summary.symbolsWithUpdates || !summary.checkpointPersisted ||
+              summary.liveTradingEnabled !== false ||
+              summary.subscribedSymbols !== summary.selectedMarkets ||
+              summary.rejectedSymbols !== 0) {
+            throw new Error('FULL_MARKET_WATCH_COVERAGE_OR_PERSISTENCE_INCOMPLETE');
+          }
+          NODE
+
+      - name: Upload sanitized full-market coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tabdeal-full-market-spot-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/tabdeal-live-market-watch/latest.json
+          if-no-files-found: warn
+          retention-days: 30
