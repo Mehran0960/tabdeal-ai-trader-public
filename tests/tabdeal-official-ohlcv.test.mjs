@@ -224,8 +224,10 @@ test("public OHLCV history never qualifies for live execution", () => {
 
 test("research collection profiles include intraday and multi-horizon native Tabdeal candles", () => {
   assert.deepEqual(TABDEAL_OFFICIAL_OHLCV_PROFILES.map(row => row.resolution), [
-    "5", "15", "60", "240", "1D"
+    "5", "15", "60", "240", "1D", "1W"
   ]);
+  assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "1W").lookbackDays, 1_460);
+  assert.equal(TABDEAL_OFFICIAL_OHLCV_INTERVALS["1W"].interval, "1w");
   assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "5").lookbackDays, 30);
   assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "15").lookbackDays, 90);
   assert.equal(TABDEAL_OFFICIAL_OHLCV_PROFILES.find(row => row.resolution === "240").lookbackDays, 202);
