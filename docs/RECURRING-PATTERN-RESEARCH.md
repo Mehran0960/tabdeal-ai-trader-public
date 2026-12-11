@@ -39,3 +39,18 @@ Professional leverage is a distinct product lane, not a spot strategy with a lev
 6. Publish candidate reports; keep all execution switches unchanged.
 
 The present opportunity engine's current lack of qualified candidates is a reason to improve evidence, not to relax thresholds.
+
+
+## Event-impact adapter
+
+Consume the shared event contract from the Mofid macro-intelligence layer. Do not build a duplicate news crawler or polling schedule. Preserve event occurrence, publication, first-seen and ingestion times separately; deduplicate syndicated copies and retain revisions.
+
+For each confirmed or developing event, map transmission channels to:
+- crypto spot and Professional derivatives risk appetite;
+- oil, gold, dollar and broad risk proxies where reliable feeds exist;
+- funding, basis, volatility, depth, trade flow and liquidation-risk proxies;
+- the global regime and event windows already used by the opportunity engine.
+
+For each event, produce scenarios and candidate horizons, then measure abnormal returns against benchmarks and concurrent-market controls. Explicitly identify priced-in information and confounding events. A geopolitical headline may justify a risk alert or a paper research candidate; it must not directly authorize a long/short position.
+
+Professional execution remains separately gated by verified funding, fee, margin, mark-price and liquidation mechanics. Missing or stale market data means observe-only.
