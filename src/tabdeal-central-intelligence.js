@@ -140,6 +140,9 @@ function normalizeCryptoDerivatives(raw,nowMs) {
       return {
         symbol,status:row.status==="READY"?"READY":"PARTIAL",
         fundingRate:finiteNumber(row.funding_rate),
+        markPrice:positivePrice(row.mark_price),
+        indexPrice:positivePrice(row.index_price),
+        nextFundingTimeMs:validEpoch(row.next_funding_time_ms),
         markIndexBasisBps:finiteNumber(row.mark_index_basis_bps),
         openInterestContracts:positivePrice(row.open_interest_contracts),
         openInterestValueUsd:positivePrice(row.open_interest_value_usd),
