@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "watchlistType": "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH",
-  "status": "no_market_passed_book_and_activity_gates",
-  "generatedAt": "2026-12-02T21:04:51.724Z",
-  "validUntil": "2026-12-03T05:04:51.724Z",
+  "status": "ready",
+  "generatedAt": "2026-12-11T13:52:41.455Z",
+  "validUntil": "2026-12-11T21:52:41.455Z",
   "quoteAsset": "USDT",
   "source": {
     "venue": "Tabdeal",
@@ -36,8 +36,8 @@
   "coverage": {
     "universeMarketCount": 501,
     "orderBookSnapshotCount": 501,
-    "qualifiedBookCandidateCount": 56,
-    "selectedBookCandidateCount": 56,
+    "qualifiedBookCandidateCount": 62,
+    "selectedBookCandidateCount": 62,
     "capped": false,
     "rejected": {
       "coreSymbol": 6,
@@ -48,23 +48,45 @@
       "duplicateBook": 0,
       "missingOrInvalidBook": 0,
       "staleBook": 0,
-      "wideSpread": 432,
-      "shallowBidOrAsk": 7
+      "wideSpread": 429,
+      "shallowBidOrAsk": 4
     },
-    "activityCandidateCount": 56,
-    "activityQualifiedCount": 0,
-    "selectedSymbolCount": 0,
+    "activityCandidateCount": 62,
+    "activityQualifiedCount": 1,
+    "selectedSymbolCount": 1,
     "activityRejected": {
       "missingActivity": 0,
       "duplicateActivity": 0,
-      "activityFetchOrParseFailure": 1,
+      "activityFetchOrParseFailure": 0,
       "truncatedActivityWindow": 0,
-      "staleLatestTrade": 53,
+      "staleLatestTrade": 58,
       "insufficientTradeCount": 2,
-      "insufficientQuoteVolume": 0
+      "insufficientQuoteVolume": 1
     }
   },
-  "symbols": [],
+  "symbols": [
+    {
+      "rank": 6,
+      "symbol": "ADAUSDT",
+      "baseAsset": "ADA",
+      "quoteAsset": "USDT",
+      "rankScore": 55194.97355994,
+      "twoSidedDepthUsdt": 95645.1128929,
+      "bidDepthTop5Quote": 124222.9915607,
+      "askDepthTop5Quote": 95645.1128929,
+      "spreadBps": 25.650069,
+      "bookCapturedAtMs": 1796996916202,
+      "bookAgeMs": 245253,
+      "marketRulesReady": true,
+      "binanceHistoryAvailable": true,
+      "latestTradeAgeMs": 165779,
+      "activityObservationAgeMs": 49319,
+      "tradeCountLast5m": 5,
+      "quoteVolumeLast5mUsdt": 117.3323935,
+      "activityWindowComplete": true,
+      "activityCapturedAtMs": 1796997112136
+    }
+  ],
   "safety": {
     "marketDataOnly": true,
     "privateAccountDataUsed": false,
