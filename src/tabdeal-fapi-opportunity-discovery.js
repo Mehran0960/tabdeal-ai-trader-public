@@ -11,6 +11,7 @@ export const TABDEAL_FAPI_OPPORTUNITY_POLICY = Object.freeze({
   maximumMomentum5mGapMs: 8 * MINUTE_MS,
   minimumMomentum15mGapMs: 12 * MINUTE_MS,
   maximumMomentum15mGapMs: 25 * MINUTE_MS,
+  maximumCachedBookAgeMs: 20 * MINUTE_MS,
   maximumBookHistoryPerSymbol: 4,
   maximumCandidates: 500,
   discoveryOnly: true,
@@ -64,7 +65,9 @@ function safeHistoryRow(row) {
     depthImbalance,
     spreadBps,
     bidTop5Quote: finite(row.bidTop5Quote) ? Number(row.bidTop5Quote) : null,
-    askTop5Quote: finite(row.askTop5Quote) ? Number(row.askTop5Quote) : null
+    askTop5Quote: finite(row.askTop5Quote) ? Number(row.askTop5Quote) : null,
+    bestBid: positive(row.bestBid) ? Number(row.bestBid) : midPrice - midPrice * spreadBps / 20_000,
+    bestAsk: positive(row.bestAsk) ? Number(row.bestAsk) : midPrice + midPrice * spreadBps / 20_000
   };
 }
 
@@ -73,7 +76,7 @@ function flowBySymbol(tradeFlow) {
   return new Map(rows.filter(isRecord).map(row => [String(row.symbol ?? ""), row]));
 }
 
-function makeCandidate({symbol, side, family, strengthBps, book, prior, tape, capturedAt}) {
+function makeCandidate({symbol, side, family, strengthBps, book, prior, tape, capturedAt, observationAgeMs = 0}) {
   const tapeDirection = tape?.eligible === true ? tape.direction : "NEUTRAL";
   const tapeMatches = (side === "LONG" && tapeDirection === "BUY") ||
     (side === "SHORT" && tapeDirection === "SELL");
@@ -90,6 +93,8 @@ function makeCandidate({symbol, side, family, strengthBps, book, prior, tape, ca
     "server_side_protective_stop_unverified",
     "independent_out_of_sample_strategy_validation_missing"
   ];
+  if (observationAgeMs > 0) blockers.push("cached_book_observation_not_current");
+  if (observationAgeMs > 5 * MINUTE_MS) blockers.push("cached_book_older_than_five_minutes");
   if (!tapeMatches) blockers.push("same_symbol_directional_trade_tape_confirmation_missing");
   if (tapeOpposes) blockers.push("sampled_trade_tape_opposes_order_book_candidate");
   if (book.spreadBps > 25) blockers.push("spread_above_discovery_quality_reference");
@@ -108,7 +113,10 @@ function makeCandidate({symbol, side, family, strengthBps, book, prior, tape, ca
     marketType: TABDEAL_FAPI_OPPORTUNITY_POLICY.marketType,
     direction: side,
     strategyFamily: family,
-    observedAt: capturedAt,
+    generatedAt: capturedAt,
+    observedAt: book.capturedAt,
+    observationFreshness: observationAgeMs > 0 ? "CACHED_RECENT" : "CURRENT",
+    observationAgeMs,
     referenceMidPrice: book.midPrice,
     bestBid: book.bestBid,
     bestAsk: book.bestAsk,
@@ -163,18 +171,24 @@ export function buildTabdealFapiOpportunityDiscovery({
   for (const market of markets) {
     if (!isRecord(market) || typeof market.symbol !== "string") continue;
     const symbol = market.symbol;
-    const book = normalizedBook(currentBooks.get(symbol), capturedAtMs);
+    const currentBook = normalizedBook(currentBooks.get(symbol), capturedAtMs);
     const previousRows = Array.isArray(previousBookHistoryBySymbol[symbol])
       ? previousBookHistoryBySymbol[symbol].map(safeHistoryRow).filter(Boolean).slice(-TABDEAL_FAPI_OPPORTUNITY_POLICY.maximumBookHistoryPerSymbol)
       : [];
     const history = [...previousRows];
-    if (book && (!history.length || history.at(-1).capturedAtMs < capturedAtMs)) {
-      history.push(book);
+    if (currentBook && (!history.length || history.at(-1).capturedAtMs < capturedAtMs)) {
+      history.push(currentBook);
     }
     historyBySymbol[symbol] = history.slice(-TABDEAL_FAPI_OPPORTUNITY_POLICY.maximumBookHistoryPerSymbol)
-      .map(({capturedAt, midPrice, depthImbalance, spreadBps, bidTop5Quote, askTop5Quote}) => ({
-        capturedAt, midPrice, depthImbalance, spreadBps, bidTop5Quote, askTop5Quote
+      .map(({capturedAt, midPrice, depthImbalance, spreadBps, bidTop5Quote, askTop5Quote, bestBid, bestAsk}) => ({
+        capturedAt, midPrice, depthImbalance, spreadBps, bidTop5Quote, askTop5Quote, bestBid, bestAsk
       }));
+
+    const latestHistory = history.at(-1) ?? null;
+    const observationAgeMs = currentBook ? 0 : latestHistory ? capturedAtMs - latestHistory.capturedAtMs : Infinity;
+    const cachedBookUsable = !currentBook && latestHistory && observationAgeMs >= 0 &&
+      observationAgeMs <= TABDEAL_FAPI_OPPORTUNITY_POLICY.maximumCachedBookAgeMs;
+    const book = currentBook ?? (cachedBookUsable ? latestHistory : null);
 
     if (!book) {
       marketEvaluations.push({
@@ -190,20 +204,20 @@ export function buildTabdealFapiOpportunityDiscovery({
     const tape = flow.get(symbol) ?? null;
     if (book.depthImbalance >= TABDEAL_FAPI_OPPORTUNITY_POLICY.bookImbalanceLong) {
       marketCandidates.push(makeCandidate({symbol, side:"LONG", family:"BOOK_IMBALANCE",
-        strengthBps:0, book, prior:null, tape, capturedAt}));
+        strengthBps:0, book, prior:null, tape, capturedAt, observationAgeMs}));
     } else if (book.depthImbalance <= TABDEAL_FAPI_OPPORTUNITY_POLICY.bookImbalanceShort) {
       marketCandidates.push(makeCandidate({symbol, side:"SHORT", family:"BOOK_IMBALANCE",
-        strengthBps:0, book, prior:null, tape, capturedAt}));
+        strengthBps:0, book, prior:null, tape, capturedAt, observationAgeMs}));
     }
 
     const priorRows = history.slice(0, -1);
     const prior5m = [...priorRows].reverse().find(row => {
-      const gap = capturedAtMs - row.capturedAtMs;
+      const gap = book.capturedAtMs - row.capturedAtMs;
       return gap >= TABDEAL_FAPI_OPPORTUNITY_POLICY.minimumMomentumGapMs &&
         gap <= TABDEAL_FAPI_OPPORTUNITY_POLICY.maximumMomentum5mGapMs;
     });
     const prior15m = [...priorRows].reverse().find(row => {
-      const gap = capturedAtMs - row.capturedAtMs;
+      const gap = book.capturedAtMs - row.capturedAtMs;
       return gap >= TABDEAL_FAPI_OPPORTUNITY_POLICY.minimumMomentum15mGapMs &&
         gap <= TABDEAL_FAPI_OPPORTUNITY_POLICY.maximumMomentum15mGapMs;
     });
@@ -216,10 +230,10 @@ export function buildTabdealFapiOpportunityDiscovery({
       const momentumBps = (book.midPrice / prior.midPrice - 1) * 10_000;
       if (momentumBps >= threshold) {
         marketCandidates.push(makeCandidate({symbol, side:"LONG", family:label,
-          strengthBps:momentumBps, book, prior, tape, capturedAt}));
+          strengthBps:momentumBps, book, prior, tape, capturedAt, observationAgeMs}));
       } else if (momentumBps <= -threshold) {
         marketCandidates.push(makeCandidate({symbol, side:"SHORT", family:label,
-          strengthBps:momentumBps, book, prior, tape, capturedAt}));
+          strengthBps:momentumBps, book, prior, tape, capturedAt, observationAgeMs}));
       }
     }
 
@@ -232,7 +246,7 @@ export function buildTabdealFapiOpportunityDiscovery({
         marketCandidates.push(makeCandidate({symbol,
           side:momentumBps > 0 ? "LONG" : "SHORT",
           family:"MOMENTUM_PLUS_BOOK_IMBALANCE",
-          strengthBps:momentumBps, book, prior:prior5m, tape, capturedAt}));
+          strengthBps:momentumBps, book, prior:prior5m, tape, capturedAt, observationAgeMs}));
       }
     }
 
@@ -240,7 +254,8 @@ export function buildTabdealFapiOpportunityDiscovery({
     marketEvaluations.push({
       symbol,
       marketStatus: market.status ?? "UNKNOWN",
-      observationStatus: "CURRENT_BOOK_EVALUATED",
+      observationStatus: currentBook ? "CURRENT_BOOK_EVALUATED" : "CACHED_RECENT_BOOK_EVALUATED",
+      observationAgeMs,
       spreadBps: book.spreadBps,
       depthImbalance: book.depthImbalance,
       momentum5mAvailable: Boolean(prior5m),
@@ -267,10 +282,13 @@ export function buildTabdealFapiOpportunityDiscovery({
     generatedAt: new Date(capturedAtMs).toISOString(),
     venue: "Tabdeal",
     marketType: TABDEAL_FAPI_OPPORTUNITY_POLICY.marketType,
-    status: books.some(row => row?.status === "valid") ? "DISCOVERY_ACTIVE" : "DISCOVERY_WAITING_FOR_BOOKS",
+    status: marketEvaluations.some(row => row.observationStatus !== "NOT_SAMPLED_OR_BOOK_UNAVAILABLE")
+      ? "DISCOVERY_ACTIVE" : "DISCOVERY_WAITING_FOR_BOOKS",
     universe: {
       activeMarkets: markets.length,
       marketsWithCurrentBooks: marketEvaluations.filter(row => row.observationStatus === "CURRENT_BOOK_EVALUATED").length,
+      marketsWithCachedRecentBooks: marketEvaluations.filter(row => row.observationStatus === "CACHED_RECENT_BOOK_EVALUATED").length,
+      marketsWithoutRecentBooks: marketEvaluations.filter(row => row.observationStatus === "NOT_SAMPLED_OR_BOOK_UNAVAILABLE").length,
       marketsWithoutCurrentBooks: marketEvaluations.filter(row => row.observationStatus !== "CURRENT_BOOK_EVALUATED").length,
       marketsWithCandidates: marketEvaluations.filter(row => row.candidateCount > 0).length,
       evaluatedMarketCount: marketEvaluations.length
@@ -291,6 +309,7 @@ export function buildTabdealFapiOpportunityDiscovery({
       candidateRankIsNotProbability: true,
       expectedReturnsNotInferredFromBookSnapshots: true,
       tapeIsSampledAndNotContinuous: true,
+      cachedBooksAreDiscoveryOnlyAndNeverExecutionEligible: true,
       paperExecutionAllowed: false,
       liveExecutionAllowed: false
     },
