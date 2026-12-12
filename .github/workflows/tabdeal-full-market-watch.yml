@@ -16,7 +16,8 @@ on:
     # A 13-minute observation window every 15 minutes; the full selected Spot
     # universe is subscribed during each run and the point-in-time matrix is
     # appended to the separate research branch.
-    - cron: "*/15 * * * *"
+    # Explicit quarter-hour boundaries for continuous full-market observation.
+    - cron: "0,15,30,45 * * * *"
 
 permissions:
   contents: write
