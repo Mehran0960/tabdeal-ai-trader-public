@@ -1,3 +1,24 @@
+## Combined project operating addendum — 2026-12-13 (latest engineering correction)
+
+This addendum supersedes earlier Tabdeal full-market watcher timing statements wherever they conflict with the current workflow and source code below. Earlier run reports remain historical evidence.
+
+### Tabdeal full-market Spot watcher
+
+- The full-market watcher now runs a 20-minute read-only public WebSocket observation every 30 minutes. The earlier 13-minute window could not satisfy the existing requirement of 16 contiguous one-minute bars for the 15-minute watch.
+- The continuous-mode CLI now rejects a window shorter than the 15-minute history requirement plus a four-minute buffer. The workflow timeout was raised to 24 minutes so a 20-minute observation can finish without being killed by its former 16-minute timeout.
+- The scanner now performs one final evaluation at shutdown using the latest received book state before writing its final checkpoint. This avoids publishing only the last minute-boundary evaluation when newer book messages have arrived since that evaluation.
+- These are data-capture/evaluation fixes only. Spread, depth, history, bridge, fee, slippage and quote-unit gates are unchanged. The final book stream still has unverified sequence/snapshot semantics and is not execution-grade evidence.
+- The 60-minute family still requires at least 61 contiguous bars and cannot be qualified by a single 20-minute full-market run. Keep that horizon blocked unless an independent continuous, same-source history path proves it.
+- Workflow and test evidence must be inspected after the change lands; changing the schedule is not proof of data readiness or strategy profitability.
+
+### Safety invariants
+
+- Automatic live trading, leverage activation, order submission and fund movement remain disabled.
+- Mofid/Tabdeal balances, prices, quote units, fee assumptions, Paper ledgers and order lifecycles remain separate.
+- No Worker/Cron/secret/database belonging to Filo, OfferChin or another project was changed.
+
+---
+
 ## Combined project operating addendum — 2026-12-12
 
 This addendum supersedes earlier operational statements in this file wherever they conflict with the verified repository and workflow state below. Historical reports remain historical evidence; do not silently reinterpret their dates.
