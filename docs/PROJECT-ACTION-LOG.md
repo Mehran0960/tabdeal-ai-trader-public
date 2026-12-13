@@ -176,3 +176,13 @@ Keep the system in collection/Paper/WAIT. Do not activate real orders or leverag
 - The USDT/IRT bridge was unavailable, blocking all 508 IRT quote markets from liquidity qualification.
 - Nominal provisional friction is 40 bps fees + 10 bps slippage per side (100 bps round trip before spread), not an account-verified schedule.
 - Decision: preserve all gates; do not lower thresholds. Investigate message semantics, state restoration, bridge freshness and real fee schedule before treating scanner candidates as tradeable.
+
+
+## 2026-12-13 — Tabdeal full-market watch timing and final-snapshot correction
+
+- Artifact audit of run `49089671918` showed that the workflow observed for 13 minutes but required 16 contiguous one-minute bars for the 15-minute watch; the run ended with 14 bars per symbol and zero 15-minute-ready markets. The former 13-minute window could never satisfy that history gate within a single run.
+- The same artifact showed its last regular opportunity evaluation at `2026-12-13T09:08:00Z`, while book messages for all 1,021 symbols continued through approximately `09:08:25Z` and the run ended at `09:08:30Z`. The final checkpoint reused the older evaluation, so books that were fresh at shutdown were marked stale in the persisted final observation.
+- Created branch `fix/full-market-watch-final-snapshot-20261213`. The change increases the full-market observation window to 20 minutes, spaces runs every 30 minutes, raises the job timeout to 24 minutes, adds a code-level minimum-window guard, and performs a final evaluation against the latest state before checkpoint persistence.
+- Added regression tests for the minimum observation duration and for final evaluation using the freshest book state. Updated the full-market discovery guide and onboarding addendum. These edits do not lower any market-quality or risk thresholds.
+- No order, leverage change, account read, transfer, funds movement, Cloudflare Worker/Cron/database/secret mutation, or change to Filo/OfferChin resources was made.
+- Pending: run PR CI, review its results, then decide whether to merge. The 60-minute strategy family remains unqualified by the 20-minute full-market job and must continue to fail closed without 61 contiguous same-source bars.
