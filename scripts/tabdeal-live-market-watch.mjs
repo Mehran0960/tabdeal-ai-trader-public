@@ -22,6 +22,26 @@ function arg(name,fallback){
   return index>=0?process.argv[index+1]??fallback:fallback;
 }
 function fail(code){throw new Error(code);}
+
+export function validateTabdealLiveWatchDuration(mode,durationMinutes){
+  if(!["probe","continuous"].includes(mode))fail("tabdeal_live_watch_mode_invalid");
+  if(!Number.isSafeInteger(durationMinutes)||durationMinutes<1||durationMinutes>340)
+    fail("tabdeal_live_watch_duration_invalid");
+  const minimumContinuousMinutes=TABDEAL_LIVE_WATCH_POLICY.relativeLookbackMinutes+5;
+  if(mode==="continuous"&&durationMinutes<minimumContinuousMinutes)
+    fail("tabdeal_live_watch_continuous_window_too_short_for_15m_history");
+  return true;
+}
+
+export function createTabdealLiveWatchObservation({state,markets,nowMs,final=false}){
+  if(!Number.isSafeInteger(nowMs))fail("tabdeal_live_watch_observation_clock_invalid");
+  const evaluation=evaluateTabdealRelativeWatch({state,markets,nowMs});
+  return {
+    observedAt:new Date(nowMs).toISOString(),
+    ...evaluation,
+    ...(final?{finalObservation:true}:{})
+  };
+}
 async function getJson(url,{timeoutMs=12_000,fetchImpl=fetch}={}){
   const response=await fetchImpl(url,{
     method:"GET",headers:{accept:"application/json"},redirect:"follow",
@@ -153,8 +173,7 @@ async function main(){
   const snapshotDirectory=arg("--snapshot-dir","data/tabdeal-market-universe");
   const outputPath=arg("--output",path.join("artifacts","tabdeal-live-market-watch","latest.json"));
   const persistEveryMinutes=Number(arg("--persist-every-minutes","15"));
-  if(!["probe","continuous"].includes(mode))fail("tabdeal_live_watch_mode_invalid");
-  if(!Number.isSafeInteger(durationMinutes)||durationMinutes<1||durationMinutes>340)fail("tabdeal_live_watch_duration_invalid");
+  validateTabdealLiveWatchDuration(mode,durationMinutes);
   if(!Number.isSafeInteger(persistEveryMinutes)||persistEveryMinutes<1||persistEveryMinutes>60)fail("tabdeal_live_watch_persist_interval_invalid");
   if(typeof globalThis.WebSocket!=="function")fail("tabdeal_live_watch_websocket_unavailable");
 
@@ -415,12 +434,11 @@ async function main(){
     const evaluationBucket=Math.floor(now/60_000);
     if(evaluationBucket!==lastEvaluationBucket){
       lastEvaluationBucket=evaluationBucket;
-      let evaluation;
-      try{evaluation=evaluateTabdealRelativeWatch({
+      let item;
+      try{item=createTabdealLiveWatchObservation({
         state,markets:universe.evaluationMarkets||universe.markets,nowMs:now
       });}
-      catch(error){evaluation={status:"evaluation_error",reason:String(error?.message||error).slice(0,120),tradeAuthorized:false};}
-      const item={observedAt:new Date(now).toISOString(),...evaluation};
+      catch(error){item={observedAt:new Date(now).toISOString(),status:"evaluation_error",reason:String(error?.message||error).slice(0,120),tradeAuthorized:false};}
       latestEvaluation=item;
       observations.push(item);
       if(observations.length>120)observations.shift();
@@ -440,6 +458,32 @@ async function main(){
       await persistCheckpoint();
     }
   }
+  // Re-evaluate once at shutdown. The last minute-boundary evaluation can
+  // precede the freshest depth messages by tens of seconds, which incorrectly
+  // labels otherwise fresh books stale in the persisted final snapshot.
+  const finalObservationAtMs=Date.now();
+  let finalObservation;
+  try{
+    finalObservation=createTabdealLiveWatchObservation({
+      state,markets:universe.evaluationMarkets||universe.markets,
+      nowMs:finalObservationAtMs,final:true
+    });
+  }catch(error){
+    finalObservation={observedAt:new Date(finalObservationAtMs).toISOString(),
+      finalObservation:true,status:"evaluation_error",
+      reason:String(error?.message||error).slice(0,120),tradeAuthorized:false};
+  }
+  latestEvaluation=finalObservation;
+  observations.push(finalObservation);
+  if(observations.length>120)observations.shift();
+  console.log("TABDEAL_LIVE_RELATIVE_WATCH_FINAL",JSON.stringify({
+    observedAt:finalObservation.observedAt,
+    finalObservation:true,
+    status:finalObservation.status,
+    evaluatedMarketCount:finalObservation.evaluatedMarketCount??0,
+    discoveryCandidateCount:finalObservation.discoveryCandidates?.length??0,
+    tradeAuthorized:false
+  }));
   stopping=true;
   clearTimeout(connectionTimer);
   clearTimeout(reconnectTimer);
