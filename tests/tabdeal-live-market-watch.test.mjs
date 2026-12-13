@@ -1,5 +1,10 @@
 import test from "node:test";
-import {pushSignalHistoryWithRetry,appendPointInTimeMarketSnapshot} from "../scripts/tabdeal-live-market-watch.mjs";
+import {
+  pushSignalHistoryWithRetry,
+  appendPointInTimeMarketSnapshot,
+  validateTabdealLiveWatchDuration,
+  createTabdealLiveWatchObservation
+} from "../scripts/tabdeal-live-market-watch.mjs";
 import assert from "node:assert/strict";
 import {
   TABDEAL_LIVE_WATCH_POLICY,
@@ -17,6 +22,53 @@ import {
 
 const NOW=Date.parse("2026-11-27T18:00:00.000Z");
 const INTERVAL=60_000;
+
+test("requires enough continuous observation time for the 15-minute history gate",()=>{
+  assert.equal(validateTabdealLiveWatchDuration("continuous",20),true);
+  assert.throws(()=>validateTabdealLiveWatchDuration("continuous",15),
+    /tabdeal_live_watch_continuous_window_too_short_for_15m_history/);
+  assert.equal(validateTabdealLiveWatchDuration("probe",3),true);
+  assert.throws(()=>validateTabdealLiveWatchDuration("probe",0),
+    /tabdeal_live_watch_duration_invalid/);
+});
+
+test("final observation evaluates the freshest book state instead of the prior minute boundary",()=>{
+  const markets=[
+    market("BTCUSDT","BTC"),market("ETHUSDT","ETH"),market("SOLUSDT","SOL"),
+    market("XRPUSDT","XRP"),market("DOGEUSDT","DOGE")
+  ];
+  const state=createTabdealLiveWatchState(null,{nowMs:NOW});
+  for(let index=0;index<markets.length;index++){
+    const item=markets[index];
+    const start=100+index*10;
+    state.barsBySymbol[item.symbol]=Array.from({length:16},(_,barIndex)=>{
+      const close=start*(1+barIndex*0.0002);
+      return {time:NOW-16*INTERVAL+barIndex*INTERVAL,
+        open:close,high:close,low:close,close,updateCount:8};
+    });
+    state.latestBooks[item.symbol]={
+      receivedAtMs:NOW-5_000,eventTimeMs:NOW-5_500,
+      bestBid:start*1.0009,bestAsk:start*1.0011,midPrice:start*1.001,
+      spreadBps:2,bidDepthTop5Quote:50_000,askDepthTop5Quote:50_000,
+      imbalance:0,bidLevelCount:5,askLevelCount:5,eventLagMs:500,
+      bookSemantics:"snapshot_vs_delta_not_confirmed_by_exchange"
+    };
+  }
+  const earlierBoundary=createTabdealLiveWatchObservation({
+    state,markets,nowMs:NOW-30_000
+  });
+  const finalObservation=createTabdealLiveWatchObservation({
+    state,markets,nowMs:NOW,final:true
+  });
+  assert.equal(earlierBoundary.marketEvaluations.find(row=>row.symbol==="BTCUSDT")
+    .executionReadiness.freshBook,false);
+  assert.equal(finalObservation.finalObservation,true);
+  assert.equal(finalObservation.observedAt,new Date(NOW).toISOString());
+  assert.equal(finalObservation.marketEvaluations.find(row=>row.symbol==="BTCUSDT")
+    .executionReadiness.freshBook,true);
+  assert.equal(finalObservation.historyReadiness.byQuoteAsset.USDT.symbolsReadyFor15mWatch,5);
+  assert.equal(finalObservation.tradeAuthorized,false);
+});
 const market=(symbol,base,quote="USDT",extra={})=>({
   symbol,baseAsset:base,quoteAsset:quote,status:"TRADING",
   isSpotTradingAllowed:true,permissions:["SPOT"],
