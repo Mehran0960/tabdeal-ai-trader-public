@@ -58,3 +58,7 @@ Do not delete, merge, move or reconfigure another project's Workers, Cron schedu
 - Inspect current artifacts from both scanners and compare their coverage and cost-adjusted forward outcomes.
 - Implement a shared evidence schema and reporting contract without merging execution code.
 - Update this document and the repository action log when verified state changes.
+
+## Latest verified implementation checkpoint — 2026-12-13
+
+See [combined project checkpoint](COMBINED-PROJECT-CHECKPOINT-2026-12-13.md) for the read-only operational audit, completed fixes, current evidence and blockers. The current decision remains **RESEARCH / SHADOW / PAPER ONLY**; automatic live orders remain disabled in both venue adapters.
