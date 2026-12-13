@@ -13,11 +13,10 @@ on:
       - "tests/tabdeal-live-market-watch.test.mjs"
       - "tests/tabdeal-live-market-watch-irt.test.mjs"
   schedule:
-    # A 13-minute observation window every 15 minutes; the full selected Spot
-    # universe is subscribed during each run and the point-in-time matrix is
-    # appended to the separate research branch.
-    # Explicit quarter-hour boundaries for continuous full-market observation.
-    - cron: "0,15,30,45 * * * *"
+    # A 20-minute window provides the 16 contiguous one-minute bars required
+    # for the 15-minute watch, plus a short evaluation buffer. Runs are spaced
+    # 30 minutes apart so the public full-market socket job does not overlap.
+    - cron: "0,30 * * * *"
 
 permissions:
   contents: write
@@ -30,7 +29,7 @@ jobs:
   discover:
     if: github.repository == 'Mehran0960/tabdeal-ai-trader-public' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 24
     steps:
       - name: Checkout trusted main-branch code
         uses: actions/checkout@v4
@@ -59,7 +58,7 @@ jobs:
         run: |
           node scripts/tabdeal-live-market-watch.mjs \
             --mode continuous \
-            --duration-minutes 13 \
+            --duration-minutes 20 \
             --max-markets 5000 \
             --batch-size 25 \
             --history-repo signal-history \
