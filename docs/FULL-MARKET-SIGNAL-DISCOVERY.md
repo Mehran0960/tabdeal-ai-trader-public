@@ -1,6 +1,14 @@
 # Full-market Tabdeal Spot signal discovery
 
-**Status:** Scheduled, research-only full-market watcher. GitHub Actions runs a 13-minute public WebSocket observation every 15 minutes, subscribes the complete selected active Spot universe (up to 5,000 symbols), and appends the point-in-time market matrix plus rolling minute bars to the separate `signal-history` branch. Every run checks subscription acknowledgements, symbol updates and evidence persistence. It does not enable Paper promotion or live execution.
+**Status:** Scheduled, research-only full-market watcher. GitHub Actions runs a 20-minute public WebSocket observation every 30 minutes, subscribes the complete selected active Spot universe (up to 5,000 symbols), and appends the point-in-time market matrix plus rolling minute bars to the separate `signal-history` branch. Every run checks subscription acknowledgements, symbol updates and evidence persistence. The 20-minute window covers the required 16 contiguous one-minute bars for the 15-minute watch, with a short buffer for additional observations. It does not enable Paper promotion or live execution.
+
+
+## Observation-window and final-snapshot safeguards
+
+- The 15-minute watch requires at least 16 contiguous one-minute bars. A 13-minute scan cannot satisfy that gate; the full-market workflow now observes for 20 minutes every 30 minutes. The scanner rejects shorter continuous windows in code so a future workflow edit cannot silently make the 15-minute gate unreachable.
+- At shutdown, the scanner performs one final evaluation against the latest received book state before writing its final checkpoint. Minute-boundary evaluations remain useful for the timeline, but the final report no longer has to reuse a boundary snapshot that may be stale by the time the socket closes.
+- The 60-minute strategy family still requires at least 61 contiguous bars. A single 20-minute full-market run cannot qualify that horizon; it remains blocked unless an independent, continuous Tabdeal-local history path supplies the required same-source series. Do not infer 60-minute readiness from the 15-minute scan.
+- Book-stream sequence semantics remain unverified. Freshness and depth checks are research filters only, not proof of an execution-grade local order book or permission to place orders.
 
 ## Operating model
 
