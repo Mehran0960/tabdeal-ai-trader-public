@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "watchlistType": "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH",
-  "status": "ready",
-  "generatedAt": "2026-12-17T08:40:05.193Z",
-  "validUntil": "2026-12-17T16:40:05.193Z",
+  "status": "no_market_passed_book_and_activity_gates",
+  "generatedAt": "2026-12-17T16:45:49.826Z",
+  "validUntil": "2026-12-18T00:45:49.826Z",
   "quoteAsset": "USDT",
   "source": {
     "venue": "Tabdeal",
@@ -36,8 +36,8 @@
   "coverage": {
     "universeMarketCount": 501,
     "orderBookSnapshotCount": 501,
-    "qualifiedBookCandidateCount": 48,
-    "selectedBookCandidateCount": 48,
+    "qualifiedBookCandidateCount": 39,
+    "selectedBookCandidateCount": 39,
     "capped": false,
     "rejected": {
       "coreSymbol": 6,
@@ -48,66 +48,23 @@
       "duplicateBook": 0,
       "missingOrInvalidBook": 0,
       "staleBook": 0,
-      "wideSpread": 442,
-      "shallowBidOrAsk": 5
+      "wideSpread": 449,
+      "shallowBidOrAsk": 7
     },
-    "activityCandidateCount": 48,
-    "activityQualifiedCount": 2,
-    "selectedSymbolCount": 2,
+    "activityCandidateCount": 39,
+    "activityQualifiedCount": 0,
+    "selectedSymbolCount": 0,
     "activityRejected": {
       "missingActivity": 0,
       "duplicateActivity": 0,
-      "activityFetchOrParseFailure": 1,
+      "activityFetchOrParseFailure": 0,
       "truncatedActivityWindow": 0,
-      "staleLatestTrade": 42,
-      "insufficientTradeCount": 0,
-      "insufficientQuoteVolume": 3
+      "staleLatestTrade": 37,
+      "insufficientTradeCount": 1,
+      "insufficientQuoteVolume": 1
     }
   },
-  "symbols": [
-    {
-      "rank": 2,
-      "symbol": "SUIUSDT",
-      "baseAsset": "SUI",
-      "quoteAsset": "USDT",
-      "rankScore": 132704.60398828,
-      "twoSidedDepthUsdt": 235838.88943441,
-      "bidDepthTop5Quote": 257995.50814153,
-      "askDepthTop5Quote": 235838.88943441,
-      "spreadBps": 27.201016,
-      "bookCapturedAtMs": 1797496751185,
-      "bookAgeMs": 54008,
-      "marketRulesReady": true,
-      "binanceHistoryAvailable": true,
-      "latestTradeAgeMs": 65285,
-      "activityObservationAgeMs": 28370,
-      "tradeCountLast5m": 2,
-      "quoteVolumeLast5mUsdt": 103.42993746,
-      "activityWindowComplete": true,
-      "activityCapturedAtMs": 1797496776823
-    },
-    {
-      "rank": 35,
-      "symbol": "NEARUSDT",
-      "baseAsset": "NEAR",
-      "quoteAsset": "USDT",
-      "rankScore": 3019.83799114,
-      "twoSidedDepthUsdt": 5149.45103,
-      "bidDepthTop5Quote": 5149.45103,
-      "askDepthTop5Quote": 15566.83591,
-      "spreadBps": 24.68227,
-      "bookCapturedAtMs": 1797496718673,
-      "bookAgeMs": 86520,
-      "marketRulesReady": true,
-      "binanceHistoryAvailable": true,
-      "latestTradeAgeMs": 10200,
-      "activityObservationAgeMs": 8783,
-      "tradeCountLast5m": 3,
-      "quoteVolumeLast5mUsdt": 115.1235,
-      "activityWindowComplete": true,
-      "activityCapturedAtMs": 1797496796410
-    }
-  ],
+  "symbols": [],
   "safety": {
     "marketDataOnly": true,
     "privateAccountDataUsed": false,
