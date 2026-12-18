@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "watchlistType": "TABDEAL_DYNAMIC_LOCAL_LIQUIDITY_AND_TRADE_ACTIVITY_RESEARCH",
   "status": "ready",
-  "generatedAt": "2026-12-18T08:31:46.753Z",
-  "validUntil": "2026-12-18T16:31:46.753Z",
+  "generatedAt": "2026-12-18T16:26:47.700Z",
+  "validUntil": "2026-12-19T00:26:47.700Z",
   "quoteAsset": "USDT",
   "source": {
     "venue": "Tabdeal",
@@ -36,8 +36,8 @@
   "coverage": {
     "universeMarketCount": 501,
     "orderBookSnapshotCount": 501,
-    "qualifiedBookCandidateCount": 48,
-    "selectedBookCandidateCount": 48,
+    "qualifiedBookCandidateCount": 40,
+    "selectedBookCandidateCount": 40,
     "capped": false,
     "rejected": {
       "coreSymbol": 6,
@@ -48,43 +48,43 @@
       "duplicateBook": 0,
       "missingOrInvalidBook": 0,
       "staleBook": 0,
-      "wideSpread": 439,
-      "shallowBidOrAsk": 8
+      "wideSpread": 449,
+      "shallowBidOrAsk": 6
     },
-    "activityCandidateCount": 48,
+    "activityCandidateCount": 40,
     "activityQualifiedCount": 1,
     "selectedSymbolCount": 1,
     "activityRejected": {
       "missingActivity": 0,
       "duplicateActivity": 0,
-      "activityFetchOrParseFailure": 1,
+      "activityFetchOrParseFailure": 0,
       "truncatedActivityWindow": 0,
-      "staleLatestTrade": 43,
-      "insufficientTradeCount": 2,
-      "insufficientQuoteVolume": 1
+      "staleLatestTrade": 30,
+      "insufficientTradeCount": 7,
+      "insufficientQuoteVolume": 2
     }
   },
   "symbols": [
     {
-      "rank": 38,
-      "symbol": "ALLOUSDT",
-      "baseAsset": "ALLO",
+      "rank": 25,
+      "symbol": "ZETAUSDT",
+      "baseAsset": "ZETA",
       "quoteAsset": "USDT",
-      "rankScore": 2412.42501497,
-      "twoSidedDepthUsdt": 4633.70857923,
-      "bidDepthTop5Quote": 4633.70857923,
-      "askDepthTop5Quote": 4815.0231858,
-      "spreadBps": 32.226877,
-      "bookCapturedAtMs": 1797582533567,
-      "bookAgeMs": 173186,
+      "rankScore": 4920.64548426,
+      "twoSidedDepthUsdt": 6773.35628126,
+      "bidDepthTop5Quote": 9855.17984295,
+      "askDepthTop5Quote": 6773.35628126,
+      "spreadBps": 13.178124,
+      "bookCapturedAtMs": 1797611180829,
+      "bookAgeMs": 26871,
       "marketRulesReady": true,
-      "binanceHistoryAvailable": true,
-      "latestTradeAgeMs": 179782,
-      "activityObservationAgeMs": 5961,
-      "tradeCountLast5m": 3,
-      "quoteVolumeLast5mUsdt": 106.47998676,
+      "binanceHistoryAvailable": false,
+      "latestTradeAgeMs": 52172,
+      "activityObservationAgeMs": 12096,
+      "tradeCountLast5m": 4,
+      "quoteVolumeLast5mUsdt": 161.01487514,
       "activityWindowComplete": true,
-      "activityCapturedAtMs": 1797582700792
+      "activityCapturedAtMs": 1797611195604
     }
   ],
   "safety": {
