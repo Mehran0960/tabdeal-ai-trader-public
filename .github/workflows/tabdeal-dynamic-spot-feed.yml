@@ -3,8 +3,6 @@ name: Tabdeal Dynamic Spot Market History
 on:
   # Keep the public dynamic watchlist inside the runtime's eight-hour freshness
   # contract. Offset the schedule from the hour to reduce runner contention.
-  schedule:
-    - cron: "17 */2 * * *"
   workflow_dispatch:
   push:
     branches:
