@@ -12,12 +12,6 @@ on:
       - "docs/FULL-MARKET-SIGNAL-DISCOVERY.md"
       - "tests/tabdeal-live-market-watch.test.mjs"
       - "tests/tabdeal-live-market-watch-irt.test.mjs"
-  schedule:
-    # A 20-minute window provides the 16 contiguous one-minute bars required
-    # for the 15-minute watch, plus a short evaluation buffer. Runs are spaced
-    # 30 minutes apart so the public full-market socket job does not overlap.
-    - cron: "0,30 * * * *"
-
 permissions:
   contents: write
 
