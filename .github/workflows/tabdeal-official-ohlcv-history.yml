@@ -3,8 +3,6 @@ name: Tabdeal Official Multi-Horizon OHLCV Archive
 on:
   # Capture missed official Spot candles incrementally every two hours.
   # The collector remains research-only and writes to the append-only archive branch.
-  schedule:
-    - cron: "31 */2 * * *"
   workflow_dispatch:
   push:
     branches:
