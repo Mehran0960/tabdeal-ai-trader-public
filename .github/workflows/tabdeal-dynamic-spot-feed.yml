@@ -1,18 +1,7 @@
 name: Tabdeal Dynamic Spot Market History
 
 on:
-  # Keep the public dynamic watchlist inside the runtime's eight-hour freshness
-  # contract. Offset the schedule from the hour to reduce runner contention.
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/tabdeal-dynamic-spot-feed.yml"
-      - "scripts/collect-tabdeal-dynamic-rotation-history.mjs"
-      - "src/tabdeal-dynamic-rotation-history.js"
-      - "src/tabdeal-live-watchlist.js"
-
 permissions:
   contents: write
 

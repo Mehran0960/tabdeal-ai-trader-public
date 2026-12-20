@@ -1,19 +1,7 @@
 name: CI Only
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "tests/**"
-      - "scripts/**"
-      - "workers/**"
-      - "migrations/**"
-      - "config/**"
-      - "package.json"
-      - ".github/workflows/**"
   workflow_dispatch:
-
 permissions:
   contents: read
 

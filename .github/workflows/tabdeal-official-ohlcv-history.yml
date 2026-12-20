@@ -1,19 +1,7 @@
 name: Tabdeal Official Multi-Horizon OHLCV Archive
 
 on:
-  # Capture missed official Spot candles incrementally every two hours.
-  # The collector remains research-only and writes to the append-only archive branch.
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/tabdeal-official-ohlcv-history.yml"
-      - "scripts/collect-tabdeal-official-ohlcv.mjs"
-      - "src/tabdeal-official-ohlcv.js"
-      - "tests/tabdeal-official-ohlcv.test.mjs"
-      - "tests/tabdeal-official-ohlcv-archive.test.mjs"
-
 permissions:
   contents: write
 
